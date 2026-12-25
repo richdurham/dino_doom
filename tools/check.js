@@ -22,6 +22,7 @@
  *                never gets stuck on a bank
  *  12. menus   — Continue picks up the saved run and only a real run writes it, settings survive a
  *                reload and reach the sound, and the editor paints every cell of a quick drag
+ *  13. dino sounds — a dino is heard from where it is, and keeps its place as you turn
  *
  * The level check calls getEditorValidation() rather than reimplementing its rules, so it
  * cannot drift from what the in-game editor tells a player.
@@ -694,6 +695,49 @@ console.log('\nsyntax');
     var d = DINOS.mosasaurus; return { need: (MOSA_RANGE_MAX + MOSA_OVERSHOOT) / (d.speed * MOSA_STRIKE), speed: d.speed };
   })())`));
   check('a strike from its full range has time to carry past you', strike.need <= 2.0, 'needs ' + strike.need.toFixed(2) + ' s of a 2 s limit');
+
+  /* ------------------------------------------------------------ 13. dino sounds */
+  console.log('\ndino sounds');
+  const ears = JSON.parse(ev(`JSON.stringify((function () {
+    audioStart(); SET.sfx = true;
+    loadLevel(0); mode = 'play';
+    var dino = W.things.find(function (t) { return t.kind === 'dino'; });
+    // an empty room, looking east (so south, +y, is on the right), with the dino put wherever each check wants it
+    var solid = solidAt; solidAt = function () { return false; };
+    P.x = P.y = 12; P.ang = 0; P.dirX = 1; P.dirY = 0; P.planeX = 0; P.planeY = FOV;
+    var at = function (x, y) { dino.x = 12 + x; dino.y = 12 + y; return dinoHear(dino); };
+    var out = { right: at(0, 3), left: at(0, -3), ahead: at(3, 0), behind: at(-3, 0), far: at(9, 0), on: at(0.05, 0.05) };
+    var n = AC.log.length, bad = [];
+    [['growl', 2], ['tell', 1], ['chomp', false], ['surge'], ['bite'], ['bonk'], ['spinoRoar'], ['flame', 1.4], ['charge'], ['inhale', 1.15], ['pounce'], ['cannon']].forEach(function (c) {
+      var from = AC.log.length;
+      at(0, 3); dinoSfx(dino, c[0], c[1]);
+      var v = dinoVoices[dinoVoices.length - 1], mine = AC.log.slice(from);
+      // follow each note out: it has to end up in the dino's own bus, never straight in the effects
+      if (!mine.length || !mine.every(function (e) { var x = e.to; while (x && x !== v.g && x !== sfxBus) x = x._to; return x === v.g; })) bad.push(c[0]);
+      if (!(v.pan.pan.value > 0.5) || v.pan._to !== sfxBus) bad.push(c[0] + ' (pan)');
+    });
+    out.bad = bad; out.leaked = dinoOut !== null;
+    var from = AC.log.length; SFX.claw();
+    out.mine = AC.log.slice(from).every(function (e) { var x = e.to; while (x && x !== sfxBus) x = x._to; return x === sfxBus; });
+    // turning round mid-sound moves it to the other side
+    var v = dinoVoices[dinoVoices.length - 1], went = null;
+    v.pan.pan.setTargetAtTime = function (x) { went = x; };
+    P.planeY = -FOV; P.dirX = -1; dinoVoiceTick(); out.turned = went;
+    AC.currentTime += DINO_VOICE + 1; dinoVoiceTick(); out.left_over = dinoVoices.length;
+    P.planeY = FOV; P.dirX = 1;
+    solidAt = function (x) { return x > 13 && x < 14; };
+    out.walled = at(3, 0);
+    solidAt = solid;
+    return out;
+  })())`));
+  check('a dino on your right is heard on the right, and on your left on the left', ears.right.pan > 0.5 && ears.left.pan < -0.5, ears.right.pan + ' and ' + ears.left.pan);
+  check('one straight ahead, or on top of you, is in the middle', Math.abs(ears.ahead.pan) < 0.01 && Math.abs(ears.on.pan) < 0.1);
+  check('further off is quieter, but never lost', ears.far.gain < ears.ahead.gain && ears.far.gain > 0.3, ears.ahead.gain + ' then ' + ears.far.gain);
+  check('one behind you, or behind a wall, is muffled', ears.behind.cutoff < ears.ahead.cutoff / 2 && ears.walled.cutoff < ears.ahead.cutoff / 2 && ears.walled.gain < ears.ahead.gain);
+  check('every dino sound plays from the dino', ears.bad.length === 0 && !ears.leaked, ears.bad.join(', '));
+  check('your own claws stay in the middle', ears.mine);
+  check('a sound swaps sides if you turn round while it plays', ears.turned < -0.5, String(ears.turned));
+  check('and is cleared away afterwards', ears.left_over === 0, ears.left_over + ' left');
 
   /* ----------------------------------------------------------------- 12. menus */
   console.log('\nmenus');

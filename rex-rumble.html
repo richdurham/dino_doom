@@ -3155,6 +3155,23 @@ function applyVolume() {
   musicLevel.gain.value = SET.musicVol * SET.musicVol;
 }
 
+/* The T. rex sample. It plays outside the buses, except from a dino, when it goes through that dino's own. */
+function playRoar(vol, rate) {
+  initRoarAudio();
+  if (!roarAudio || !SET.sfx) return;
+  try {
+    const a = roarAudio.cloneNode();
+    if (rate !== 1) { a.preservesPitch = false; a.playbackRate = rate; }
+    if (dinoOut && AC.createMediaElementSource) {
+      const g = AC.createGain();
+      g.gain.value = vol / 0.55;                  // make up for the master level it didn't use to pass through
+      AC.createMediaElementSource(a).connect(g); g.connect(dinoOut);
+    } else a.volume = vol * SET.sfxVol * SET.sfxVol;
+    const p = a.play();
+    if (p && p.catch) p.catch(function () {});
+  } catch (e) { }
+}
+
 function audioStart() {
   initRoarAudio();            // start loading the roar now so the first roar isn't late
   if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
@@ -3180,9 +3197,60 @@ function audioStart() {
   nextNote = AC.currentTime;
 }
 
+/* ---- where a dino's sounds come from -------------------------------------
+   dinoSfx(t, 'growl', voice) plays one of the SFX from wherever that dino is: to its side of the stereo field, a
+   little quieter with distance, and muffled if it is behind you or there is a wall between. While it plays it
+   keeps following the dino, so a jet of flame stays put when you turn away from it. Sounds you make yourself,
+   and the knock of your own hits, stay in the middle. */
+let dinoOut = null;               // while a dino's sound is being built, what it plays into
+const dinoVoices = [];            // the ones still playing
+const DINO_VOICE = 3;             // seconds: longer than any of them lasts
+
+function dinoHear(t) {
+  const dx = t.x - P.x, dy = t.y - P.y, dist = Math.hypot(dx, dy) || 1e-6;
+  const side = (dx * P.planeX + dy * P.planeY) / (dist * (Math.hypot(P.planeX, P.planeY) || 1));   // 1 is hard right
+  const ahead = (dx * P.dirX + dy * P.dirY) / dist;                                                // -1 is right behind
+  const clear = wallsClear(P.x, P.y, t.x, t.y);
+  return {
+    gain: (clear ? 1 : 0.65) / (1 + dist * dist / 81),     // gentle: half as loud at 9 tiles, so a warning is never lost
+    pan: clamp(side * Math.min(1, dist / 0.8), -1, 1) * 0.85,
+    cutoff: (clear ? 14000 : 1400) * (ahead < 0 ? 1 + 0.75 * ahead : 1)
+  };
+}
+
+function dinoSfx(t, name, arg) {
+  if (!AC || !SET.sfx) return;
+  const h = dinoHear(t);
+  const g = AC.createGain(), lp = AC.createBiquadFilter();
+  const pan = AC.createStereoPanner ? AC.createStereoPanner() : null;
+  // a panner plays a centred sound 3 dB down in each ear: make that up, so straight ahead is as loud as it ever was
+  const boost = pan ? Math.SQRT2 : 1;
+  g.gain.value = h.gain * boost;
+  lp.type = 'lowpass'; lp.frequency.value = h.cutoff;
+  g.connect(lp);
+  if (pan) { pan.pan.value = h.pan; lp.connect(pan); pan.connect(sfxBus); } else lp.connect(sfxBus);
+  dinoVoices.push({ t: t, g: g, lp: lp, pan: pan, boost: boost, until: AC.currentTime + DINO_VOICE });
+  dinoOut = g;
+  try { SFX[name](arg); } finally { dinoOut = null; }
+}
+
+/* Every frame: move the sounds still playing to where their dinos are now. */
+function dinoVoiceTick() {
+  if (!AC) return;
+  const now = AC.currentTime;
+  for (let i = dinoVoices.length - 1; i >= 0; i--) {
+    const v = dinoVoices[i];
+    if (now > v.until) { (v.pan || v.lp).disconnect(); dinoVoices.splice(i, 1); continue; }
+    const h = dinoHear(v.t);
+    v.g.gain.setTargetAtTime(h.gain * v.boost, now, 0.04);
+    v.lp.frequency.setTargetAtTime(h.cutoff, now, 0.04);
+    if (v.pan) v.pan.pan.setTargetAtTime(h.pan, now, 0.04);
+  }
+}
+
 function tone(f0, f1, dur, type, vol, delay, bus) {
   if (!AC) return;
-  const out = bus || sfxBus;
+  const out = bus || dinoOut || sfxBus;
   if (out === musicBus ? musicMuted() : !SET.sfx) return;
   const t = AC.currentTime + (delay || 0);
   const o = AC.createOscillator(), g = AC.createGain();
@@ -3199,7 +3267,7 @@ function tone(f0, f1, dur, type, vol, delay, bus) {
 
 function noiseHit(dur, vol, freq, delay, type, bus) {
   if (!AC) return;
-  const out = bus || sfxBus;
+  const out = bus || dinoOut || sfxBus;
   if (out === musicBus ? musicMuted() : !SET.sfx) return;
   const t = AC.currentTime + (delay || 0);
   const s = AC.createBufferSource(); s.buffer = noiseBuf;
@@ -3234,7 +3302,7 @@ function swoosh(f0, f1, f2, dur, vol, q, delay, pan) {
   s.connect(f); f.connect(g);
   let out = g;
   if (pan && AC.createStereoPanner) { const p = AC.createStereoPanner(); p.pan.value = pan; g.connect(p); out = p; }
-  out.connect(sfxBus);
+  out.connect(dinoOut || sfxBus);
   s.start(t, Math.random() * Math.max(0, 1.15 - dur));      // a different stretch of the noise each stroke
   s.stop(t + dur + 0.05);
 }
@@ -3320,15 +3388,7 @@ const SFX = {
     }
   },
   roar: function () {
-    initRoarAudio();
-    if (roarAudio && SET.sfx) {
-      try {
-        const a = roarAudio.cloneNode();
-        a.volume = 0.9 * SET.sfxVol * SET.sfxVol;      // it plays outside the buses
-        const p = a.play();
-        if (p && p.catch) p.catch(function () {});
-      } catch (e) {}
-    }
+    playRoar(0.9, 1);
     tone(140, 40, 0.7, 'sawtooth', 0.28);
     tone(200, 50, 0.7, 'square', 0.14);
     noiseHit(0.6, 0.26, 600, 0, 'lowpass');
@@ -3341,15 +3401,7 @@ const SFX = {
   },
   // Its roar: the T. rex sample slowed down, over two detuned oscillators for a metal throat.
   spinoRoar: function () {
-    initRoarAudio();
-    if (roarAudio && SET.sfx) {
-      try {
-        const a = roarAudio.cloneNode();
-        a.volume = 0.8 * SET.sfxVol * SET.sfxVol; a.preservesPitch = false; a.playbackRate = 0.72;
-        const p = a.play();
-        if (p && p.catch) p.catch(function () {});
-      } catch (e) {}
-    }
+    playRoar(0.8, 0.72);
     tone(110, 38, 0.9, 'square', 0.14);
     tone(113, 40, 0.9, 'sawtooth', 0.12);
     tone(880, 440, 0.5, 'square', 0.04, 0.05);
@@ -4846,7 +4898,7 @@ function hurtDino(t, dmg, kind, punish) {
   const push = (kind === 'bite' ? 0.34 : 0.16) * (t.type === 'king' || t.isBoss ? 0.25 : 1);
   moveCircle(t, kx / kd * push, ky / kd * push, 0.3);
   if (t.hp <= 0) scareOff(t);
-  else if (Math.random() < 0.5) SFX.growl(t.def.voice);
+  else if (Math.random() < 0.5) dinoSfx(t, 'growl', t.def.voice);
 }
 
 function goalDone(w) {
@@ -4925,9 +4977,9 @@ function wake(t) {
   if (t.type === 'borealosuchus') t.vOff = 0.22;
   if (t.type === 'spino') {
     t.fireCd = 1.2;
-    SFX.spinoRoar(); shake = Math.max(shake, 8);
+    dinoSfx(t, 'spinoRoar'); shake = Math.max(shake, 8);
     say('The Robo-Spinosaurus powers up!', true);
-  } else SFX.growl(t.def.voice);
+  } else dinoSfx(t, 'growl', t.def.voice);
   const screeching = t.type === 'raptor';
   for (let i = 0; i < W.things.length; i++) {
     const o = W.things[i];
@@ -4946,7 +4998,7 @@ function wake(t) {
 /* A wind-up the player is meant to see coming: the sprite pulses red and the dino hisses.
    Call it every frame of the wind-up — the cue only sounds on the frame the tell begins. */
 function telegraph(t, dur) {
-  if (!(t.tell > 0)) SFX.tell(t.def.voice);
+  if (!(t.tell > 0)) dinoSfx(t, 'tell', t.def.voice);
   t.tell = dur;
 }
 
@@ -5085,7 +5137,7 @@ function updateMosa(t, dt, dist, toYou, spd) {
     if (!t.hitDone && dist <= d.reach && losClear(t.x, t.y, P.x, P.y)) {
       t.hitDone = true;
       hurtPlayer(d.dmg);
-      SFX.chomp(false);
+      dinoSfx(t, 'chomp', false);
     }
     if (!(t.lunging > 0)) {
       t.lunging = 0; t.recover = MOSA_AFTER;
@@ -5103,7 +5155,7 @@ function updateMosa(t, dt, dist, toYou, spd) {
       t.coil = 0; t.hitDone = false;
       t.lunging = clamp((dist + MOSA_OVERSHOOT) / (spd * MOSA_STRIKE), 0.4, 2.0);   // long enough to carry past you from its full range
       t.lungeX = Math.cos(t.angle); t.lungeY = Math.sin(t.angle);
-      SFX.surge(); SFX.bite();
+      dinoSfx(t, 'surge'); dinoSfx(t, 'bite');
     }
     return;
   }
@@ -5200,7 +5252,7 @@ function updateDino(t, dt) {
     if (!t.hitDone && t.t >= d.wind) {
       t.hitDone = true;
       if (Math.hypot(P.x - t.x, P.y - t.y) <= d.reach + 0.45 && losClear(t.x, t.y, P.x, P.y)) hurtPlayer(d.dmg);
-      else SFX.bonk();
+      else dinoSfx(t, 'bonk');
     }
     if (t.t >= d.wind + 0.18) {
       t.state = 'rest'; t.t = 0;
@@ -5227,7 +5279,7 @@ function updateDino(t, dt) {
     if (!(t.charging > 0) && !(t.rearing > 0) && dist > 2.5 && dist < 12.0 &&
       Math.random() < dt * 2.0 && losClear(t.x, t.y, P.x, P.y)) {
       t.rearing = 0.5;
-      SFX.growl(0);
+      dinoSfx(t, 'growl', 0);
     }
     if (t.rearing > 0) {
       t.rearing -= dt;
@@ -5249,7 +5301,7 @@ function updateDino(t, dt) {
       const preX = t.x, preY = t.y;
       moveCircle(t, t.chargeX * spd * 1.7 * dt, t.chargeY * spd * 1.7 * dt, 0.3);
       if (Math.hypot(t.x - preX, t.y - preY) < 0.0005) {
-        t.charging = 0; t.stun = 0.8; t.state = 'stun'; SFX.bonk();
+        t.charging = 0; t.stun = 0.8; t.state = 'stun'; dinoSfx(t, 'bonk');
         return;
       }
       if (dist <= d.reach + 0.3 && losClear(t.x, t.y, P.x, P.y)) {
@@ -5272,7 +5324,7 @@ function updateDino(t, dt) {
      overheats: shorter cooldowns and a faster sweep. */
   if (t.type === 'spino') {
     const hot = t.hp < t.maxhp * 0.5;
-    if (hot && !t.overheat) { t.overheat = true; SFX.spinoRoar(); say('The Robo-Spinosaurus is overheating!', true); }
+    if (hot && !t.overheat) { t.overheat = true; dinoSfx(t, 'spinoRoar'); say('The Robo-Spinosaurus is overheating!', true); }
     if (t.fireCd > 0) t.fireCd -= dt;
     if (t.gunCd > 0) t.gunCd -= dt;
     if (t.inhale > 0) {
@@ -5282,12 +5334,12 @@ function updateDino(t, dt) {
       t.angle += Math.sign(da) * Math.min(Math.abs(da), turnRate * dt);
       t.emberT = (t.emberT || 0) - dt;
       if (t.emberT <= 0) { t.emberT = 0.04; spawnEmber(t); }
-      if (t.inhale <= 0) { t.roarT = 0.4; SFX.spinoRoar(); shake = Math.max(shake, 6); }
+      if (t.inhale <= 0) { t.roarT = 0.4; dinoSfx(t, 'spinoRoar'); shake = Math.max(shake, 6); }
       return;
     }
     if (t.roarT > 0) {
       t.roarT -= dt; t.frame = 2;
-      if (t.roarT <= 0) { t.breath = hot ? 1.4 : 1.15; t.fireT = 0; SFX.flame(t.breath); }
+      if (t.roarT <= 0) { t.breath = hot ? 1.4 : 1.15; t.fireT = 0; dinoSfx(t, 'flame', t.breath); }
       return;
     }
     if (t.breath > 0) {
@@ -5306,12 +5358,12 @@ function updateDino(t, dt) {
     }
     const seen = losClear(t.x, t.y, P.x, P.y);
     if (!(t.gunCd > 0) && dist < d.reach && seen) {
-      t.aim = hot ? 0.5 : 0.62; SFX.charge();
+      t.aim = hot ? 0.5 : 0.62; dinoSfx(t, 'charge');
       tip('cannon', 'Cannons charging — back off or claw it!');
       return;
     }
     if (!(t.fireCd > 0) && dist > d.reach + 0.3 && dist < 13 && seen && Math.abs(da) < 0.6 && Math.random() < dt * 1.5) {
-      t.inhale = 1.15; t.emberT = 0; SFX.inhale(1.15);
+      t.inhale = 1.15; t.emberT = 0; dinoSfx(t, 'inhale', 1.15);
       tip('inhale', 'It\'s breathing in — get behind a pillar or out of the line!');
       return;
     }
@@ -5343,7 +5395,7 @@ function updateDino(t, dt) {
         t.lunging = 0.55;
         t.lungeX = Math.cos(t.angle);
         t.lungeY = Math.sin(t.angle);
-        SFX.bite();
+        dinoSfx(t, 'bite');
       }
       return;
     }
@@ -5353,7 +5405,7 @@ function updateDino(t, dt) {
       const preX = t.x, preY = t.y;
       moveCircle(t, t.lungeX * spd * 2.4 * dt, t.lungeY * spd * 2.4 * dt, 0.3);
       if (Math.hypot(t.x - preX, t.y - preY) < 0.0005) {
-        t.lunging = 0; t.stun = 0.6; t.state = 'stun'; SFX.bonk();
+        t.lunging = 0; t.stun = 0.6; t.state = 'stun'; dinoSfx(t, 'bonk');
         return;
       }
       if (dist <= d.reach) {
@@ -5374,7 +5426,7 @@ function updateDino(t, dt) {
       t.chargeX = dx / (dist || 1);
       t.chargeY = dy / (dist || 1);
       t.angle = Math.atan2(t.chargeY, t.chargeX);
-      SFX.growl(1);
+      dinoSfx(t, 'growl', 1);
     }
     if (t.pawing > 0) {
       t.pawing -= dt;
@@ -5390,7 +5442,7 @@ function updateDino(t, dt) {
       const preX = t.x, preY = t.y;
       moveCircle(t, t.chargeX * spd * 1.9 * dt, t.chargeY * spd * 1.9 * dt, 0.3);
       if (Math.hypot(t.x - preX, t.y - preY) < 0.0005) {
-        t.trikeCharging = 0; t.stun = 0.8; t.state = 'stun'; SFX.bonk();
+        t.trikeCharging = 0; t.stun = 0.8; t.state = 'stun'; dinoSfx(t, 'bonk');
         return;
       }
       if (dist <= d.reach + 0.3 && losClear(t.x, t.y, P.x, P.y)) {
@@ -5407,7 +5459,7 @@ function updateDino(t, dt) {
       t.swoopCd = (t.swoopCd === undefined ? 0.8 + Math.random() * 1.2 : t.swoopCd) - dt;
       if (t.swoopCd <= 0 && dist > 3.2 && dist < 9 && losClear(t.x, t.y, P.x, P.y)) {
         t.swoop = 1.05; t.swoopCd = 2 + Math.random() * 1.5;
-        SFX.growl(d.voice);
+        dinoSfx(t, 'growl', d.voice);
       }
     }
     if (t.swoop > 0) {
@@ -5456,7 +5508,7 @@ function updateDino(t, dt) {
         t.leap = 0.34;
         t.leapX = Math.cos(t.angle);
         t.leapY = Math.sin(t.angle);
-        SFX.pounce();
+        dinoSfx(t, 'pounce');
       }
       return;
     }
@@ -5583,7 +5635,7 @@ function spawnFlame(t) {
 }
 
 function fireCannons(t) {
-  SFX.cannon(); shake = Math.max(shake, 12);
+  dinoSfx(t, 'cannon'); shake = Math.max(shake, 12);
   const fx = Math.cos(t.angle), fy = Math.sin(t.angle);
   for (let s = -1; s <= 1; s += 2) {
     const bx = t.x + fx * 1.0 - fy * 0.75 * s, by = t.y + fy * 1.0 + fx * 0.75 * s;
@@ -6069,6 +6121,7 @@ function frame(ts) {
   lastT = ts;
   if (mode === 'play') {
     update(dt);
+    dinoVoiceTick();
     musicTick();
     frozen = false;
   } else if (mode === 'editor' && edListen) musicTick();     // the editor's Listen button

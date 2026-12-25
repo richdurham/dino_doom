@@ -109,6 +109,7 @@ All of it is synthesized live in your browser: there are no music files.
 
 - **Every floor has a soundtrack**, and every track builds while dinos are actually hunting you: new parts come in, and once the hunt is properly on the track speeds up a little. On the nature tracks the birds and frogs fall silent when something big is near.
 - **A boss theme** takes over when a boss notices you, and builds as the boss weakens. Each boss adds its own colour: congas for the Carnotaurus, a temple bell and choir for the Bone King, an anvil and steam for the Robo-Spinosaurus. When it falls, there are a few seconds of quiet before the floor's own music comes back.
+- **You can hear where a dino is.** Growls, wind-ups and attacks come from its side, quieter with distance, and muffled when it is behind you or on the far side of a wall.
 - **The places make their own sounds.** Lava roars and bubbles, iron plating hums and clanks, mud walls gurgle and hide frogs, trees and vines rustle, gold walls ring faintly, and water laps around you. Each sound gets louder the closer you are, comes from the side its source is on, and is muffled by walls in between.
 
 | Track | Mood | Plays on |
