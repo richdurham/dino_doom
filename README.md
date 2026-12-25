@@ -33,6 +33,8 @@ Every dino flashes **red** while it winds up an attack. Step out of its line, th
 | Pause and level editor | `Esc` or `P` | **II** button, top left |
 | Music on and off | `M` | Pause menu |
 
+**Continue** on the title screen picks your run up at the last floor you reached, with the score and roars you arrived with. **Settings**, on the title screen and the pause menu, has look speed, flipping up and down, separate music and effects volumes, and the controls. Both are saved in your browser.
+
 The game switches between touch and mouse controls as you use them, so a touch-screen laptop works either way. On a tablet or phone, turn it sideways and use **Full Window** on the web page for the biggest view.
 
 ---
@@ -153,7 +155,7 @@ The game has no dependencies, and neither do its checks:
 node tools/check.js
 ```
 
-It parses every inline script, boots the game headlessly (`tools/harness.js` stubs the DOM, the 2D canvas and Web Audio), runs **the in-game editor's own audit** over all seven shipped floors, and plays 900 frames on each one with every dino awake, watching for exceptions, NaNs, and anything clipping out of the grid. It also plays every soundtrack calm and hunted (the Web Audio stub throws on a non-finite pitch or a ramp to zero, the way a browser does), checks the tempo only changes on a bar line, checks a boss brings its theme in and hands back to the floor's, and checks each floor's sounds are louder up close and swap sides when you turn round. It also walks the bands of dry, shallow and deep water, and runs a mosasaurus round a pond, a one-wide channel, a dead-end bay and the real lake, checking it never leaves the water or gets stuck.
+It parses every inline script, boots the game headlessly (`tools/harness.js` stubs the DOM, the 2D canvas and Web Audio), runs **the in-game editor's own audit** over all seven shipped floors, and plays 900 frames on each one with every dino awake, watching for exceptions, NaNs, and anything clipping out of the grid. It also plays every soundtrack calm and hunted (the Web Audio stub throws on a non-finite pitch or a ramp to zero, the way a browser does), checks the tempo only changes on a bar line, checks a boss brings its theme in and hands back to the floor's, and checks each floor's sounds are louder up close and swap sides when you turn round. It also walks the bands of dry, shallow and deep water, and runs a mosasaurus round a pond, a one-wide channel, a dead-end bay and the real lake, checking it never leaves the water or gets stuck. And it saves, continues and finishes a run, and reloads the settings.
 
 The floor audit calls `getEditorValidation()` rather than reimplementing its rules, so it can't drift from what the editor tells you when you build a level yourself. GitHub Actions runs the same command on every pull request.
 

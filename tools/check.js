@@ -20,6 +20,8 @@
  *  10. water   — deep water slows you, drops the camera to the surface, heaves the bob, and swishes
  *  11. mosasaurus — it can't leave the water, can't turn without swimming, swims on past you, and
  *                never gets stuck on a bank
+ *  12. menus   — Continue picks up the saved run and only a real run writes it, settings survive a
+ *                reload and reach the sound, and the editor paints every cell of a quick drag
  *
  * The level check calls getEditorValidation() rather than reimplementing its rules, so it
  * cannot drift from what the in-game editor tells a player.
@@ -69,7 +71,9 @@ console.log('\nsyntax');
     return done();
   }
   const ev = game.ev;
-  check('the game reaches the title screen', ev('mode') === 'title', 'mode = ' + ev('mode'));
+  check('the game opens on the logo screen', ev('mode') === 'press', 'mode = ' + ev('mode'));
+  ev('pressStart()');
+  check('and a press brings up the title', ev('mode') === 'title', 'mode = ' + ev('mode'));
   check('textures and sprites are baked',
     ev('Object.keys(TEX).length') > 10 && ev('Object.keys(SPR).length') > 10,
     ev('Object.keys(TEX).length') + ' textures, ' + ev('Object.keys(SPR).length') + ' sprite banks');
@@ -685,6 +689,64 @@ console.log('\nsyntax');
   });
   check('on Glassmere Lake none of them leave the water or get stuck', mosa.lake.off === 0 && mosa.lake.longest < MAX_PIVOT,
     'off the water ' + mosa.lake.off + ' times, stopped for up to ' + mosa.lake.longest.toFixed(2) + ' s');
+
+  const strike = JSON.parse(ev(`JSON.stringify((function () {
+    var d = DINOS.mosasaurus; return { need: (MOSA_RANGE_MAX + MOSA_OVERSHOOT) / (d.speed * MOSA_STRIKE), speed: d.speed };
+  })())`));
+  check('a strike from its full range has time to carry past you', strike.need <= 2.0, 'needs ' + strike.need.toFixed(2) + ' s of a 2 s limit');
+
+  /* ----------------------------------------------------------------- 12. menus */
+  console.log('\nmenus');
+  const buttons = function () { return game.els.ovBtns.children.map(function (b) { return b._text; }); };
+  // the stub never clears children when innerHTML is set, so each look at a menu starts from an empty row
+  const show = function (code) { if (game.els.ovBtns) game.els.ovBtns.children.length = 0; ev(code); return buttons(); };
+  const saved = function () { return JSON.parse(game.store.rexrumble).run; };
+
+  ev('startGame(false)');
+  check('a new game on the first floor leaves nothing to continue', saved() === null && show('titleScreen()')[0] === 'Start stomping');
+  ev('startGame(true); totalScore = 1234; P.roars = 2; loadLevel(2); totalScore = 9999; P.roars = 0;');
+  const run = saved();
+  check('reaching a floor saves it, with the score and roars you arrived with',
+    run && run.floor === 2 && run.score === 1234 && run.roars === 2 && run.easy === true, JSON.stringify(run));
+  check('the title offers to continue it', show('titleScreen()')[0] === 'Continue: ' + ev('LEVELS[2].name'), buttons().join(' | '));
+  show('newGame(false)');
+  check('a new game asks before replacing it', ev('mode') === 'title' && saved().floor === 2 && buttons()[0] === 'Keep my run', buttons().join(' | '));
+  ev('SET.easy = false; continueGame()');
+  check('continuing restores the floor, score, roars and difficulty',
+    ev('mode') === 'play' && ev('curLevel') === 2 && ev('totalScore') === 1234 && ev('P.roars') === 2 && ev('SET.easy') === true);
+  ev('playtesting = true; loadLevel(4); levelClear(); playtesting = false;');
+  check('playtesting a floor leaves the saved run alone', saved().floor === 2, JSON.stringify(saved()));
+  ev('continueGame(); levelClear();');
+  check('clearing a floor saves the next one', saved().floor === 3, JSON.stringify(saved()));
+  ev('loadLevel(LEVELS.length - 1); levelClear();');
+  check('finishing the game clears the saved run', saved() === null, JSON.stringify(saved()));
+
+  ev('SET.sens = 0.005; SET.invert = true; SET.musicVol = 0.5; SET.sfxVol = 0; applyVolume(); saveSet();');
+  check('the volumes reach the sound', ev('musicLevel.gain.value') === 0.25 && ev('sfxLevel.gain.value') === 0 &&
+    ev('musicBus._to === musicLevel && sfxBus._to === sfxLevel'));
+  ev('SET.sens = SENS; SET.invert = false; SET.musicVol = SET.sfxVol = 1; loadSet();');
+  check('settings survive a reload', ev('SET.sens === 0.005 && SET.invert && SET.musicVol === 0.5 && SET.sfxVol === 0'));
+  const pitch = function (inv) { return ev('SET.invert = ' + inv + '; loadLevel(0); look.dy = 20; update(1/60); P.lookPitch'); };
+  const up = pitch(true), down = pitch(false);
+  check('flipping up and down flips it', up > 0 && down < 0, up + ' and ' + down);
+  game.store.rexrumble = JSON.stringify({ sens: 'x', musicVol: 40, run: { floor: 99, score: 1, roars: 1 } });
+  ev('SET.run = null; loadSet();');
+  check('a damaged save is ignored', ev('SET.run') === null && ev('SET.musicVol') === 1);
+  show('mode = "title"; settingsScreen(titleScreen);');
+  check('Settings opens, and Esc has somewhere to go back to', buttons()[0] === 'Done' && ev('typeof menuBack') === 'function');
+  ev('menuBack()');
+  show('creditsScreen()');
+  check('Credits names the roar and the font', /BESTROFLMAN/.test(game.els.ovBody._html) && /Fredoka/.test(game.els.ovBody._html));
+
+  const gaps = ev(`(function () {
+    loadFloorToEditor(0);
+    edGrid = edGrid.map(function (r) { return '.'.repeat(MW); });
+    paintCell(2, 3, '#'); paintLine(2, 3, 14, 9, '#');
+    var n = 0, x;
+    for (x = 2; x <= 14; x++) if (edGrid.some(function (r) { return r[x] === '#'; })) n++;
+    return n;
+  })()`);
+  check('a quick drag in the editor leaves no gaps', gaps === 13, gaps + ' of 13 columns painted');
 
   done();
 })().catch(function (e) {

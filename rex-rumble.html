@@ -42,6 +42,7 @@ body{
 
 /* ---------- overlay ---------- */
 #overlay{position:absolute;inset:0;z-index:30;display:grid;place-content:center;
+  place-content:safe center;           /* a menu taller than the window scrolls from its top, instead of losing it */
   padding:24px;text-align:center;overflow:auto;
   background:radial-gradient(120% 90% at 50% 0%,#1d4230 0%,var(--deep) 62%);
   transition:opacity .25s,visibility 0s}
@@ -75,7 +76,59 @@ body.touch .how p:not(.mob){display:none}
 .btn:focus-visible{outline:3px solid var(--lime);outline-offset:4px}
 .btn.ghost{background:transparent;color:var(--bone);border-color:rgba(247,240,221,.5);
   box-shadow:0 5px 0 rgba(247,240,221,.22)}
-@media (prefers-reduced-motion:reduce){.btn{transition:none}}
+.btn.small{font-size:15px;padding:9px 20px}
+.brk{flex-basis:100%;height:0}
+
+/* the logo screen: just the logo and a prompt */
+#overlay.press{cursor:pointer}
+#overlay.press .titlewrap,#overlay.press #ovSub,#overlay.press #ovBtns{display:none}
+#overlay.press #ovBody{margin-top:0;max-width:none}
+.logo{display:block;margin:0 auto;width:min(620px,84vw,104vh);height:auto;overflow:visible;animation:bob 3.2s ease-in-out infinite}
+.logo use{stroke-linejoin:round}
+.prompt{display:inline-block;margin-top:clamp(16px,4vh,34px);padding:9px 30px 11px;border-radius:999px;border:0;
+  background:rgba(13,31,24,.78);color:var(--bone);font:600 clamp(18px,3vw,26px) Fredoka,system-ui,sans-serif;
+  cursor:pointer;animation:pulse 1.7s ease-in-out infinite}
+.prompt:focus-visible{outline:3px solid var(--lime);outline-offset:4px}
+@keyframes bob{50%{transform:translateY(-8px) rotate(-.7deg)}}
+@keyframes pulse{50%{opacity:.5}}
+@media (prefers-reduced-motion:reduce){.btn{transition:none} .logo,.prompt{animation:none}}
+
+/* settings and credits */
+.set{width:min(30rem,82vw);margin:0 auto;text-align:left}
+.srow{display:grid;grid-template-columns:8.5rem 1fr 3.6rem;align-items:center;gap:14px;min-height:42px;font-size:16px}
+.srow output{color:var(--egg);font-weight:600;text-align:right}
+.srow input{accent-color:var(--egg);cursor:pointer;margin:0}
+.srow input[type=range]{width:100%;height:28px}
+.srow input[type=checkbox]{width:24px;height:24px}
+.srow input:focus-visible{outline:3px solid var(--lime);outline-offset:3px;border-radius:6px}
+.keys{display:grid;grid-template-columns:8.5rem 1fr;gap:5px 14px;margin:14px 0 0;padding-top:14px;
+  border-top:2px dotted rgba(255,255,255,.14);font-size:15px;line-height:1.4;color:#d8e8dc}
+.keys dt{color:var(--lime);font-weight:600}
+.keys dd{margin:0}
+.keys.mob{display:none}
+body.touch .keys{display:none}
+body.touch .keys.mob{display:grid}
+.cred h2{margin:16px 0 2px;font-size:17px;font-weight:600;color:var(--lime)}
+.cred p{margin:0;font-size:15px;line-height:1.5;color:#d8e8dc}
+.cred a{color:var(--egg)}
+
+/* short windows, like the 16:9 frame on the web page: tighten up so the buttons stay in view */
+@media (max-height:640px) and (min-width:760px){
+  #overlay{padding:14px 24px}
+  #ovTitle{font-size:clamp(40px,11vh,68px)}
+  #ovSub{margin-top:8px;font-size:16px}
+  #ovBody{margin-top:12px;max-width:84ch}
+  .how p{margin:.3em 0;line-height:1.4}
+  .best{margin:8px 0 0}
+  #ovBtns{margin-top:16px;gap:12px}
+  .btn{padding:10px 24px}
+  .btn.small{padding:7px 18px}
+  .cred h2{margin-top:9px}
+  .set{width:min(54rem,88vw);display:grid;grid-template-columns:1fr 1fr;gap:0 40px;align-items:start}
+  .set .srow{grid-column:1;grid-template-columns:7rem 1fr 3.2rem}
+  .set .keys{grid-column:2;grid-row:1 / span 5;margin:0;padding:6px 0 0 24px;grid-template-columns:7rem 1fr;
+    border-top:0;border-left:2px dotted rgba(255,255,255,.14)}
+}
 
 /* ---------- touch controls ---------- */
 body{-webkit-touch-callout:none}
@@ -107,7 +160,7 @@ body.touch #bPause{display:block}
 #rotate{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:35;display:none;
   padding:8px 16px;border-radius:999px;background:rgba(13,31,24,.88);color:var(--bone);font-size:14px;
   pointer-events:none;white-space:nowrap}
-@media (orientation:portrait){body.touch #rotate{display:block}}
+@media (orientation:portrait){body.touch #rotate{display:block} body.touch #overlay{padding-top:64px}}
 
 /* ---------- Level Editor ---------- */
 #editorOverlay{position:fixed;inset:0;z-index:50;background:rgba(9,20,15,.96);
@@ -2494,7 +2547,7 @@ const DINOS = {
   carnotaurus: { spr: 'carnotaurus', hp: 380, speed: 2.3, dmg: 22, reach: 1.6, sight: 18, scale: 1.35, vOff: 0, pts: 1200, name: 'Carnotaurus', wind: 0.42, rest: 0.6, voice: 0 },
   borealosuchus: { spr: 'borealosuchus', hp: 180, speed: 1.05, dmg: 18, reach: 1.35, sight: 11, scale: 1.05, vOff: 0.22, pts: 450, name: 'Borealosuchus', wind: 0.35, rest: 0.8, voice: 1 },
   // swims: it can only go where there's water, and has its own brain (updateMosa). reach is how close a pass must come
-  mosasaurus: { spr: 'mosasaurus', hp: 170, speed: 2.9, dmg: 20, reach: 1.05, sight: 12, scale: 1.3, vOff: 0, pts: 500, name: 'Mosasaurus', wind: 0.4, rest: 0.6, voice: 1, swims: true },
+  mosasaurus: { spr: 'mosasaurus', hp: 170, speed: 2.3, dmg: 20, reach: 1.05, sight: 12, scale: 1.3, vOff: 0, pts: 500, name: 'Mosasaurus', wind: 0.4, rest: 0.6, voice: 1, swims: true },
   king: { spr: 'king', hp: 620, speed: 1.55, dmg: 17, reach: 1.9, sight: 22, scale: 2.3, vOff: 0, pts: 2500, name: 'The Bone King', wind: 0.55, rest: 0.75, voice: 3 },
   // reach is its cannon range; it has no ordinary bite (see the spinosaurus block in updateDino)
   spino: { spr: 'spino', hp: 680, speed: 1.2, dmg: 24, reach: 3.3, sight: 20, scale: 2.0, vOff: 0, pts: 5000, name: 'The Robo-Spinosaurus', wind: 0.6, rest: 0.8, voice: 3 }
@@ -3028,14 +3081,16 @@ function renderWorld(cam) {
    =================================================================== */
 
 let view, vctx, hs = 1;
-let mode = 'boot';          // boot | title | play | paused | clear | dead | win
+let mode = 'boot';          // boot | press | title | play | paused | clear | dead | win
 let curLevel = 0;
 let totalScore = 0;
 let msgs = [];
 let shake = 0, roarFx = 0, hitFx = 0, healFx = 0;
 let lastT = 0, acc = 0;
 
-const SET = { music: true, sfx: true, easy: false, sens: 0.0026 };
+const SENS = 0.0026;         // radians a pixel of mouse movement, at 1x look speed
+// `run` is the saved game: the floor last reached, with the score and roars you arrived with. Null when there isn't one.
+const SET = { music: true, sfx: true, easy: false, sens: SENS, invert: false, musicVol: 1, sfxVol: 1, run: null };
 
 const P = {
   x: 1.5, y: 1.5, ang: 0, dirX: 1, dirY: 0, planeX: 0, planeY: 0.72,
@@ -3061,6 +3116,14 @@ function loadSet() {
     if (typeof s.easy === 'boolean') SET.easy = s.easy;
     if (typeof s.sens === 'number') SET.sens = clamp(s.sens, 0.0008, 0.009);
     if (typeof s.best === 'number') SET.best = s.best;
+    if (typeof s.invert === 'boolean') SET.invert = s.invert;
+    if (typeof s.musicVol === 'number') SET.musicVol = clamp(s.musicVol, 0, 1);
+    if (typeof s.sfxVol === 'number') SET.sfxVol = clamp(s.sfxVol, 0, 1);
+    const g = s.run;
+    // the first floor isn't worth continuing: that is just a new game
+    if (g && Number.isInteger(g.floor) && g.floor > 0 && g.floor < LEVELS.length && Number.isFinite(g.score) && Number.isFinite(g.roars)) {
+      SET.run = { floor: g.floor, score: Math.max(0, g.score), roars: clamp(g.roars | 0, 0, P.maxRoars), easy: !!g.easy };
+    }
   } catch (e) { /* first visit, or storage is off */ }
 }
 function saveSet() {
@@ -3069,6 +3132,7 @@ function saveSet() {
 
 /* --------------------------------------------------------------- audio */
 let AC = null, master = null, sfxBus = null, musicBus = null, noiseBuf = null;
+let sfxLevel = null, musicLevel = null;      // the player's volume settings, after each bus (musicBus's own gain belongs to the tracks)
 let musicOn = false, nextNote = 0, step = 0, musicHeat = 0;
 
 let roarAudio = null;
@@ -3084,6 +3148,13 @@ function initRoarAudio() {
   } catch (e) { }
 }
 
+function applyVolume() {
+  if (!AC) return;
+  // squared, so halfway along the slider sounds about half as loud
+  sfxLevel.gain.value = SET.sfxVol * SET.sfxVol;
+  musicLevel.gain.value = SET.musicVol * SET.musicVol;
+}
+
 function audioStart() {
   initRoarAudio();            // start loading the roar now so the first roar isn't late
   if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
@@ -3095,8 +3166,11 @@ function audioStart() {
   master.connect(AC.destination);
   // Effects and music ride their own buses. The mix stays balanced whatever is happening,
   // and turning the sound effects off no longer takes the soundtrack down with them.
-  sfxBus = AC.createGain(); sfxBus.gain.value = 1; sfxBus.connect(master);
-  musicBus = AC.createGain(); musicBus.gain.value = 0.7; musicBus.connect(master);
+  sfxLevel = AC.createGain(); sfxLevel.connect(master);
+  musicLevel = AC.createGain(); musicLevel.connect(master);
+  applyVolume();
+  sfxBus = AC.createGain(); sfxBus.gain.value = 1; sfxBus.connect(sfxLevel);
+  musicBus = AC.createGain(); musicBus.gain.value = 0.7; musicBus.connect(musicLevel);
   const n = AC.sampleRate * 1.2;
   noiseBuf = AC.createBuffer(1, n, AC.sampleRate);
   const d = noiseBuf.getChannelData(0);
@@ -3250,7 +3324,7 @@ const SFX = {
     if (roarAudio && SET.sfx) {
       try {
         const a = roarAudio.cloneNode();
-        a.volume = 0.9;
+        a.volume = 0.9 * SET.sfxVol * SET.sfxVol;      // it plays outside the buses
         const p = a.play();
         if (p && p.catch) p.catch(function () {});
       } catch (e) {}
@@ -3271,7 +3345,7 @@ const SFX = {
     if (roarAudio && SET.sfx) {
       try {
         const a = roarAudio.cloneNode();
-        a.volume = 0.8; a.preservesPitch = false; a.playbackRate = 0.72;
+        a.volume = 0.8 * SET.sfxVol * SET.sfxVol; a.preservesPitch = false; a.playbackRate = 0.72;
         const p = a.play();
         if (p && p.catch) p.catch(function () {});
       } catch (e) {}
@@ -4270,6 +4344,8 @@ function bindInput() {
   addEventListener('pointerdown', pointerKind, true);
   // Losing focus (alt-tab, app switch, notification pull-down) must not leave keys or fingers stuck.
   addEventListener('blur', function () { releaseInputs(); if (mode === 'play') pause(); });
+  addEventListener('focus', function () { focusMenu(); });
+  document.getElementById('overlay').addEventListener('click', function () { if (mode === 'press') pressStart(); });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { releaseInputs(); if (mode === 'play') pause(); }
     else if (AC && AC.state === 'suspended') AC.resume();
@@ -4277,22 +4353,30 @@ function bindInput() {
 
   addEventListener('keydown', function (e) {
     const tg = e.target;
-    const typing = !!(tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT'));
+    const typing = !!(tg && ((tg.tagName === 'INPUT' && tg.type !== 'range' && tg.type !== 'checkbox') || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT'));
+    if (mode === 'press') {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || /^(Tab|Shift|Control|Alt|Meta|CapsLock|F\d+)$/.test(e.key)) return;
+      e.preventDefault();                         // or the same Enter would also press the title's first button
+      pressStart();
+      return;
+    }
     if (e.code === 'Escape') {
       if (e.repeat) return;
+      if (menuBack) { menuBack(); return; }
       if (mode === 'editor') { if (document.getElementById('edModal').classList.contains('show')) closeModal(); else closeLevelEditor(); }
       else if (mode === 'play') pause(); else if (mode === 'paused') resume();
       return;
     }
     if (typing || mode === 'editor') return;      // typing a floor name must not toggle music or steal key-repeat
-    if (e.repeat) { if (mode === 'play') e.preventDefault(); return; }
+    const pressKey = e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter';
+    if (e.repeat) { if (mode === 'play' || pressKey) e.preventDefault(); return; }   // a held key doesn't press menu buttons
     keys[e.code] = true;
-    if (e.code === 'KeyM') { SET.music = !SET.music; saveSet(); say(SET.music ? 'Music on' : 'Music off'); }
-    if (e.code === 'KeyP') { if (mode === 'play') pause(); else if (mode === 'paused') resume(); }
+    if (e.code === 'KeyM') toggleMusic();
+    if (e.code === 'KeyP') { if (menuBack) menuBack(); else if (mode === 'play') pause(); else if (mode === 'paused') resume(); }
     if (mode === 'play') {
       if (e.code === 'Space') { attack('bite'); e.preventDefault(); }
       if (e.code === 'KeyF') attack('claw');           // E is turn-right now (Q / E rotate)
-      if (e.code === 'KeyR' || e.code === 'ShiftLeft') doRoar();
+      if (e.code === 'KeyR' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') doRoar();
       if (e.code.indexOf('Arrow') === 0) e.preventDefault();
     }
   });
@@ -4373,26 +4457,81 @@ function bindInput() {
 }
 
 /* ---------------------------------------------------------------- flow */
-function overlay(title, sub, bodyHTML, buttons) {
+let menuBack = null;              // where Esc goes from a menu inside a menu; null on the top ones
+let menuFocus = null, menuTimer = 0;
+let settingsShow = null;          // refreshes the settings on screen; null when they aren't
+
+/* Put the keyboard on the menu's main button, so Enter works straight away. Not on touch, and not while the page
+   around an embedded game has the focus: taking it would scroll that page. */
+function focusMenu() {
+  if (!menuFocus || touchMode || !document.hasFocus()) return;
+  if (document.activeElement && document.activeElement !== document.body) return;
+  menuFocus.focus({ preventScroll: true });
+}
+
+/* opts: cls    a class for the overlay
+         back   what Esc does, on a menu opened from another one
+         focus  which button starts focused (0)
+         wait   ms before it is: Space is also Bite, so a menu that lands mid-fight mustn't take the next press */
+function overlay(title, sub, bodyHTML, buttons, opts) {
+  const o = opts || {};
   const ov = document.getElementById('overlay');
+  menuBack = o.back || null; menuFocus = null; settingsShow = null;
+  clearTimeout(menuTimer);
+  ov.className = o.cls || '';
+  ov.scrollTop = 0;
   document.getElementById('ovTitle').textContent = title;
   document.getElementById('ovSub').textContent = sub || '';
   document.getElementById('ovBody').innerHTML = bodyHTML || '';
   const row = document.getElementById('ovBtns');
   row.innerHTML = '';
-  (buttons || []).forEach(function (b) {
+  let first = null;
+  (buttons || []).forEach(function (b, i) {
+    if (b.brk) { const br = document.createElement('div'); br.className = 'brk'; row.appendChild(br); }
     const el = document.createElement('button');
-    el.className = 'btn' + (b.ghost ? ' ghost' : '');
+    el.className = 'btn' + (b.ghost ? ' ghost' : '') + (b.small ? ' small' : '');
     el.textContent = b.label;
-    el.addEventListener('click', b.go);
+    el.addEventListener('click', function () { b.go(); });
     row.appendChild(el);
+    if (i === (o.focus || 0)) first = el;
   });
   ov.classList.remove('hide');
+  if (o.wait) menuTimer = setTimeout(function () { menuFocus = first; focusMenu(); }, o.wait);
+  else { menuFocus = first; focusMenu(); }
 }
 function hideOverlay() {
+  menuBack = null; menuFocus = null; clearTimeout(menuTimer);
   const ov = document.getElementById('overlay');
   if (document.activeElement && ov.contains(document.activeElement)) document.activeElement.blur();   // hidden buttons keep no focus
   ov.classList.add('hide');
+}
+
+/* The font settings are attributes because page styles don't reach the <use> copies. */
+/* The logo, set in the game's own font: each letter tipped a little, then stacked in stroked layers for the weight, outline and depth. */
+const LOGO = (function () {
+  const rex = [['R', 358, 362, -4], ['E', 681, 346, 3], ['X', 1023, 358, -2]];
+  const rumble = [['R', 140, 650, 5], ['U', 359, 662, -4], ['M', 610, 652, 0], ['B', 851, 662, -4], ['L', 1056, 648, 3], ['E', 1260, 656, -2]];
+  const put = function (size) {
+    return function (l) { return '<text font-size="' + size + '" transform="translate(' + l[1] + ' ' + l[2] + ') rotate(' + l[3] + ')">' + l[0] + '</text>'; };
+  };
+  const layer = function (y, fill, stroke) {
+    return '<use href="#logoLetters" y="' + y + '" fill="' + fill + '"' + (stroke ? ' stroke="' + fill + '" stroke-width="' + stroke + '"' : '') + '/>';
+  };
+  return '<svg class="logo" viewBox="0 0 1400 735" role="img" aria-label="Rex Rumble"><defs><g id="logoLetters" font-weight="700" text-anchor="middle">' +
+    rex.map(put(460)).join('') + rumble.map(put(300)).join('') + '</g></defs>' +
+    layer(34, '#4a230b', 34) + layer(0, '#20140f', 34) + layer(5, '#ef6c35', 4) + layer(-7, '#fff1b8', 4) + layer(-1, '#ffd23f', 4) + '</svg>';
+})();
+
+function pressScreen() {
+  mode = 'press';
+  overlay('Rex Rumble', '', LOGO + '<button class="prompt">' + (touchMode ? 'Tap to start' : 'Click or press any key') + '</button>', [], { cls: 'press' });
+}
+/* The first press is also what lets the browser play sound, so the title arrives with a roar. */
+function pressStart() {
+  if (mode !== 'press') return;
+  audioStart();
+  SFX.roar();
+  titleScreen();
 }
 
 function titleScreen() {
@@ -4414,11 +4553,85 @@ function titleScreen() {
     '<p class="mob">Golden eggs are points, meat is lunch, and the green footprint is the way out.</p>' +
     '<p class="mob">Dark blue water is <b>deep</b>: you swim at half pace, and you are not alone in there.</p>' +
     '</div>' + best,
-    [
-      { label: 'Start stomping', go: function () { startGame(false); } },
-      { label: 'Easier mode', ghost: true, go: function () { startGame(true); } },
-      { label: '🦖 Level Editor', ghost: true, go: function () { openLevelEditor(0); } }
-    ]);
+    (SET.run ? [{ label: 'Continue: ' + LEVELS[SET.run.floor].name, go: continueGame }] : []).concat([
+      { label: SET.run ? 'New game' : 'Start stomping', ghost: !!SET.run, go: function () { newGame(false); } },
+      { label: SET.run ? 'New game, easier' : 'Easier mode', ghost: true, go: function () { newGame(true); } },
+      { label: '🦖 Level Editor', ghost: true, small: true, brk: true, go: function () { openLevelEditor(0); } },
+      { label: 'Settings', ghost: true, small: true, go: function () { settingsScreen(titleScreen); } },
+      { label: 'Credits', ghost: true, small: true, go: creditsScreen }
+    ]));
+}
+
+/* A new game replaces the saved run, so check first if there is one. */
+function newGame(easy) {
+  if (!SET.run) { startGame(easy); return; }
+  overlay('Start over?', 'You have a run waiting at ' + LEVELS[SET.run.floor].name + ', with ' + SET.run.score + ' points. A new game replaces it.', '', [
+    { label: 'Keep my run', go: titleScreen },
+    { label: 'Start a new game', ghost: true, go: function () { startGame(easy); } }
+  ], { back: titleScreen });
+}
+
+function toggleMusic() {
+  SET.music = !SET.music; saveSet();
+  if (settingsShow) settingsShow();
+  else if (mode === 'paused') pauseRefresh();
+  else if (mode === 'play') say(SET.music ? 'Music on' : 'Music off');
+}
+
+function settingsScreen(back) {
+  const slider = function (id, label, min, max, step) {
+    return '<label class="srow"><span>' + label + '</span><input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '"><output id="' + id + 'Out"></output></label>';
+  };
+  const leave = function () { saveSet(); back(); };
+  overlay('Settings', '', '<div class="set">' +
+    slider('setLook', 'Look speed', 0.3, 3.4, 0.1) +
+    '<label class="srow"><span>Flip up / down</span><input type="checkbox" id="setInvert"></label>' +
+    slider('setMusic', 'Music', 0, 100, 5) +
+    slider('setSfx', 'Sound effects', 0, 100, 5) +
+    '<dl class="keys"><dt>Move</dt><dd>W A S D, or ↑ ↓</dd><dt>Look</dt><dd>Mouse, or Q E and ← →</dd>' +
+    '<dt>Up and down</dt><dd>Mouse, Page Up / Down, or I K (Home levels it)</dd>' +
+    '<dt>Claw</dt><dd>Left click or F</dd><dt>Bite</dt><dd>Right click or Space</dd><dt>Roar</dt><dd>R or Shift</dd>' +
+    '<dt>Pause</dt><dd>Esc or P</dd><dt>Music on / off</dt><dd>M</dd></dl>' +
+    '<dl class="keys mob"><dt>Walk</dt><dd>Drag on the left side</dd><dt>Look</dt><dd>Drag on the right side</dd>' +
+    '<dt>Attack</dt><dd>Claw, Bite and Roar buttons</dd><dt>Pause</dt><dd>The II button, top left</dd></dl></div>',
+    [{ label: 'Done', go: leave }], { back: leave });
+
+  const el = function (id) { return document.getElementById(id); };
+  settingsShow = function () {
+    el('setLook').value = SET.sens / SENS;
+    el('setLookOut').textContent = (SET.sens / SENS).toFixed(1) + 'x';
+    el('setInvert').checked = SET.invert;
+    el('setMusic').value = SET.musicVol * 100;
+    el('setMusicOut').textContent = SET.music ? Math.round(SET.musicVol * 100) + '%' : 'Off';
+    el('setSfx').value = SET.sfxVol * 100;
+    el('setSfxOut').textContent = Math.round(SET.sfxVol * 100) + '%';
+  };
+  const on = function (id, ev, fn) { el(id).addEventListener(ev, function () { fn(this); applyVolume(); settingsShow(); }); };
+  on('setLook', 'input', function (i) { SET.sens = clamp(i.value * SENS, 0.0008, 0.009); });
+  on('setInvert', 'change', function (i) { SET.invert = i.checked; saveSet(); });
+  on('setMusic', 'input', function (i) { SET.musicVol = i.value / 100; SET.music = true; });    // moving it turns music back on
+  on('setSfx', 'input', function (i) { SET.sfxVol = i.value / 100; });
+  // on letting go: save, and play something at the new level (no music plays behind a menu, so it gets a short phrase)
+  on('setLook', 'change', saveSet);
+  on('setMusic', 'change', function () {
+    saveSet(); audioStart(); applyVolume();
+    [220, 277, 330, 440].forEach(function (f, i) { tone(f, f, 0.45, 'triangle', 0.16, i * 0.13, musicLevel); });
+  });
+  on('setSfx', 'change', function () { saveSet(); audioStart(); applyVolume(); SFX.pick(); });
+  settingsShow();
+}
+
+function creditsScreen() {
+  const link = function (url, text) { return '<a href="' + url + '" target="_blank" rel="noopener">' + text + '</a>'; };
+  overlay('Credits', '', '<div class="cred">' +
+    '<h2>Game</h2><p>Design, code and floors by Rich Durham</p>' +
+    '<h2>Art, music and sound effects</h2><p>Drawn and played live by the game’s own code</p>' +
+    '<h2>T. rex roar</h2><p>Adapted from ' + link('https://freesound.org/people/BESTROFLMAN/sounds/212433/', 'BESTROFLMAN on FreeSound') +
+    ', ' + link('https://creativecommons.org/licenses/by/3.0/', 'CC BY 3.0') + '</p>' +
+    '<h2>Lettering</h2><p>' + link('https://github.com/hafontia/Fredoka-One', 'Fredoka') + ' by The Fredoka Project Authors, ' +
+    link('https://openfontlicense.org', 'SIL Open Font License 1.1') + '</p>' +
+    '<h2>Source</h2><p>' + link('https://github.com/richdurham/dino_doom', 'On GitHub') + ', under the MIT License</p></div>',
+    [{ label: 'Back', go: titleScreen }], { back: titleScreen });
 }
 
 let floorStartScore = 0, floorStartRoars = 1;   // what a floor retry goes back to (no farming score by dying)
@@ -4433,9 +4646,26 @@ function startGame(easy) {
   loadLevel(0);
 }
 
+/* Pick the saved run up at the start of the floor it had reached. */
+function continueGame() {
+  const g = SET.run;
+  if (!g) return;
+  SET.easy = g.easy;
+  audioStart();
+  playtesting = false;
+  totalScore = g.score; P.eggs = 0; P.roars = g.roars;
+  loadLevel(g.floor);
+}
+function saveRun(floor, score, roars) {
+  if (playtesting) return;                        // testing a floor leaves the real run alone
+  SET.run = floor > 0 ? { floor: floor, score: score, roars: roars, easy: SET.easy } : null;
+  saveSet();
+}
+
 function loadLevel(i, retry) {
   if (retry) { totalScore = floorStartScore; P.roars = floorStartRoars; }
   else { floorStartScore = totalScore; floorStartRoars = P.roars; }
+  saveRun(i, floorStartScore, floorStartRoars);
   lockHinted = false; edEditedRunning = false;
   curLevel = i;
   musicTrack = null;                              // every floor starts its music from the top, a retry too
@@ -4465,7 +4695,7 @@ function loadLevel(i, retry) {
   tryLock();
 }
 
-function pause() {
+function pause(focus) {
   if (mode !== 'play') return;
   mode = 'paused';
   if (document.pointerLockElement === view) document.exitPointerLock();
@@ -4477,11 +4707,12 @@ function pause() {
     { label: 'Keep stomping', go: resume },
     { label: 'Restart this floor', ghost: true, go: function () { loadLevel(curLevel, true); } },
     { label: 'Edit this floor', ghost: true, go: function () { openLevelEditor(curLevel); } },
-    { label: SET.music ? 'Turn music off' : 'Turn music on', ghost: true, go: function () { SET.music = !SET.music; saveSet(); pauseRefresh(); } },
-    { label: 'Back to the start', ghost: true, go: titleScreen }
-  ]);
+    { label: 'Settings', ghost: true, small: true, brk: true, go: function () { settingsScreen(function () { pauseRefresh(3); }); } },
+    { label: SET.music ? 'Turn music off' : 'Turn music on', ghost: true, small: true, go: function () { toggleMusic(); } },
+    { label: 'Back to the start', ghost: true, small: true, go: titleScreen }
+  ], { focus: focus });
 }
-function pauseRefresh() { mode = 'play'; pause(); }
+function pauseRefresh(focus) { mode = 'play'; pause(focus === undefined ? 4 : focus); }    // 4: the music button
 function resume() {
   mode = 'play'; hideOverlay();
   tryLock();
@@ -4505,7 +4736,8 @@ function levelClear() {
     playtesting ? [{ label: 'Back to the editor', go: function () { openLevelEditor(curLevel); } },
                    { label: 'Back to the start', ghost: true, go: titleScreen }] :
     last ? [{ label: 'Play again', go: titleScreen }] :
-      [{ label: 'Next floor', go: function () { loadLevel(curLevel + 1); } }]);
+      [{ label: 'Next floor', go: function () { loadLevel(curLevel + 1); } }], { wait: 700 });
+  saveRun(last ? 0 : curLevel + 1, totalScore, P.roars);     // leaving from this screen still counts the floor as cleared
   if (last && !playtesting) {                 // a playtest of an edited floor never sets the best score
     if (!SET.best || totalScore > SET.best) { SET.best = totalScore; }
     saveSet();
@@ -4525,7 +4757,7 @@ function gameOver() {
   overlay('Flat on your tail', 'The dinos chased you off this floor.',
     '<div class="how"><p>Nothing is lost — the floor starts fresh, with the score and roars you arrived with.</p></div>',
     [{ label: 'Try this floor again', go: function () { loadLevel(curLevel, true); } },
-    { label: 'Back to the start', ghost: true, go: titleScreen }]);
+    { label: 'Back to the start', ghost: true, go: titleScreen }], { wait: 700 });
 }
 
 /* --------------------------------------------------------------- combat
@@ -4869,7 +5101,7 @@ function updateMosa(t, dt, dist, toYou, spd) {
     swimOn(t, toYou, spd * MOSA_TELL_SPEED, MOSA_TURN * MOSA_TELL_TURN, dt);
     if (!(t.coil > 0)) {
       t.coil = 0; t.hitDone = false;
-      t.lunging = clamp((dist + MOSA_OVERSHOOT) / (spd * MOSA_STRIKE), 0.4, 1.6);
+      t.lunging = clamp((dist + MOSA_OVERSHOOT) / (spd * MOSA_STRIKE), 0.4, 2.0);   // long enough to carry past you from its full range
       t.lungeX = Math.cos(t.angle); t.lungeY = Math.sin(t.angle);
       SFX.surge(); SFX.bite();
     }
@@ -5406,7 +5638,7 @@ function update(dt) {
 
   // vertical pitch look (tilt head up/down to gaze into tall trees/canopy or down at feet)
   if (!P.lookPitch) P.lookPitch = 0;
-  P.lookPitch = clamp(P.lookPitch - (look.dy || 0) * SET.sens * 38, -80, 80);
+  P.lookPitch = clamp(P.lookPitch - (look.dy || 0) * (SET.invert ? -1 : 1) * SET.sens * 38, -80, 80);
   look.dy = 0;
   if (keys.PageUp || keys.KeyI) P.lookPitch = clamp(P.lookPitch + 90 * dt, -80, 80);
   if (keys.PageDown || keys.KeyK) P.lookPitch = clamp(P.lookPitch - 90 * dt, -80, 80);
@@ -6149,9 +6381,10 @@ function initEditorUI() {
   edCanvas.addEventListener('pointermove', function (e) {
     const pos = getCellCoords(e);
     const moved = pos.gx !== edHoverX || pos.gy !== edHoverY;
+    if (edIsDrawing) paintLine(edHoverX, edHoverY, pos.gx, pos.gy, edErase ? '.' : edActiveChar);
     edHoverX = pos.gx; edHoverY = pos.gy;
-    if (edIsDrawing) paintCell(pos.gx, pos.gy, edErase ? '.' : edActiveChar);
-    else if (moved) renderEditorGrid();
+    if (edIsDrawing) return;
+    if (moved) renderEditorGrid();
   });
   edCanvas.addEventListener('pointerup', endStroke);
   edCanvas.addEventListener('pointercancel', endStroke);
@@ -6249,6 +6482,13 @@ function saveCurrentEditorFloor() {
   const m = document.getElementById('edMusic').value;
   if (trackOk(m)) lvl.music = m;
   lvl.ceilH = clamp(parseFloat(document.getElementById('edCeilH').value) || 1.35, 1, 4);
+}
+
+/* A quick drag jumps several cells between two pointer events, so paint the ones in between too. */
+function paintLine(x0, y0, x1, y1, ch) {
+  const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+  if (ch === 'P' || ch === 'E' || !n) { paintCell(x1, y1, ch); return; }    // there is only one of these: just move it
+  for (let i = 1; i <= n; i++) paintCell(Math.round(x0 + (x1 - x0) * i / n), Math.round(y0 + (y1 - y0) * i / n), ch);
 }
 
 function paintCell(gx, gy, chToPaint) {
@@ -6700,7 +6940,7 @@ function boot() {
   addEventListener('resize', resize);
   setTouchMode(detectTouch());
   document.getElementById('loading').classList.add('hide');
-  titleScreen();
+  pressScreen();
   requestAnimationFrame(frame);
 }
 // This script sits at the end of <body>, so the page is already parsed: start right away (after one paint of the
