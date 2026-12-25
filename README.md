@@ -30,10 +30,15 @@ Every dino flashes **red** while it winds up an attack. Step out of its line, th
 | Claw | Left click or `F` | **Claw** button |
 | Bite | Right click or `Space` | **Bite** button |
 | Roar | `R` or `Shift` | **Roar** button |
+| View from behind, on and off | `V` | **Settings** |
 | Pause and level editor | `Esc` or `P` | **II** button, top left |
 | Music on and off | `M` | Pause menu |
 
-The game switches between touch and mouse controls as you use them, so a touch-screen laptop works either way. On a tablet or phone, turn it sideways and use **Full Window** on the web page for the biggest view.
+**Continue** on the title screen picks your run up at the last floor you reached, with the score and roars you arrived with. **Settings**, on the title screen and the pause menu, has the view (through your own eyes, or from above and behind), look speed, flipping up and down, separate music and effects volumes, and the controls. Both are saved in your browser.
+
+**Controller** (Xbox names; a PlayStation pad works the same way by position): left stick or D-pad moves, right stick looks and clicks to level out, `RT` `RB` `X` claw, `LT` `LB` `A` bite, `Y` roars, clicking the left stick changes the view, `Start` pauses, `Back` turns music on and off, and `B` backs out of menus. Stick speed and rumble are in **Settings** once a controller has been used. The level editor needs a mouse or touch.
+
+The game switches between controller, touch and mouse controls as you use them, so a touch-screen laptop works either way. On a tablet or phone, turn it sideways and use **Full Window** on the web page for the biggest view.
 
 ---
 
@@ -87,7 +92,7 @@ Every dino is drawn from the front, the side and behind, so you can tell at a gl
 </tr>
 <tr>
 <td><img src="media/biomes/biome-murky-bayou.jpg" alt="Murky Bayou"><br><b>Murky Bayou</b><br>A cypress swamp with a bone gate, a fossil key, and the Carnotaurus standing guard. The way out only appears once it falls.</td>
-<td><img src="media/biomes/biome-glassmere-lake.jpg" alt="Glassmere Lake"><br><b>Glassmere Lake</b><br>A ring of pines, grass that winds between the water, and mosasaurs circling in the deep. The last stretch to the exit is a swim.</td>
+<td><img src="media/biomes/biome-glassmere-lake.jpg" alt="Glassmere Lake"><br><b>Glassmere Lake</b><br>A ring of pines, grass that winds between the water, and mosasaurs circling in the deep. You can wade to the exit, but one egg sits out where only a swim will reach it.</td>
 </tr>
 <tr>
 <td><img src="media/biomes/biome-bubbling-basalt.jpg" alt="Bubbling Basalt"><br><b>Bubbling Basalt</b><br>Volcanic caverns, ash floors, glowing lava walls, and a raptor pack that likes the heat.</td>
@@ -107,6 +112,7 @@ All of it is synthesized live in your browser: there are no music files.
 
 - **Every floor has a soundtrack**, and every track builds while dinos are actually hunting you: new parts come in, and once the hunt is properly on the track speeds up a little. On the nature tracks the birds and frogs fall silent when something big is near.
 - **A boss theme** takes over when a boss notices you, and builds as the boss weakens. Each boss adds its own colour: congas for the Carnotaurus, a temple bell and choir for the Bone King, an anvil and steam for the Robo-Spinosaurus. When it falls, there are a few seconds of quiet before the floor's own music comes back.
+- **You can hear where a dino is.** Growls, wind-ups and attacks come from its side, quieter with distance, and muffled when it is behind you or on the far side of a wall.
 - **The places make their own sounds.** Lava roars and bubbles, iron plating hums and clanks, mud walls gurgle and hide frogs, trees and vines rustle, gold walls ring faintly, and water laps around you. Each sound gets louder the closer you are, comes from the side its source is on, and is muffled by walls in between.
 
 | Track | Mood | Plays on |
@@ -153,7 +159,7 @@ The game has no dependencies, and neither do its checks:
 node tools/check.js
 ```
 
-It parses every inline script, boots the game headlessly (`tools/harness.js` stubs the DOM, the 2D canvas and Web Audio), runs **the in-game editor's own audit** over all seven shipped floors, and plays 900 frames on each one with every dino awake, watching for exceptions, NaNs, and anything clipping out of the grid. It also plays every soundtrack calm and hunted (the Web Audio stub throws on a non-finite pitch or a ramp to zero, the way a browser does), checks the tempo only changes on a bar line, checks a boss brings its theme in and hands back to the floor's, and checks each floor's sounds are louder up close and swap sides when you turn round. It also walks the bands of dry, shallow and deep water, and runs a mosasaurus round a pond, a one-wide channel, a dead-end bay and the real lake, checking it never leaves the water or gets stuck.
+It parses every inline script, boots the game headlessly (`tools/harness.js` stubs the DOM, the 2D canvas and Web Audio), runs **the in-game editor's own audit** over all seven shipped floors, and plays 900 frames on each one with every dino awake, watching for exceptions, NaNs, and anything clipping out of the grid. It also plays every soundtrack calm and hunted (the Web Audio stub throws on a non-finite pitch or a ramp to zero, the way a browser does), checks the tempo only changes on a bar line, checks a boss brings its theme in and hands back to the floor's, and checks each floor's sounds are louder up close and swap sides when you turn round. It also walks the bands of dry, shallow and deep water, and runs a mosasaurus round a pond, a one-wide channel, a dead-end bay and the real lake, checking it never leaves the water or gets stuck. And it saves, continues and finishes a run, and reloads the settings.
 
 The floor audit calls `getEditorValidation()` rather than reimplementing its rules, so it can't drift from what the editor tells you when you build a level yourself. GitHub Actions runs the same command on every pull request.
 

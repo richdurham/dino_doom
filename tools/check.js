@@ -20,6 +20,12 @@
  *  10. water   — deep water slows you, drops the camera to the surface, heaves the bob, and swishes
  *  11. mosasaurus — it can't leave the water, can't turn without swimming, swims on past you, and
  *                never gets stuck on a bank
+ *  12. menus   — Continue picks up the saved run and only a real run writes it, settings survive a
+ *                reload and reach the sound, and the editor paints every cell of a quick drag
+ *  13. dino sounds — a dino is heard from where it is, and keeps its place as you turn
+ *  14. controller — sticks, buttons, rumble, handing over to the keyboard, and only one press per push
+ *  15. effects — sparks, sparkles and spray appear when they should, within a limit, and go away
+ *  16. view from behind — it switches, is remembered, and no wall ever comes between you and the camera
  *
  * The level check calls getEditorValidation() rather than reimplementing its rules, so it
  * cannot drift from what the in-game editor tells a player.
@@ -69,7 +75,9 @@ console.log('\nsyntax');
     return done();
   }
   const ev = game.ev;
-  check('the game reaches the title screen', ev('mode') === 'title', 'mode = ' + ev('mode'));
+  check('the game opens on the logo screen', ev('mode') === 'press', 'mode = ' + ev('mode'));
+  ev('pressStart()');
+  check('and a press brings up the title', ev('mode') === 'title', 'mode = ' + ev('mode'));
   check('textures and sprites are baked',
     ev('Object.keys(TEX).length') > 10 && ev('Object.keys(SPR).length') > 10,
     ev('Object.keys(TEX).length') + ' textures, ' + ev('Object.keys(SPR).length') + ' sprite banks');
@@ -685,6 +693,231 @@ console.log('\nsyntax');
   });
   check('on Glassmere Lake none of them leave the water or get stuck', mosa.lake.off === 0 && mosa.lake.longest < MAX_PIVOT,
     'off the water ' + mosa.lake.off + ' times, stopped for up to ' + mosa.lake.longest.toFixed(2) + ' s');
+
+  const strike = JSON.parse(ev(`JSON.stringify((function () {
+    var d = DINOS.mosasaurus; return { need: (MOSA_RANGE_MAX + MOSA_OVERSHOOT) / (d.speed * MOSA_STRIKE), speed: d.speed };
+  })())`));
+  check('a strike from its full range has time to carry past you', strike.need <= 2.0, 'needs ' + strike.need.toFixed(2) + ' s of a 2 s limit');
+
+  /* ------------------------------------------------------------ 13. dino sounds */
+  console.log('\ndino sounds');
+  const ears = JSON.parse(ev(`JSON.stringify((function () {
+    audioStart(); SET.sfx = true;
+    loadLevel(0); mode = 'play';
+    var dino = W.things.find(function (t) { return t.kind === 'dino'; });
+    // an empty room, looking east (so south, +y, is on the right), with the dino put wherever each check wants it
+    var solid = solidAt; solidAt = function () { return false; };
+    P.x = P.y = 12; P.ang = 0; P.dirX = 1; P.dirY = 0; P.planeX = 0; P.planeY = FOV;
+    var at = function (x, y) { dino.x = 12 + x; dino.y = 12 + y; return dinoHear(dino); };
+    var out = { right: at(0, 3), left: at(0, -3), ahead: at(3, 0), behind: at(-3, 0), far: at(9, 0), on: at(0.05, 0.05) };
+    var n = AC.log.length, bad = [];
+    [['growl', 2], ['tell', 1], ['chomp', false], ['surge'], ['bite'], ['bonk'], ['spinoRoar'], ['flame', 1.4], ['charge'], ['inhale', 1.15], ['pounce'], ['cannon']].forEach(function (c) {
+      var from = AC.log.length;
+      at(0, 3); dinoSfx(dino, c[0], c[1]);
+      var v = dinoVoices[dinoVoices.length - 1], mine = AC.log.slice(from);
+      // follow each note out: it has to end up in the dino's own bus, never straight in the effects
+      if (!mine.length || !mine.every(function (e) { var x = e.to; while (x && x !== v.g && x !== sfxBus) x = x._to; return x === v.g; })) bad.push(c[0]);
+      if (!(v.pan.pan.value > 0.5) || v.pan._to !== sfxBus) bad.push(c[0] + ' (pan)');
+    });
+    out.bad = bad; out.leaked = dinoOut !== null;
+    var from = AC.log.length; SFX.claw();
+    out.mine = AC.log.slice(from).every(function (e) { var x = e.to; while (x && x !== sfxBus) x = x._to; return x === sfxBus; });
+    // turning round mid-sound moves it to the other side
+    var v = dinoVoices[dinoVoices.length - 1], went = null;
+    v.pan.pan.setTargetAtTime = function (x) { went = x; };
+    P.planeY = -FOV; P.dirX = -1; dinoVoiceTick(); out.turned = went;
+    AC.currentTime += DINO_VOICE + 1; dinoVoiceTick(); out.left_over = dinoVoices.length;
+    P.planeY = FOV; P.dirX = 1;
+    solidAt = function (x) { return x > 13 && x < 14; };
+    out.walled = at(3, 0);
+    solidAt = solid;
+    return out;
+  })())`));
+  check('a dino on your right is heard on the right, and on your left on the left', ears.right.pan > 0.5 && ears.left.pan < -0.5, ears.right.pan + ' and ' + ears.left.pan);
+  check('one straight ahead, or on top of you, is in the middle', Math.abs(ears.ahead.pan) < 0.01 && Math.abs(ears.on.pan) < 0.1);
+  check('further off is quieter, but never lost', ears.far.gain < ears.ahead.gain && ears.far.gain > 0.3, ears.ahead.gain + ' then ' + ears.far.gain);
+  check('one behind you, or behind a wall, is muffled', ears.behind.cutoff < ears.ahead.cutoff / 2 && ears.walled.cutoff < ears.ahead.cutoff / 2 && ears.walled.gain < ears.ahead.gain);
+  check('every dino sound plays from the dino', ears.bad.length === 0 && !ears.leaked, ears.bad.join(', '));
+  check('your own claws stay in the middle', ears.mine);
+  check('a sound swaps sides if you turn round while it plays', ears.turned < -0.5, String(ears.turned));
+  check('and is cleared away afterwards', ears.left_over === 0, ears.left_over + ' left');
+
+  /* ------------------------------------------------------------- 14. controller */
+  console.log('\ncontroller');
+  const pad = JSON.parse(ev(`JSON.stringify((function () {
+    var buzz = [], pad = { index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: [],
+      vibrationActuator: { playEffect: function (k, o) { buzz.push(o.duration); return Promise.resolve(); } } };
+    for (var i = 0; i < 17; i++) pad.buttons.push({ pressed: false, value: 0 });
+    navigator.getGamepads = function () { return [null, pad]; };
+    pad.index = 1;
+    var press = function (b) { pad.buttons[b] = { pressed: true, value: 1 }; padTick(1 / 60); };
+    var lift = function () { pad.buttons.forEach(function (b) { b.pressed = false; b.value = 0; }); padTick(1 / 60); };
+    var out = {}, solid = solidAt;
+    pressScreen(); padTick(1 / 60); out.idle = mode === 'press' && !padOn;
+    press(0); out.start = mode; lift();
+    loadLevel(0); W.things.forEach(function (t) { if (t.kind === 'dino') t.alive = false; });
+    solidAt = function () { return false; };
+    var run = function (axes, n) { P.x = P.y = 12; P.ang = 0; P.lookPitch = 0; pad.axes = axes; for (var f = 0; f < n; f++) { padTick(1 / 60); update(1 / 60); } return { x: P.x - 12, y: P.y - 12, ang: P.ang, pitch: P.lookPitch }; };
+    out.fwd = run([0, -1, 0, 0], 30); out.half = run([0, -0.5, 0, 0], 30); out.right = run([1, 0, 0, 0], 30);
+    out.drift = run([0.1, -0.12, 0.1, 0.08], 30);
+    out.look = run([0, 0, 1, 0], 30); out.up = run([0, 0, 0, -1], 30); out.nudge = run([0, 0, 0.5, 0], 30);
+    pad.axes = [0, 0, 0, 0];
+    solidAt = solid;
+    var kinds = [];
+    [7, 5, 2, 6, 4, 0].forEach(function (b) { P.atk = null; press(b); kinds.push(P.atk && P.atk.kind); lift(); });
+    out.kinds = kinds.join(' ');
+    P.roars = 3; press(3); padTick(1 / 60); padTick(1 / 60); out.roars = P.roars; lift();
+    out.buzzed = buzz.length; SET.rumble = false; press(3); lift(); out.quiet = buzz.length; SET.rumble = true;
+    press(9); out.paused = mode; padTick(1 / 60); out.stays = mode; lift(); press(1); out.resumed = mode; lift();
+    pad.axes = [0, -1, 0, 0]; padTick(1 / 60); var moving = padIn.fwd;
+    pad.axes = [0, -0.3, 0, 0]; padUse(false); padTick(1 / 60); out.handed = moving === 1 && padIn.fwd === 0 && !padOn;
+    navigator.getGamepads = undefined; pad.axes = [0, 0, 0, 0]; padTick(1 / 60);
+    SET.easy = false;
+    return out;
+  })())`));
+  check('any button leaves the logo screen, and a resting pad does nothing', pad.idle && pad.start === 'title', JSON.stringify([pad.idle, pad.start]));
+  check('the left stick walks and strafes, slower for a gentle push', pad.fwd.x > 1 && Math.abs(pad.fwd.y) < 0.01 && pad.right.y > 1 && pad.half.x > 0.2 && pad.half.x < pad.fwd.x * 0.6, JSON.stringify([pad.fwd, pad.right, pad.half]));
+  check('a stick that rests off centre doesn\'t drift', pad.drift.x === 0 && pad.drift.y === 0 && pad.drift.ang === 0 && pad.drift.pitch === 0, JSON.stringify(pad.drift));
+  check('the right stick looks, finely near the middle', Math.abs(pad.look.ang - 1.5) < 0.01 && pad.up.pitch > 0 && pad.nudge.ang > 0 && pad.nudge.ang < pad.look.ang / 4, JSON.stringify([pad.look, pad.up, pad.nudge]));
+  check('triggers, bumpers and face buttons claw and bite', pad.kinds === 'claw claw claw bite bite bite', pad.kinds);
+  check('holding a button is one press', pad.roars === 2, pad.roars + ' roars left of 3');
+  check('a roar rumbles, unless rumble is off', pad.buzzed === 1 && pad.quiet === 1, pad.buzzed + ', ' + pad.quiet);
+  check('Start pauses once, and B carries on', pad.paused === 'paused' && pad.stays === 'paused' && pad.resumed === 'play', JSON.stringify([pad.paused, pad.stays, pad.resumed]));
+  check('a key takes over from the pad', pad.handed);
+
+  /* ---------------------------------------------------------------- 15. effects */
+  console.log('\neffects');
+  const fx = JSON.parse(ev(`JSON.stringify((function () {
+    var motes = function (spr) { return W.things.filter(function (t) { return t.mote && t.alive && (!spr || t.spr === spr); }); };
+    var out = {}, f;
+    loadLevel(0); P.invT = 1e9;
+    var egg = W.things.find(function (t) { return t.type === 'egg'; }), dino = W.things.find(function (t) { return t.kind === 'dino'; });
+    W.things.forEach(function (t) { if (t.kind === 'dino' && t !== dino) t.alive = false; });
+    P.x = egg.x; P.y = egg.y; pickup(egg); out.glints = motes('glint').length;
+    P.x = dino.x + 1; P.y = dino.y; hitSparks(dino, false); out.claw = motes('spark').length;
+    hitSparks(dino, true); out.bite = motes('spark').length - out.claw;
+    out.near = motes('spark').every(function (t) { return Math.hypot(t.x - P.x, t.y - P.y) < 1; });
+    for (f = 0; f < 50; f++) hitSparks(dino, true);
+    out.cap = W.motes === motes().length && W.motes <= MOTES_MAX;
+    dino.alive = false;
+    P.x = W.spawn.x; P.y = W.spawn.y;
+    for (f = 0; f < 150; f++) update(1 / 60);
+    out.after = W.motes; out.listed = W.things.filter(function (t) { return t.mote; }).length;
+    loadLevel(LEVELS.findIndex(function (L) { return L.name === 'Glassmere Lake'; }));
+    var m = W.things.find(function (t) { return t.type === 'mosasaurus'; });
+    m.state = 'chase'; swimOn(m, m.angle, m.def.speed, MOSA_TURN, 1 / 60); out.calm = motes('spray').length;
+    // point it down its longest run of open water, so the bank doesn't cut the strike short
+    for (var a = 0, room = -1; a < 16; a++) { var q = swimRoom(m, a * TAU / 16, 6); if (q > room) { room = q; m.angle = a * TAU / 16; } }
+    m.coil = 0.01; m.lunging = 0; updateMosa(m, 1 / 60, 5, m.angle, m.def.speed);
+    for (f = 0; f < 12 && m.lunging > 0; f++) updateMosa(m, 1 / 60, 5, m.angle, m.def.speed);
+    out.spray = motes('spray').length;
+    return out;
+  })())`));
+  check('a pickup sparkles, and a hit throws sparks: more for a bite', fx.glints > 8 && fx.claw > 4 && fx.bite > fx.claw && fx.near, JSON.stringify(fx));
+  check('a striking mosasaurus throws up a bow wave, and a cruising one doesn\'t', fx.calm === 0 && fx.spray >= 4, fx.calm + ' then ' + fx.spray);
+  check('there is a limit to them, and they are all cleared away', fx.cap && fx.after === 0 && fx.listed === 0, JSON.stringify(fx));
+
+  /* ------------------------------------------------------ 16. view from behind */
+  console.log('\nview from behind');
+  const bv = JSON.parse(ev(`JSON.stringify((function () {
+    var out = { hidden: 0, looked: 0, slabs: 0, bad: 0 }, i, a, n, x, y, k, flat;
+    SET.behind = false; loadLevel(0);
+    var c = camera(); out.own = c.back === 0 && c.x === P.x && c.eyeH === P.eye && !c.rex;
+    W.things.forEach(function (t) { if (t.kind === 'dino') t.alive = false; });
+    // draw every step of the slide, there and back, on every floor, with something standing behind you
+    out.slide = '';
+    try {
+      for (n = 0; n < LEVELS.length; n++) {
+        SET.behind = false; loadLevel(n); P.invT = 1e9;
+        for (a = 0; a < 2; a++) {
+          toggleView();
+          for (i = 0; i < 30; i++) { spawnItem(W, 'meat', P.x - P.dirX * 0.7, P.y - P.dirY * 0.7); update(1 / 60); renderWorld(camera()); drawHUD(); }
+        }
+      }
+    } catch (e) { out.slide = LEVELS[n].name + ': ' + e.message; }
+    SET.behind = false; loadLevel(0); W.things.forEach(function (t) { if (t.kind === 'dino') t.alive = false; });
+    toggleView(); for (i = 0; i < 40; i++) update(1 / 60);
+    c = camera(); out.behind = (P.x - c.x) * P.dirX + (P.y - c.y) * P.dirY; out.above = c.eyeH; out.rex = !!c.rex;
+    out.saved = JSON.parse(localStorage.getItem('rexrumble')).behind;
+    SET.behind = false; loadSet(); out.kept = SET.behind;
+    for (n = 0; n < LEVELS.length; n++) {
+      loadLevel(n);
+      for (i = 0; i < 60; i++) {
+        do { x = 1 + Math.random() * (MW - 2); y = 1 + Math.random() * (MH - 2); }
+        while (solidAt(x - 0.26, y - 0.26) || solidAt(x + 0.26, y - 0.26) || solidAt(x - 0.26, y + 0.26) || solidAt(x + 0.26, y + 0.26));
+        a = Math.random() * TAU; P.x = x; P.y = y; P.dirX = Math.cos(a); P.dirY = Math.sin(a); P.planeX = -P.dirY * FOV; P.planeY = P.dirX * FOV;
+        c = camera(); renderWorld(c); out.looked++;
+        if (zbuf[RW / 2] < c.back) out.hidden++;                      // a wall in front of you
+        if (zbuf.some(function (z) { return !(z > 0); })) out.bad++;
+        for (k = flat = 0; k < RW; k++) if (Math.abs(zbuf[k] - (c.back - 0.2)) < 1e-4) flat++;
+        if (flat > 12) out.slabs++;                                   // a wall sliced through, flat across the picture
+      }
+    }
+    P.invT = 0; P.atk = null; attack('claw'); var f0 = camera().rex.frame; P.atk = null; attack('bite'); var f1 = camera().rex.frame; P.atk.done = true;
+    out.frames = [f0, f1, camera().rex.frame]; out.baked = SPR.rex.length > REX_HURT;
+    P.atk = null; SET.behind = false; saveSet(); P.view = 0; shadeFrom = 0;
+    return out;
+  })())`));
+  check('through your own eyes nothing changes', bv.own);
+  check('from behind, the camera is back and above, and you are in the picture', bv.behind > 1.5 && bv.above > 0.8 && bv.rex, JSON.stringify(bv));
+  check('it can be drawn all the way through the slide from one view to the other', !bv.slide, bv.slide);
+  check('the choice is remembered', bv.saved === true && bv.kept === true);
+  check('no wall ever hides you, wherever you stand', bv.hidden === 0 && bv.bad === 0, bv.hidden + ' hidden, ' + bv.bad + ' bad of ' + bv.looked);
+  check('nor is one sliced through at the edge of the picture', bv.slabs === 0, bv.slabs + ' of ' + bv.looked);
+  check('claws, open jaws and shut jaws each have a pose', bv.baked && new Set(bv.frames).size === 3, bv.frames.join(' '));
+
+  /* ----------------------------------------------------------------- 12. menus */
+  console.log('\nmenus');
+  const buttons = function () { return game.els.ovBtns.children.map(function (b) { return b._text; }); };
+  // the stub never clears children when innerHTML is set, so each look at a menu starts from an empty row
+  const show = function (code) { if (game.els.ovBtns) game.els.ovBtns.children.length = 0; ev(code); return buttons(); };
+  const saved = function () { return JSON.parse(game.store.rexrumble).run; };
+
+  ev('startGame(false)');
+  check('a new game on the first floor leaves nothing to continue', saved() === null && show('titleScreen()')[0] === 'Start stomping');
+  ev('startGame(true); totalScore = 1234; P.roars = 2; loadLevel(2); totalScore = 9999; P.roars = 0;');
+  const run = saved();
+  check('reaching a floor saves it, with the score and roars you arrived with',
+    run && run.floor === 2 && run.score === 1234 && run.roars === 2 && run.easy === true, JSON.stringify(run));
+  check('the title offers to continue it', show('titleScreen()')[0] === 'Continue: ' + ev('LEVELS[2].name'), buttons().join(' | '));
+  show('newGame(false)');
+  check('a new game asks before replacing it', ev('mode') === 'title' && saved().floor === 2 && buttons()[0] === 'Keep my run', buttons().join(' | '));
+  ev('SET.easy = false; continueGame()');
+  check('continuing restores the floor, score, roars and difficulty',
+    ev('mode') === 'play' && ev('curLevel') === 2 && ev('totalScore') === 1234 && ev('P.roars') === 2 && ev('SET.easy') === true);
+  ev('playtesting = true; loadLevel(4); levelClear(); playtesting = false;');
+  check('playtesting a floor leaves the saved run alone', saved().floor === 2, JSON.stringify(saved()));
+  ev('continueGame(); levelClear();');
+  check('clearing a floor saves the next one', saved().floor === 3, JSON.stringify(saved()));
+  ev('loadLevel(LEVELS.length - 1); levelClear();');
+  check('finishing the game clears the saved run', saved() === null, JSON.stringify(saved()));
+
+  ev('SET.sens = 0.005; SET.invert = true; SET.musicVol = 0.5; SET.sfxVol = 0; applyVolume(); saveSet();');
+  check('the volumes reach the sound', ev('musicLevel.gain.value') === 0.25 && ev('sfxLevel.gain.value') === 0 &&
+    ev('musicBus._to === musicLevel && sfxBus._to === sfxLevel'));
+  ev('SET.sens = SENS; SET.invert = false; SET.musicVol = SET.sfxVol = 1; loadSet();');
+  check('settings survive a reload', ev('SET.sens === 0.005 && SET.invert && SET.musicVol === 0.5 && SET.sfxVol === 0'));
+  const pitch = function (inv) { return ev('SET.invert = ' + inv + '; loadLevel(0); look.dy = 20; update(1/60); P.lookPitch'); };
+  const up = pitch(true), down = pitch(false);
+  check('flipping up and down flips it', up > 0 && down < 0, up + ' and ' + down);
+  game.store.rexrumble = JSON.stringify({ sens: 'x', musicVol: 40, run: { floor: 99, score: 1, roars: 1 } });
+  ev('SET.run = null; loadSet();');
+  check('a damaged save is ignored', ev('SET.run') === null && ev('SET.musicVol') === 1);
+  show('mode = "title"; settingsScreen(titleScreen);');
+  check('Settings opens, and Esc has somewhere to go back to', buttons()[0] === 'Done' && ev('typeof menuBack') === 'function');
+  ev('menuBack()');
+  show('creditsScreen()');
+  check('Credits names the roar and the font', /BESTROFLMAN/.test(game.els.ovBody._html) && /Fredoka/.test(game.els.ovBody._html));
+
+  const gaps = ev(`(function () {
+    loadFloorToEditor(0);
+    edGrid = edGrid.map(function (r) { return '.'.repeat(MW); });
+    paintCell(2, 3, '#'); paintLine(2, 3, 14, 9, '#');
+    var n = 0, x;
+    for (x = 2; x <= 14; x++) if (edGrid.some(function (r) { return r[x] === '#'; })) n++;
+    return n;
+  })()`);
+  check('a quick drag in the editor leaves no gaps', gaps === 13, gaps + ' of 13 columns painted');
 
   done();
 })().catch(function (e) {

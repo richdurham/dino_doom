@@ -42,6 +42,7 @@ body{
 
 /* ---------- overlay ---------- */
 #overlay{position:absolute;inset:0;z-index:30;display:grid;place-content:center;
+  place-content:safe center;           /* a menu taller than the window scrolls from its top, instead of losing it */
   padding:24px;text-align:center;overflow:auto;
   background:radial-gradient(120% 90% at 50% 0%,#1d4230 0%,var(--deep) 62%);
   transition:opacity .25s,visibility 0s}
@@ -57,9 +58,9 @@ body{
 #ovBody{margin:22px auto 0;max-width:56ch}
 .how p{margin:.45em 0;font-size:15px;line-height:1.55;color:#d8e8dc;font-weight:400}
 .how b{color:var(--lime);font-weight:600}
-.how .mob{display:none}
-body.touch .how .mob{display:block}
-body.touch .how p:not(.mob){display:none}
+.guide .mob,.guide .only{display:none}
+body.touch .guide .mob,body.pad .guide .only{display:block}
+body.touch .guide p:not(.mob),body.pad .guide p:not(.pd){display:none}
 .best{margin-top:16px;color:var(--egg);font-size:15px}
 .tally{max-width:20rem;margin:0 auto;text-align:left}
 .trow{display:flex;justify-content:space-between;gap:20px;padding:9px 2px;
@@ -75,7 +76,63 @@ body.touch .how p:not(.mob){display:none}
 .btn:focus-visible{outline:3px solid var(--lime);outline-offset:4px}
 .btn.ghost{background:transparent;color:var(--bone);border-color:rgba(247,240,221,.5);
   box-shadow:0 5px 0 rgba(247,240,221,.22)}
-@media (prefers-reduced-motion:reduce){.btn{transition:none}}
+.btn.small{font-size:15px;padding:9px 20px}
+.brk{flex-basis:100%;height:0}
+
+/* the logo screen: just the logo and a prompt */
+#overlay.press{cursor:pointer}
+#overlay.press .titlewrap,#overlay.press #ovSub,#overlay.press #ovBtns{display:none}
+#overlay.press #ovBody{margin-top:0;max-width:none}
+.logo{display:block;margin:0 auto;width:min(620px,84vw,104vh);height:auto;overflow:visible;animation:bob 3.2s ease-in-out infinite}
+.logo use{stroke-linejoin:round}
+.prompt{display:inline-block;margin-top:clamp(16px,4vh,34px);padding:9px 30px 11px;border-radius:999px;border:0;
+  background:rgba(13,31,24,.78);color:var(--bone);font:600 clamp(18px,3vw,26px) Fredoka,system-ui,sans-serif;
+  cursor:pointer;animation:pulse 1.7s ease-in-out infinite}
+.prompt:focus-visible{outline:3px solid var(--lime);outline-offset:4px}
+@keyframes bob{50%{transform:translateY(-8px) rotate(-.7deg)}}
+@keyframes pulse{50%{opacity:.5}}
+@media (prefers-reduced-motion:reduce){.btn{transition:none} .logo,.prompt{animation:none}}
+
+/* settings and credits */
+.set{width:min(30rem,82vw);margin:0 auto;text-align:left}
+.srow{display:grid;grid-template-columns:8.5rem 1fr 3.6rem;align-items:center;gap:14px;min-height:42px;font-size:16px}
+.srow output{color:var(--egg);font-weight:600;text-align:right}
+.srow input{accent-color:var(--egg);cursor:pointer;margin:0}
+.srow input[type=range]{width:100%;height:28px}
+.srow input[type=checkbox]{width:24px;height:24px}
+.srow input:focus-visible{outline:3px solid var(--lime);outline-offset:3px;border-radius:6px}
+.keys{display:grid;grid-template-columns:8.5rem 1fr;gap:5px 14px;margin:14px 0 0;padding-top:14px;
+  border-top:2px dotted rgba(255,255,255,.14);font-size:15px;line-height:1.4;color:#d8e8dc}
+.keys dt{color:var(--lime);font-weight:600}
+.keys dd{margin:0}
+.keys.mob{display:none}
+.keys.pd{display:none}
+body.touch .keys,body.pad .keys{display:none}
+body.touch .keys.mob,body.pad .keys.pd{display:grid}
+/* a controller has no pointer, so its place in the menu always shows */
+body.pad .btn:focus,body.pad .srow input:focus,body.pad .cred a:focus{outline:3px solid var(--lime);outline-offset:4px}
+body.pad #view{cursor:none}
+.cred h2{margin:16px 0 2px;font-size:17px;font-weight:600;color:var(--lime)}
+.cred p{margin:0;font-size:15px;line-height:1.5;color:#d8e8dc}
+.cred a{color:var(--egg)}
+
+/* short windows, like the 16:9 frame on the web page: tighten up so the buttons stay in view */
+@media (max-height:640px) and (min-width:760px){
+  #overlay{padding:14px 24px}
+  #ovTitle{font-size:clamp(40px,11vh,68px)}
+  #ovSub{margin-top:8px;font-size:16px}
+  #ovBody{margin-top:12px;max-width:84ch}
+  .how p{margin:.3em 0;line-height:1.4}
+  .best{margin:8px 0 0}
+  #ovBtns{margin-top:16px;gap:12px}
+  .btn{padding:10px 24px}
+  .btn.small{padding:7px 18px}
+  .cred h2{margin-top:9px}
+  .set{width:min(54rem,88vw);display:grid;grid-template-columns:1fr 1fr;gap:0 40px;align-items:start}
+  .set .srow{grid-column:1;grid-template-columns:7rem 1fr 3.2rem}
+  .set .keys{grid-column:2;grid-row:1 / span 7;margin:0;padding:6px 0 0 24px;grid-template-columns:7rem 1fr;
+    border-top:0;border-left:2px dotted rgba(255,255,255,.14)}
+}
 
 /* ---------- touch controls ---------- */
 body{-webkit-touch-callout:none}
@@ -107,7 +164,7 @@ body.touch #bPause{display:block}
 #rotate{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:35;display:none;
   padding:8px 16px;border-radius:999px;background:rgba(13,31,24,.88);color:var(--bone);font-size:14px;
   pointer-events:none;white-space:nowrap}
-@media (orientation:portrait){body.touch #rotate{display:block}}
+@media (orientation:portrait){body.touch #rotate{display:block} body.touch #overlay{padding-top:64px}}
 
 /* ---------- Level Editor ---------- */
 #editorOverlay{position:fixed;inset:0;z-index:50;background:rgba(9,20,15,.96);
@@ -1660,6 +1717,84 @@ function drawKing(ctx, mode, phase, view) {
   ctx.restore();
 }
 
+/* ---- you, for the view from behind. Mostly seen from the back; to bite or roar the head swings round to one side,
+   or there would be nothing to see of the jaws. `phase` walks; `swing` (0 to 1) throws the claws out. ---- */
+function drawRex(ctx, mode, phase, swing) {
+  const body = '#5dbb63', dark = '#4fa657', deep = '#3d8a48';
+  const wave = Math.sin(phase * TAU), bob = Math.abs(wave) * 2, cy = 54 - bob;
+  ctx.save();
+  ctx.scale(1.5, 1.5);          // fills the 144px sprite box
+  if (mode === 'hurt') { ctx.translate(48, 90); ctx.rotate(-0.15); ctx.translate(-48, -90); }
+
+  // short arms, out past the ribs so you can see what they're up to
+  for (let s = -1; s <= 1; s += 2) {
+    const a = 0.75 - swing * 1.35 + wave * s * 0.12;
+    const hx = 48 + s * (17 + Math.cos(a) * (12 + swing * 6)), hy = cy - 9 + Math.sin(a) * (12 + swing * 6);
+    ctx.beginPath(); ctx.moveTo(48 + s * 14, cy - 10); ctx.lineTo(hx, hy);
+    ctx.lineCap = 'round'; ctx.strokeStyle = INK; ctx.lineWidth = 12; ctx.stroke();
+    ctx.strokeStyle = body; ctx.lineWidth = 7.5; ctx.stroke();
+    for (let k = -1; k <= 1; k++) {
+      const c = a + k * 0.5;
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx + s * Math.cos(c) * 8, hy + Math.sin(c) * 8);
+      ctx.strokeStyle = INK; ctx.lineWidth = 5; ctx.stroke();
+      ctx.strokeStyle = '#f6ecd2'; ctx.lineWidth = 2.6; ctx.stroke();
+    }
+  }
+  // legs like tree trunks
+  for (let s = -1; s <= 1; s += 2) {
+    const lift = Math.max(0, wave * s) * 8, fy = 87 - lift;
+    ctx.beginPath(); ctx.moveTo(48 + s * 12, cy + 10); ctx.lineTo(48 + s * 17, fy - 2);
+    ctx.lineCap = 'round'; ctx.strokeStyle = INK; ctx.lineWidth = 21; ctx.stroke();
+    ctx.strokeStyle = dark; ctx.lineWidth = 15; ctx.stroke();
+    ell(ctx, 48 + s * 18, fy + 1, 11, 5.5); ink(ctx, dark, 4);
+  }
+  // neck, then the head
+  const hy = cy - 32;
+  ctx.beginPath(); ctx.moveTo(48, cy - 8); ctx.lineTo(48, hy + 6);
+  ctx.strokeStyle = INK; ctx.lineWidth = 28; ctx.stroke();
+  ctx.strokeStyle = body; ctx.lineWidth = 22; ctx.stroke();
+  if (mode === 'bite' || mode === 'snap' || mode === 'roar') {
+    const open = mode === 'snap' ? 0.06 : mode === 'roar' ? 0.75 : 0.6;
+    ctx.save(); ctx.translate(46, hy + 1); ctx.rotate(mode === 'roar' ? -0.45 : mode === 'bite' ? -0.22 : 0.1);
+    ctx.save(); ctx.translate(0, 5); ctx.rotate(open);                     // the lower jaw
+    ctx.beginPath(); ctx.moveTo(-4, -2); ctx.lineTo(29, -2); ctx.quadraticCurveTo(31, 5, 24, 6); ctx.lineTo(-2, 8);
+    ctx.closePath(); ink(ctx, dark, 4);
+    toothRow(ctx, 9, 28, -1, 5, true);
+    ctx.restore();
+    if (open > 0.2) { ctx.beginPath(); ctx.moveTo(4, 4); ctx.lineTo(20, 4); ctx.lineTo(16, 4 + open * 17); ctx.closePath(); ctx.fillStyle = '#8e3b44'; ctx.fill(); }
+    ctx.beginPath(); ctx.moveTo(-14, 6); ctx.quadraticCurveTo(-17, -14, 2, -15);
+    ctx.quadraticCurveTo(26, -13, 33, -4); ctx.quadraticCurveTo(35, 3, 30, 5); ctx.closePath(); ink(ctx, body, 4.5);
+    toothRow(ctx, 9, 31, 4, 6, false);
+    ctx.fillStyle = INK; ell(ctx, 28, -5, 1.7, 1.4); ctx.fill();
+    eye(ctx, 6, -8, 5.5, 1.2, false);
+    ctx.restore();
+  } else {
+    // the skull from behind: deep and square, wide at the hinge of the jaw, with small ridges over the eyes
+    ctx.beginPath(); ctx.moveTo(32, hy + 3); ctx.lineTo(35, hy + 14); ctx.quadraticCurveTo(48, hy + 19, 61, hy + 14); ctx.lineTo(64, hy + 3);
+    ctx.closePath(); ink(ctx, dark, 4.5);
+    ctx.beginPath(); ctx.moveTo(31, hy + 8); ctx.quadraticCurveTo(30, hy - 4, 35, hy - 11); ctx.lineTo(41, hy - 13);
+    ctx.quadraticCurveTo(48, hy - 9, 55, hy - 13); ctx.lineTo(61, hy - 11); ctx.quadraticCurveTo(66, hy - 4, 65, hy + 8);
+    ctx.quadraticCurveTo(48, hy + 13, 31, hy + 8); ctx.closePath(); ink(ctx, body, 4.5);
+  }
+  // the broad back, and the tail coming towards you
+  ctx.beginPath(); ctx.moveTo(37, cy - 17); ctx.quadraticCurveTo(48, cy - 21, 59, cy - 17);
+  ctx.quadraticCurveTo(63, cy - 6, 68, cy + 8); ctx.quadraticCurveTo(66, cy + 21, 48, cy + 21);
+  ctx.quadraticCurveTo(30, cy + 21, 28, cy + 8); ctx.quadraticCurveTo(33, cy - 6, 37, cy - 17); ctx.closePath(); ink(ctx, body, 5);
+  ctx.strokeStyle = deep; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) for (let s = -1; s <= 1; s += 2) {
+    ctx.beginPath(); ctx.moveTo(48 + s * (11.5 + i * 2.6), cy - 10 + i * 8); ctx.lineTo(48 + s * (6 + i * 2.6), cy - 7 + i * 8); ctx.stroke();
+  }
+  const tx = 48 - wave * 11;
+  ctx.beginPath(); ctx.moveTo(37, cy + 6); ctx.quadraticCurveTo(41, cy + 22, tx - 2, 92);
+  ctx.quadraticCurveTo(tx + 1, 95, tx + 4, 92); ctx.quadraticCurveTo(55, cy + 22, 59, cy + 6);
+  ctx.quadraticCurveTo(48, cy - 1, 37, cy + 6); ctx.closePath(); ink(ctx, dark, 4.5);
+  for (let i = 0; i < 6; i++) {                                              // spines, neck to tail
+    const y = cy - 15 + i * 8, x = i < 3 ? 48 : lerp(48, tx, (i - 2) * 0.2), w = 4.6 - i * 0.35;
+    ctx.beginPath(); ctx.moveTo(x - w, y + 4); ctx.lineTo(x, y - 4); ctx.lineTo(x + w, y + 4); ctx.closePath(); ink(ctx, '#d8e26a', 2.4);
+  }
+  ctx.restore();
+}
+
 /* ---- the final boss: a robo-spinosaurus with a furnace in its chest and cannons for arms.
    Extra modes on top of the usual four: 'inhale' (belly furnace and sail vents blaze, cheeks
    puff — the tell for the fire breath) and 'cannon' (both arms up, muzzles glowing). ---- */
@@ -1836,6 +1971,28 @@ function drawFire(ctx, step) {
 function drawEmber(ctx) {
   ell(ctx, 48, 48, 14, 14); ctx.fillStyle = 'rgba(255,140,40,0.55)'; ctx.fill();
   ell(ctx, 48, 48, 7, 7); ctx.fillStyle = '#ffe9a0'; ctx.fill();
+}
+
+/* a spark or a glint: a star with `n` points, pale in the middle */
+function drawTwinkle(ctx, n, thin, col, core) {
+  const star = function (r) {
+    ctx.beginPath();
+    for (let i = 0; i < n * 2; i++) {
+      const a = i / (n * 2) * TAU - Math.PI / 2, q = i % 2 ? r * thin : r;
+      ctx.lineTo(48 + Math.cos(a) * q, 48 + Math.sin(a) * q);
+    }
+    ctx.closePath();
+  };
+  star(46); ctx.fillStyle = col; ctx.fill();
+  star(28); ctx.fillStyle = core; ctx.fill();
+}
+/* a fleck of spray */
+// A fling of water: a few uneven drops, so a row of these reads as a splash and not as beads.
+function drawSpray(ctx, drops) {
+  drops.forEach(function (d) {
+    ell(ctx, d[0], d[1], d[2], d[2] * 1.15); ctx.fillStyle = '#9fd0dc'; ctx.fill();
+    ell(ctx, d[0] - d[2] * 0.12, d[1] - d[2] * 0.18, d[2] * 0.7, d[2] * 0.8); ctx.fillStyle = '#f2fbfb'; ctx.fill();
+  });
 }
 
 /* the muzzle blast of an arm cannon */
@@ -2152,6 +2309,12 @@ function buildArt() {
     SPR[key].push(spriteFrom(144, function (c) { drawSpino(c, 'cannon', 0, v); }));
   });
 
+  // you, from behind: four steps of a walk, then REX_CLAW and the rest
+  SPR.rex = [['walk', 0, 0], ['walk', 0.25, 0], ['walk', 0.5, 0], ['walk', 0.75, 0], ['claw', 0, 0.5], ['claw', 0, 1],
+    ['bite', 0, 0.3], ['snap', 0, 0.3], ['roar', 0, 0.8], ['hurt', 0, 0.6]].map(function (f) {
+    return spriteFrom(144, function (c) { drawRex(c, f[0], f[1], f[2]); });
+  });
+
   SPR.egg = [spriteFrom(96, drawEgg, false)];
   SPR.meat = [spriteFrom(96, drawMeat, false)];
   SPR.key = [spriteFrom(96, drawKey, false)];
@@ -2174,6 +2337,14 @@ function buildArt() {
     spriteFrom(96, function (c) { drawFire(c, 1); }, false)
   ];
   SPR.ember = [spriteFrom(96, drawEmber, false)];
+  SPR.spark = [spriteFrom(96, function (c) { drawTwinkle(c, 5, 0.42, '#ffb52e', '#fff6cf'); }, false)];
+  SPR.glint = [spriteFrom(96, function (c) { drawTwinkle(c, 4, 0.26, '#ffd23f', '#fffbe6'); }, false)];
+  SPR.glintMeat = [spriteFrom(96, function (c) { drawTwinkle(c, 4, 0.26, '#ff8a7a', '#fff0ec'); }, false)];
+  SPR.spray = [
+    [[40, 60, 20], [66, 42, 13], [24, 32, 10], [74, 74, 9], [50, 14, 7]],
+    [[56, 56, 18], [28, 66, 12], [34, 30, 14], [78, 32, 8], [66, 84, 8]],
+    [[46, 40, 16], [70, 62, 15], [22, 54, 9], [40, 78, 10], [68, 18, 8]]
+  ].map(function (drops) { return spriteFrom(96, function (c) { drawSpray(c, drops); }, false); });
   SPR.boom = [
     spriteFrom(96, function (c) { drawBoom(c, 0); }, false),
     spriteFrom(96, function (c) { drawBoom(c, 1); }, false),
@@ -2494,7 +2665,7 @@ const DINOS = {
   carnotaurus: { spr: 'carnotaurus', hp: 380, speed: 2.3, dmg: 22, reach: 1.6, sight: 18, scale: 1.35, vOff: 0, pts: 1200, name: 'Carnotaurus', wind: 0.42, rest: 0.6, voice: 0 },
   borealosuchus: { spr: 'borealosuchus', hp: 180, speed: 1.05, dmg: 18, reach: 1.35, sight: 11, scale: 1.05, vOff: 0.22, pts: 450, name: 'Borealosuchus', wind: 0.35, rest: 0.8, voice: 1 },
   // swims: it can only go where there's water, and has its own brain (updateMosa). reach is how close a pass must come
-  mosasaurus: { spr: 'mosasaurus', hp: 170, speed: 2.9, dmg: 20, reach: 1.05, sight: 12, scale: 1.3, vOff: 0, pts: 500, name: 'Mosasaurus', wind: 0.4, rest: 0.6, voice: 1, swims: true },
+  mosasaurus: { spr: 'mosasaurus', hp: 170, speed: 2.3, dmg: 20, reach: 1.05, sight: 12, scale: 1.3, vOff: 0, pts: 500, name: 'Mosasaurus', wind: 0.4, rest: 0.6, voice: 1, swims: true },
   king: { spr: 'king', hp: 620, speed: 1.55, dmg: 17, reach: 1.9, sight: 22, scale: 2.3, vOff: 0, pts: 2500, name: 'The Bone King', wind: 0.55, rest: 0.75, voice: 3 },
   // reach is its cannon range; it has no ordinary bite (see the spinosaurus block in updateDino)
   spino: { spr: 'spino', hp: 680, speed: 1.2, dmg: 24, reach: 3.3, sight: 20, scale: 2.0, vOff: 0, pts: 5000, name: 'The Robo-Spinosaurus', wind: 0.6, rest: 0.8, voice: 3 }
@@ -2729,6 +2900,14 @@ function solidAt(x, y) {
   return true;
 }
 
+/* what stands in this cell as far as the eye is concerned: 0 for nothing, or a door that has slid right back */
+function tileFor(cx, cy) {
+  if (cx < 0 || cy < 0 || cx >= MW || cy >= MH) return 1;
+  const t = W.tiles[cy * MW + cx];
+  if (t === 6 || t === 7) { const d = W.doors.get(cy * MW + cx); if (d && d.open > 0.98) return 0; }
+  return t;
+}
+
 function depthAt(x, y) {
   if (x < 0 || y < 0 || x >= MW || y >= MH) return DRY;
   return W.depth[(y | 0) * MW + (x | 0)];
@@ -2783,7 +2962,9 @@ function moveCircle(ent, dx, dy, r) {
    normally to 70% (just under 5 tiles), then lose one step every 5 tiles and stop at 50%:
    1 tile 100%, 5 tiles 70%, 10 tiles 60%, 15+ tiles 50%. renderWorld sets skyLit per floor. */
 let skyLit = false;
+let shadeFrom = 0;             // how far behind you the camera is: light falls off from you, not from it
 function shadeIdx(d) {
+  d -= shadeFrom;
   let g = d * 0.62;
   let lo = 0;
   if (skyLit) {
@@ -2799,6 +2980,11 @@ function shadeIdx(d) {
 const SHORE_WOBBLE = new Float32Array(64);
 for (let i = 0; i < 64; i++) SHORE_WOBBLE[i] = Math.sin(i * TAU * 3 / 64) * 0.1 + Math.sin(i * TAU * 7 / 64 + 1.3) * 0.06;
 
+/* `cam.back` is how far behind you the camera sits: 0 through your own eyes. Behind you, it is often inside a wall or
+   on the far side of one. Rather than shove it into your back, everything solid nearer than `near`, a line just behind
+   you, is cut away, and you see into the room through the back of whatever you are up against. Two kinds of wall stay:
+   ones that run past you from behind, like the sides of a corridor, and, where a sightline would only ever run through
+   rock, one made up to carry on back from the last real wall beside it. */
 function renderWorld(cam) {
   const posX = cam.x, posY = cam.y;
   const dirX = cam.dirX, dirY = cam.dirY;
@@ -2807,6 +2993,8 @@ function renderWorld(cam) {
 
   const ceilH = (W && W.def && W.def.ceilH) || 1.0;
   const eyeH = cam.eyeH || 0.5;          // 0.5 standing up, less when swimming
+  const back = cam.back || 0, near = back > 0 ? Math.max(0.02, back - 0.2) : 0;     // you can't get within 0.26 of a wall
+  shadeFrom = back;
 
   /* ---- ceiling and floor ---- */
   const rdx0 = dirX - planeX, rdy0 = dirY - planeY;
@@ -2863,10 +3051,15 @@ function renderWorld(cam) {
   for (let x = 0; x < RW; x++) buf[hline + x] = 0xff1a1a1a;
 
   /* ---- walls ---- */
-  for (let x = 0; x < RW; x++) {
+  const you = cam.rex || P;
+  let rock = 0;                          // from behind: where on the screen the made-up wall started
+  for (let n = 0; n < RW; n++) {
+    // left to right; from behind, from the middle out to each side, so a made-up wall can follow on from a real one
+    const x = !near ? n : n < RW / 2 ? RW / 2 + n : RW - 1 - n;
+    if (n === RW / 2) rock = 0;
     const camX = 2 * x / RW - 1;
     const rdX = dirX + planeX * camX, rdY = dirY + planeY * camX;
-    let mapX = posX | 0, mapY = posY | 0;
+    let mapX = Math.floor(posX), mapY = Math.floor(posY);
     const ddX = rdX === 0 ? 1e30 : Math.abs(1 / rdX);
     const ddY = rdY === 0 ? 1e30 : Math.abs(1 / rdY);
     let stepX, stepY, sdX, sdY;
@@ -2875,8 +3068,40 @@ function renderWorld(cam) {
     if (rdY < 0) { stepY = -1; sdY = (posY - mapY) * ddY; }
     else { stepY = 1; sdY = (mapY + 1 - posY) * ddY; }
 
-    let side = 0, tile = 0, door = null, guard = 0;
-    while (guard++ < 64) {
+    let side = 0, tile = 0, door = null, guard = 0, dist = -1;
+    if (near) {
+      // walk to the near line, remembering the last wall gone into and not come out of again
+      let into = -1, intoSide = 0, was = tileFor(mapX, mapY), next = Math.min(sdX, sdY);
+      while (next < near && guard++ < 64) {
+        if (sdX < sdY) { sdX += ddX; mapX += stepX; side = 0; }
+        else { sdY += ddY; mapY += stepY; side = 1; }
+        const t = tileFor(mapX, mapY);
+        if (!t) into = -1; else if (!was) { into = next; intoSide = side; }
+        was = t;
+        next = Math.min(sdX, sdY);
+      }
+      if (was) {                     // inside something at the line
+        const seen = function (d) { return wallsClear(posX + rdX * d, posY + rdY * d, you.x, you.y); };
+        if (into > 0.03 && seen(into - 0.02)) { dist = into; side = intoSide; rock = 0; }
+        else {
+          let t = was, out = 0;      // carry on through to the far side: is that the room you are in?
+          while (t && guard++ < 64 && mapX >= -3 && mapY >= -3 && mapX < MW + 3 && mapY < MH + 3) {
+            if (sdX < sdY) { out = sdX; sdX += ddX; mapX += stepX; } else { out = sdY; sdY += ddY; mapY += stepY; }
+            t = tileFor(mapX, mapY);
+          }
+          if (!t && seen(out + 0.02)) rock = 0;
+          else {
+            if (!rock) rock = Math.max(0.02, Math.abs(camX));
+            dist = near * rock / Math.max(rock, Math.abs(camX)); side = 2;
+          }
+        }
+        if (dist >= 0) {
+          tile = was;
+          if (was === 6 || was === 7) door = W.doors.get(mapY * MW + mapX);
+        }
+      } else rock = 0;
+    }
+    while (dist < 0 && guard++ < 64) {
       if (sdX < sdY) { sdX += ddX; mapX += stepX; side = 0; }
       else { sdY += ddY; mapY += stepY; side = 1; }
       if (mapX < 0 || mapY < 0 || mapX >= MW || mapY >= MH) { tile = 1; break; }
@@ -2890,7 +3115,7 @@ function renderWorld(cam) {
       tile = t; break;
     }
 
-    const dist = side === 0 ? (sdX - ddX) : (sdY - ddY);
+    if (dist < 0) dist = side === 0 ? (sdX - ddX) : (sdY - ddY);
     const pd = dist < 0.02 ? 0.02 : dist;
     zbuf[x] = pd;
 
@@ -2898,7 +3123,7 @@ function renderWorld(cam) {
     const origY1 = horizon + Math.round((eyeH * RH) / pd);
     let y0 = origY0, y1 = origY1;
     const lineH = Math.max(1, y1 - y0);
-    let wallX = side === 0 ? posY + pd * rdY : posX + pd * rdX;
+    let wallX = side === 0 ? posY + pd * rdY : side === 1 ? posX + pd * rdX : dirX * posX + dirY * posY + pd;
     wallX -= Math.floor(wallX);
     let texX = (wallX * 64) | 0;
     if (side === 0 && rdX > 0) texX = 63 - texX;
@@ -2906,7 +3131,7 @@ function renderWorld(cam) {
     if (door) texX = (texX + (door.open * 64 | 0)) & 63;
 
     let sh = shadeIdx(pd);
-    if (side === 1) sh = sh > 0 ? sh - 1 : 0;
+    if (side) sh = sh > 0 ? sh - 1 : 0;
     let bankTex = WALLTEX[tile] || TEX.stone;
     if (tile === 6 && W && W.doorTex) bankTex = W.doorTex;
     else if (tile === 7 && W && W.keyDoorTex) bankTex = W.keyDoorTex;
@@ -2933,8 +3158,10 @@ function renderWorld(cam) {
     const dx = t.x - posX, dy = t.y - posY;
     t._d = dx * dx + dy * dy;
     if (t._d > 900) continue;
+    if (back && dx * dirX + dy * dirY < near && t.kind !== 'fx' && !wallsClear(t.x, t.y, you.x, you.y)) continue;   // behind a wall that was cut away
     list.push(t);
   }
+  if (cam.rex) { cam.rex._d = Math.pow(cam.rex.x - posX, 2) + Math.pow(cam.rex.y - posY, 2); list.push(cam.rex); }
   list.sort(function (a, b) { return b._d - a._d; });
 
   const invDet = 1 / (planeX * dirY - dirX * planeY);
@@ -2943,7 +3170,8 @@ function renderWorld(cam) {
     const sx = t.x - posX, sy = t.y - posY;
     const tX = invDet * (dirY * sx - dirX * sy);
     const tY = invDet * (-planeY * sx + planeX * sy);
-    if (tY < 0.22) continue;
+    if (tY < (back > 1 ? (t.kind === 'dino' ? 0.6 : back - 0.7) : 0.22)) continue;      // a tree right at the camera would fill the screen
+    const self = t === cam.rex, veil = back > 0 && !self && tY < back - 0.15 && !t.mote;   // between you and the camera: see-through
     let sprKey = t.spr;
     let flip = false;
     if (t.kind === 'dino') {
@@ -2991,7 +3219,7 @@ function renderWorld(cam) {
     if (yEnd > waterLine) yEnd = waterLine;
     const foamY = sink > 0 && waterLine >= 0 && waterLine < RH - 1 && yEnd === waterLine ? waterLine : -1;
     for (let x = x0 < 0 ? 0 : x0; x < (x1 > RW ? RW : x1); x++) {
-      if (zbuf[x] < tY) continue;
+      if (zbuf[x] < tY && !self) continue;
       const rawTexX = ((x - x0) * tstep) | 0;
       const texX = flip ? (sw - 1 - rawTexX) : rawTexX;
       let texY = ty0;
@@ -3001,7 +3229,7 @@ function renderWorld(cam) {
         const tyi = texY | 0;
         if (tyi < sw) {
           const c = pix[(tyi * sw) + texX];
-          if (c !== 0) {
+          if (c !== 0 && !(veil && ((x + y) & 1))) {
             if (c !== lastC) { lastC = c; lastOut = 0xff000000 | (lb[c >> 16 & 255] << 16) | (lg[c >> 8 & 255] << 8) | lr[c & 255]; }
             buf[o] = lastOut;
           }
@@ -3028,23 +3256,68 @@ function renderWorld(cam) {
    =================================================================== */
 
 let view, vctx, hs = 1;
-let mode = 'boot';          // boot | title | play | paused | clear | dead | win
+let mode = 'boot';          // boot | press | title | play | paused | clear | dead | win
 let curLevel = 0;
 let totalScore = 0;
 let msgs = [];
 let shake = 0, roarFx = 0, hitFx = 0, healFx = 0;
 let lastT = 0, acc = 0;
 
-const SET = { music: true, sfx: true, easy: false, sens: 0.0026 };
+const SENS = 0.0026;         // radians a pixel of mouse movement, at 1x look speed
+// `run` is the saved game: the floor last reached, with the score and roars you arrived with. Null when there isn't one.
+const SET = { music: true, sfx: true, easy: false, sens: SENS, invert: false, musicVol: 1, sfxVol: 1, padSens: 1, rumble: true, behind: false, run: null };
 
 const P = {
   x: 1.5, y: 1.5, ang: 0, dirX: 1, dirY: 0, planeX: 0, planeY: 0.72,
   hp: 100, maxhp: 100, eggs: 0, keys: 0, roars: 1, maxRoars: 3,
   atk: null, invT: 0, bobPhase: 0, pitch: 0, lookPitch: 0, moving: 0, stomp: 0,
-  eye: 0.5, swim: 0, wasDeep: false, stroke: 0   // eye height; 0 on foot to 1 swimming; the last swim stroke counted
+  eye: 0.5, view: 0, swim: 0, wasDeep: false, stroke: 0   // eye height; 0 on foot to 1 swimming; the last swim stroke counted
 };
 
 const FOV = 0.72;
+
+/* The view from behind: the camera floats back and up, tipped down a little so you stand low in the picture and what
+   you are facing shows over your head. P.view slides between the two, 0 your own eyes to 1 behind you. */
+const BEHIND_BACK = 1.9;         // tiles
+const BEHIND_EYE = 1.3;          // height; you are REX_SCALE tall. High enough to see a dino at biting range over your head
+const BEHIND_SWIM_EYE = 0.95;    // lower over water, so the deep still feels deep
+const BEHIND_TILT = 55;          // rows of the picture the horizon moves up
+const REX_SCALE = 0.72;
+const REX_SWIM_SINK = 0.34;
+const REX_CLAW = 4, REX_BITE = 6, REX_SNAP = 7, REX_ROAR = 8, REX_HURT = 9;    // frames of SPR.rex
+
+function camera() {
+  const v = P.view * P.view * (3 - 2 * P.view), back = BEHIND_BACK * v;
+  const cam = {
+    x: P.x - P.dirX * back, y: P.y - P.dirY * back, dirX: P.dirX, dirY: P.dirY, planeX: P.planeX, planeY: P.planeY,
+    pitch: P.pitch, eyeH: P.eye, back: back
+  };
+  if (!v) return cam;
+  const high = Math.min(lerp(BEHIND_EYE, BEHIND_SWIM_EYE, P.swim), Math.max(0.5, (W.def.ceilH || 1) - 0.2));
+  cam.eyeH = lerp(P.eye, high, v);
+  cam.pitch = lerp(P.pitch, P.lookPitch + (P.pitch - P.lookPitch) * 0.3, v) - BEHIND_TILT * v;     // less of the bob: it's you who bobs now
+  if (P.view > 0.6) cam.rex = rexThing();
+  return cam;
+}
+function rexThing() {
+  let frame = P.moving > 0.05 || P.swim > 0.5 ? Math.floor(P.bobPhase / TAU * 4) & 3 : 0, lunge = 0;
+  if (P.invT > 0.45) frame = REX_HURT;
+  if (roarFx > 0.15) frame = REX_ROAR;
+  if (P.atk) {
+    const u = P.atk.t / P.atk.dur;
+    if (P.atk.kind === 'claw') frame = REX_CLAW + (u > 0.2 && u < 0.75 ? 1 : 0);
+    else { frame = P.atk.done ? REX_SNAP : REX_BITE; lunge = Math.sin(clamp(u, 0, 1) * Math.PI) * 0.18; }
+  }
+  return {
+    kind: 'rex', spr: 'rex', frame: frame, x: P.x + P.dirX * lunge, y: P.y + P.dirY * lunge, scale: REX_SCALE,
+    vOff: Math.sin(P.bobPhase) * 0.03 * P.swim, sink: P.swim > 0.05 ? REX_SWIM_SINK * P.swim : 0, flash: P.invT > 0.62 ? 1 : 0
+  };
+}
+function toggleView() {
+  SET.behind = !SET.behind; saveSet();
+  if (mode === 'play') say(SET.behind ? 'View from behind' : 'Through your own eyes');
+  else { P.view = SET.behind ? 1 : 0; frozen = false; }      // no sliding on a paused scene: draw it once more
+}
 
 /* Out of your depth: the camera drops to just above the water, you move at half pace, and the bob of each
    stroke is slower and much bigger than a walk's. */
@@ -3061,6 +3334,17 @@ function loadSet() {
     if (typeof s.easy === 'boolean') SET.easy = s.easy;
     if (typeof s.sens === 'number') SET.sens = clamp(s.sens, 0.0008, 0.009);
     if (typeof s.best === 'number') SET.best = s.best;
+    if (typeof s.invert === 'boolean') SET.invert = s.invert;
+    if (typeof s.musicVol === 'number') SET.musicVol = clamp(s.musicVol, 0, 1);
+    if (typeof s.sfxVol === 'number') SET.sfxVol = clamp(s.sfxVol, 0, 1);
+    if (typeof s.padSens === 'number') SET.padSens = clamp(s.padSens, 0.3, 2.5);
+    if (typeof s.rumble === 'boolean') SET.rumble = s.rumble;
+    if (typeof s.behind === 'boolean') SET.behind = s.behind;
+    const g = s.run;
+    // the first floor isn't worth continuing: that is just a new game
+    if (g && Number.isInteger(g.floor) && g.floor > 0 && g.floor < LEVELS.length && Number.isFinite(g.score) && Number.isFinite(g.roars)) {
+      SET.run = { floor: g.floor, score: Math.max(0, g.score), roars: clamp(g.roars | 0, 0, P.maxRoars), easy: !!g.easy };
+    }
   } catch (e) { /* first visit, or storage is off */ }
 }
 function saveSet() {
@@ -3069,6 +3353,7 @@ function saveSet() {
 
 /* --------------------------------------------------------------- audio */
 let AC = null, master = null, sfxBus = null, musicBus = null, noiseBuf = null;
+let sfxLevel = null, musicLevel = null;      // the player's volume settings, after each bus (musicBus's own gain belongs to the tracks)
 let musicOn = false, nextNote = 0, step = 0, musicHeat = 0;
 
 let roarAudio = null;
@@ -3084,9 +3369,36 @@ function initRoarAudio() {
   } catch (e) { }
 }
 
+function applyVolume() {
+  if (!AC) return;
+  // squared, so halfway along the slider sounds about half as loud
+  sfxLevel.gain.value = SET.sfxVol * SET.sfxVol;
+  musicLevel.gain.value = SET.musicVol * SET.musicVol;
+}
+
+/* The T. rex sample. It plays outside the buses, except from a dino, when it goes through that dino's own. */
+function playRoar(vol, rate) {
+  initRoarAudio();
+  if (!roarAudio || !SET.sfx) return;
+  try {
+    const a = roarAudio.cloneNode();
+    if (rate !== 1) { a.preservesPitch = false; a.playbackRate = rate; }
+    if (dinoOut && AC.createMediaElementSource) {
+      const g = AC.createGain();
+      g.gain.value = vol / 0.55;                  // make up for the master level it didn't use to pass through
+      AC.createMediaElementSource(a).connect(g); g.connect(dinoOut);
+    } else a.volume = vol * SET.sfxVol * SET.sfxVol;
+    const p = a.play();
+    if (p && p.catch) p.catch(function () {});
+  } catch (e) { }
+}
+
 function audioStart() {
   initRoarAudio();            // start loading the roar now so the first roar isn't late
   if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  // Not every browser lets a controller button unlock sound. Until something does, stay without a context: one that
+  // can't run would pile every sound up and play them all at once later. (bindInput tries again on a click or key.)
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
   const Ctor = window.AudioContext || window.webkitAudioContext;
   if (!Ctor) return;
   AC = new Ctor();
@@ -3095,8 +3407,11 @@ function audioStart() {
   master.connect(AC.destination);
   // Effects and music ride their own buses. The mix stays balanced whatever is happening,
   // and turning the sound effects off no longer takes the soundtrack down with them.
-  sfxBus = AC.createGain(); sfxBus.gain.value = 1; sfxBus.connect(master);
-  musicBus = AC.createGain(); musicBus.gain.value = 0.7; musicBus.connect(master);
+  sfxLevel = AC.createGain(); sfxLevel.connect(master);
+  musicLevel = AC.createGain(); musicLevel.connect(master);
+  applyVolume();
+  sfxBus = AC.createGain(); sfxBus.gain.value = 1; sfxBus.connect(sfxLevel);
+  musicBus = AC.createGain(); musicBus.gain.value = 0.7; musicBus.connect(musicLevel);
   const n = AC.sampleRate * 1.2;
   noiseBuf = AC.createBuffer(1, n, AC.sampleRate);
   const d = noiseBuf.getChannelData(0);
@@ -3106,9 +3421,60 @@ function audioStart() {
   nextNote = AC.currentTime;
 }
 
+/* ---- where a dino's sounds come from -------------------------------------
+   dinoSfx(t, 'growl', voice) plays one of the SFX from wherever that dino is: to its side of the stereo field, a
+   little quieter with distance, and muffled if it is behind you or there is a wall between. While it plays it
+   keeps following the dino, so a jet of flame stays put when you turn away from it. Sounds you make yourself,
+   and the knock of your own hits, stay in the middle. */
+let dinoOut = null;               // while a dino's sound is being built, what it plays into
+const dinoVoices = [];            // the ones still playing
+const DINO_VOICE = 3;             // seconds: longer than any of them lasts
+
+function dinoHear(t) {
+  const dx = t.x - P.x, dy = t.y - P.y, dist = Math.hypot(dx, dy) || 1e-6;
+  const side = (dx * P.planeX + dy * P.planeY) / (dist * (Math.hypot(P.planeX, P.planeY) || 1));   // 1 is hard right
+  const ahead = (dx * P.dirX + dy * P.dirY) / dist;                                                // -1 is right behind
+  const clear = wallsClear(P.x, P.y, t.x, t.y);
+  return {
+    gain: (clear ? 1 : 0.65) / (1 + dist * dist / 81),     // gentle: half as loud at 9 tiles, so a warning is never lost
+    pan: clamp(side * Math.min(1, dist / 0.8), -1, 1) * 0.85,
+    cutoff: (clear ? 14000 : 1400) * (ahead < 0 ? 1 + 0.75 * ahead : 1)
+  };
+}
+
+function dinoSfx(t, name, arg) {
+  if (!AC || !SET.sfx) return;
+  const h = dinoHear(t);
+  const g = AC.createGain(), lp = AC.createBiquadFilter();
+  const pan = AC.createStereoPanner ? AC.createStereoPanner() : null;
+  // a panner plays a centred sound 3 dB down in each ear: make that up, so straight ahead is as loud as it ever was
+  const boost = pan ? Math.SQRT2 : 1;
+  g.gain.value = h.gain * boost;
+  lp.type = 'lowpass'; lp.frequency.value = h.cutoff;
+  g.connect(lp);
+  if (pan) { pan.pan.value = h.pan; lp.connect(pan); pan.connect(sfxBus); } else lp.connect(sfxBus);
+  dinoVoices.push({ t: t, g: g, lp: lp, pan: pan, boost: boost, until: AC.currentTime + DINO_VOICE });
+  dinoOut = g;
+  try { SFX[name](arg); } finally { dinoOut = null; }
+}
+
+/* Every frame: move the sounds still playing to where their dinos are now. */
+function dinoVoiceTick() {
+  if (!AC) return;
+  const now = AC.currentTime;
+  for (let i = dinoVoices.length - 1; i >= 0; i--) {
+    const v = dinoVoices[i];
+    if (now > v.until) { (v.pan || v.lp).disconnect(); dinoVoices.splice(i, 1); continue; }
+    const h = dinoHear(v.t);
+    v.g.gain.setTargetAtTime(h.gain * v.boost, now, 0.04);
+    v.lp.frequency.setTargetAtTime(h.cutoff, now, 0.04);
+    if (v.pan) v.pan.pan.setTargetAtTime(h.pan, now, 0.04);
+  }
+}
+
 function tone(f0, f1, dur, type, vol, delay, bus) {
   if (!AC) return;
-  const out = bus || sfxBus;
+  const out = bus || dinoOut || sfxBus;
   if (out === musicBus ? musicMuted() : !SET.sfx) return;
   const t = AC.currentTime + (delay || 0);
   const o = AC.createOscillator(), g = AC.createGain();
@@ -3125,7 +3491,7 @@ function tone(f0, f1, dur, type, vol, delay, bus) {
 
 function noiseHit(dur, vol, freq, delay, type, bus) {
   if (!AC) return;
-  const out = bus || sfxBus;
+  const out = bus || dinoOut || sfxBus;
   if (out === musicBus ? musicMuted() : !SET.sfx) return;
   const t = AC.currentTime + (delay || 0);
   const s = AC.createBufferSource(); s.buffer = noiseBuf;
@@ -3160,7 +3526,7 @@ function swoosh(f0, f1, f2, dur, vol, q, delay, pan) {
   s.connect(f); f.connect(g);
   let out = g;
   if (pan && AC.createStereoPanner) { const p = AC.createStereoPanner(); p.pan.value = pan; g.connect(p); out = p; }
-  out.connect(sfxBus);
+  out.connect(dinoOut || sfxBus);
   s.start(t, Math.random() * Math.max(0, 1.15 - dur));      // a different stretch of the noise each stroke
   s.stop(t + dur + 0.05);
 }
@@ -3246,15 +3612,7 @@ const SFX = {
     }
   },
   roar: function () {
-    initRoarAudio();
-    if (roarAudio && SET.sfx) {
-      try {
-        const a = roarAudio.cloneNode();
-        a.volume = 0.9;
-        const p = a.play();
-        if (p && p.catch) p.catch(function () {});
-      } catch (e) {}
-    }
+    playRoar(0.9, 1);
     tone(140, 40, 0.7, 'sawtooth', 0.28);
     tone(200, 50, 0.7, 'square', 0.14);
     noiseHit(0.6, 0.26, 600, 0, 'lowpass');
@@ -3267,15 +3625,7 @@ const SFX = {
   },
   // Its roar: the T. rex sample slowed down, over two detuned oscillators for a metal throat.
   spinoRoar: function () {
-    initRoarAudio();
-    if (roarAudio && SET.sfx) {
-      try {
-        const a = roarAudio.cloneNode();
-        a.volume = 0.8; a.preservesPitch = false; a.playbackRate = 0.72;
-        const p = a.play();
-        if (p && p.catch) p.catch(function () {});
-      } catch (e) {}
-    }
+    playRoar(0.8, 0.72);
     tone(110, 38, 0.9, 'square', 0.14);
     tone(113, 40, 0.9, 'sawtooth', 0.12);
     tone(880, 440, 0.5, 'square', 0.04, 0.05);
@@ -4202,7 +4552,7 @@ function lockUnavailable() {
   if (!lockHinted && mode === 'play') { lockHinted = true; say('Mouse-look is blocked here. Click to attack, arrows to turn.'); }
 }
 function tryLock() {
-  if (touchMode) return;
+  if (touchMode || padOn) return;
   if (!view || !view.requestPointerLock) { lockUnavailable(); return; }
   lockDenied = false;
   try {
@@ -4261,7 +4611,150 @@ function joyEnd() {
   stickEl.classList.remove('on');
 }
 
+/* ---- controller -----------------------------------------------------------
+   Browsers have no controller events for sticks and buttons, so padTick() reads them every frame. Buttons are the
+   standard layout's numbers (Xbox names; a PlayStation pad has the same places). Whatever you touched last is in
+   charge: a key, the mouse or a finger takes over, and a button or a firm push of a stick takes it back. */
+const PAD_YAW = 3.0, PAD_PITCH = 1.7;          // radians a second with the stick all the way over
+const PAD_MOVE_DEAD = 0.2, PAD_LOOK_DEAD = 0.15;
+const PAD_ACTS = { 0: 'bite', 4: 'bite', 6: 'bite', 2: 'claw', 5: 'claw', 7: 'claw', 3: 'roar', 8: 'music', 9: 'pause' };   // A LB LT, X RB RT, Y, Back, Start
+let padOn = false, padSeen = false, padIdx = -1;
+const padIn = { fwd: 0, strafe: 0, lx: 0, ly: 0 };
+const padWas = {};                             // each pad's buttons last frame, to spot new presses
+let padDir = '', padRepeat = 0, padSlider = null, padMuteHint = false;
+
+function padUse(on) {
+  if (on) padSeen = true;
+  if (padOn === on) return;
+  padOn = on;
+  if (on) setTouchMode(false);
+  document.body.classList.toggle('pad', on);
+}
+/* Is this page, or the page it is embedded in, the one being used? A controller reaches every open window. */
+function pageFocused() {
+  try { return window.top.document.hasFocus(); } catch (e) { return document.hasFocus(); }
+}
+function padStick(x, y, dead) {                // a round deadzone, then smoothly up from nothing
+  const m = Math.hypot(x, y);
+  if (m <= dead) return { x: 0, y: 0 };
+  const k = Math.min(1, (m - dead) / (1 - dead)) / m;
+  return { x: x * k, y: y * k };
+}
+function rumble(weak, strong, ms) {
+  if (!padOn || !SET.rumble) return;
+  try {
+    const p = navigator.getGamepads()[padIdx], v = p && p.vibrationActuator;
+    if (!v || !v.playEffect) return;
+    const q = v.playEffect('dual-rumble', { duration: ms, weakMagnitude: weak, strongMagnitude: strong });
+    if (q && q.catch) q.catch(function () {});
+  } catch (e) { }
+}
+
+function padTick(dt) {
+  padIn.fwd = padIn.strafe = padIn.lx = padIn.ly = 0;
+  if (!navigator.getGamepads || !pageFocused()) return;
+  let list;
+  try { list = navigator.getGamepads(); } catch (e) { return; }      // an embed can forbid it
+  let pad = null, hits = [];
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i];
+    if (!p || !p.connected || p.mapping !== 'standard') continue;      // any other layout would be a guess
+    const was = padWas[p.index] || [], now = [], fresh = [];
+    for (let b = 0; b < p.buttons.length; b++) {
+      now[b] = p.buttons[b].pressed || p.buttons[b].value > 0.5;
+      if (now[b] && !was[b]) fresh.push(b);
+    }
+    padWas[p.index] = now;
+    if (fresh.length || p.axes.some(function (a) { return Math.abs(a) > 0.5; })) { padIdx = p.index; padUse(true); }
+    if (p.index === padIdx) { pad = p; hits = fresh; }
+  }
+  if (!pad || !padOn) return;
+  const held = padWas[padIdx];
+
+  if (mode === 'play') {
+    if (!AC && !padMuteHint) { padMuteHint = true; say('Click or press a key once to turn the sound on.'); }
+    for (let i = 0; i < hits.length && mode === 'play'; i++) {
+      const act = PAD_ACTS[hits[i]];
+      if (act === 'bite' || act === 'claw') attack(act);
+      else if (act === 'roar') doRoar();
+      else if (act === 'music') toggleMusic();
+      else if (act === 'pause') pause();
+      else if (hits[i] === 10) toggleView();                         // clicking the left stick
+      else if (hits[i] === 11) P.lookPitch = 0;                      // clicking the right stick
+    }
+    const m = padStick(pad.axes[0], pad.axes[1], PAD_MOVE_DEAD), l = padStick(pad.axes[2], pad.axes[3], PAD_LOOK_DEAD);
+    const len = Math.hypot(l.x, l.y);                                // squared: fine aim near the middle, quick at the edge
+    padIn.fwd = -m.y + (held[12] ? 1 : 0) - (held[13] ? 1 : 0);
+    padIn.strafe = m.x + (held[15] ? 1 : 0) - (held[14] ? 1 : 0);
+    padIn.lx = l.x * len; padIn.ly = l.y * len;
+    padDir = '';
+    return;
+  }
+  padMenu(pad, hits, held, dt);
+}
+
+function padMenu(pad, hits, held, dt) {
+  if (mode === 'press') { if (hits.length) pressStart(); return; }
+  if (mode === 'editor') {                                            // the editor needs a mouse or a finger: B gets you out
+    if (hits.indexOf(1) >= 0) { if (document.getElementById('edModal').classList.contains('show')) closeModal(); else closeLevelEditor(); }
+    return;
+  }
+  const ov = document.getElementById('overlay');
+  let at = ov.contains(document.activeElement) ? document.activeElement : null;
+  if (!at && menuFocus) { at = menuFocus; at.focus({ preventScroll: true }); }      // still null while a menu is making you wait
+
+  // the D-pad or left stick, repeating while it is held
+  const x = pad.axes[0], y = pad.axes[1], far = Math.max(Math.abs(x), Math.abs(y)) > 0.55, wide = Math.abs(x) > Math.abs(y);
+  const dir = held[12] || (far && !wide && y < 0) ? 'up' : held[13] || (far && !wide && y > 0) ? 'down' :
+    held[14] || (far && wide && x < 0) ? 'left' : held[15] || (far && wide && x > 0) ? 'right' : '';
+  if (dir !== padDir) {
+    padDir = dir; padRepeat = 0.4;
+    if (padSlider) { const s = padSlider; padSlider = null; s.dispatchEvent(new Event('change')); }   // let go of the slider
+    if (dir && at) menuMove(ov, at, dir);
+  } else if (dir && at && (padRepeat -= dt) <= 0) { padRepeat = 0.12; menuMove(ov, at, dir); }
+
+  const on = function (b) { return hits.indexOf(b) >= 0; };
+  if (on(8)) toggleMusic();
+  else if (on(1) || (on(9) && (menuBack || mode === 'paused'))) { if (menuBack) menuBack(); else if (mode === 'paused') resume(); }
+  else if ((on(0) || on(9)) && at && document.activeElement && document.activeElement.type !== 'range') document.activeElement.click();
+}
+
+/* Move to the nearest thing in that direction, or along the slider you are on. */
+function menuMove(ov, at, dir) {
+  if (at.type === 'range' && (dir === 'left' || dir === 'right')) {
+    if (dir === 'left') at.stepDown(); else at.stepUp();
+    padSlider = at;
+    at.dispatchEvent(new Event('input'));
+    return;
+  }
+  const a = at.getBoundingClientRect(), ax = (a.left + a.right) / 2, ay = (a.top + a.bottom) / 2;
+  const side = dir === 'left' || dir === 'right', sign = dir === 'left' || dir === 'up' ? -1 : 1;
+  let best = null, bd = 1e9;
+  ov.querySelectorAll('button, input, a[href]').forEach(function (el) {
+    const b = el.getBoundingClientRect();
+    if (el === at || !b.width) return;
+    const dx = (b.left + b.right) / 2 - ax, dy = (b.top + b.bottom) / 2 - ay;
+    const along = (side ? dx : dy) * sign, off = Math.abs(side ? dy : dx);
+    if (along < 6 || (side && off > a.height / 2)) return;             // sideways stays on its own row
+    const d = along * 3 + off;                                         // the next row first, then the closest in it
+    if (d < bd) { bd = d; best = el; }
+  });
+  if (best) { best.focus({ preventScroll: true }); best.scrollIntoView({ block: 'nearest' }); }
+}
+
 function bindInput() {
+  ['keydown', 'pointerdown', 'touchstart'].forEach(function (n) {
+    addEventListener(n, function () {
+      padUse(false);
+      if (!AC && mode !== 'press') audioStart();                        // started from a controller that couldn't unlock sound
+    }, { capture: true, passive: true });
+  });
+  addEventListener('gamepaddisconnected', function (e) {
+    delete padWas[e.gamepad.index];
+    if (e.gamepad.index !== padIdx) return;
+    padIdx = -1;
+    if (padOn && mode === 'play') { pause(); document.getElementById('ovSub').textContent = 'Your controller disconnected.'; }
+  });
   stickEl = document.getElementById('stick'); stickKnob = document.getElementById('stickKnob');
   // Any real touch switches to touch controls; a real mouse switches back (touch-screen laptops, tablets with a trackpad).
   addEventListener('touchstart', function () { setTouchMode(true); }, { capture: true, passive: true });
@@ -4270,6 +4763,8 @@ function bindInput() {
   addEventListener('pointerdown', pointerKind, true);
   // Losing focus (alt-tab, app switch, notification pull-down) must not leave keys or fingers stuck.
   addEventListener('blur', function () { releaseInputs(); if (mode === 'play') pause(); });
+  addEventListener('focus', function () { focusMenu(); });
+  document.getElementById('overlay').addEventListener('click', function () { if (mode === 'press') pressStart(); });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { releaseInputs(); if (mode === 'play') pause(); }
     else if (AC && AC.state === 'suspended') AC.resume();
@@ -4277,22 +4772,31 @@ function bindInput() {
 
   addEventListener('keydown', function (e) {
     const tg = e.target;
-    const typing = !!(tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT'));
+    const typing = !!(tg && ((tg.tagName === 'INPUT' && tg.type !== 'range' && tg.type !== 'checkbox') || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT'));
+    if (mode === 'press') {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || /^(Tab|Shift|Control|Alt|Meta|CapsLock|F\d+)$/.test(e.key)) return;
+      e.preventDefault();                         // or the same Enter would also press the title's first button
+      pressStart();
+      return;
+    }
     if (e.code === 'Escape') {
       if (e.repeat) return;
+      if (menuBack) { menuBack(); return; }
       if (mode === 'editor') { if (document.getElementById('edModal').classList.contains('show')) closeModal(); else closeLevelEditor(); }
       else if (mode === 'play') pause(); else if (mode === 'paused') resume();
       return;
     }
     if (typing || mode === 'editor') return;      // typing a floor name must not toggle music or steal key-repeat
-    if (e.repeat) { if (mode === 'play') e.preventDefault(); return; }
+    const pressKey = e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter';
+    if (e.repeat) { if (mode === 'play' || pressKey) e.preventDefault(); return; }   // a held key doesn't press menu buttons
     keys[e.code] = true;
-    if (e.code === 'KeyM') { SET.music = !SET.music; saveSet(); say(SET.music ? 'Music on' : 'Music off'); }
-    if (e.code === 'KeyP') { if (mode === 'play') pause(); else if (mode === 'paused') resume(); }
+    if (e.code === 'KeyM') toggleMusic();
+    if (e.code === 'KeyV' && mode === 'play') toggleView();
+    if (e.code === 'KeyP') { if (menuBack) menuBack(); else if (mode === 'play') pause(); else if (mode === 'paused') resume(); }
     if (mode === 'play') {
       if (e.code === 'Space') { attack('bite'); e.preventDefault(); }
       if (e.code === 'KeyF') attack('claw');           // E is turn-right now (Q / E rotate)
-      if (e.code === 'KeyR' || e.code === 'ShiftLeft') doRoar();
+      if (e.code === 'KeyR' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') doRoar();
       if (e.code.indexOf('Arrow') === 0) e.preventDefault();
     }
   });
@@ -4373,26 +4877,81 @@ function bindInput() {
 }
 
 /* ---------------------------------------------------------------- flow */
-function overlay(title, sub, bodyHTML, buttons) {
+let menuBack = null;              // where Esc goes from a menu inside a menu; null on the top ones
+let menuFocus = null, menuTimer = 0;
+let settingsShow = null;          // refreshes the settings on screen; null when they aren't
+
+/* Put the keyboard on the menu's main button, so Enter works straight away. Not on touch, and not while the page
+   around an embedded game has the focus: taking it would scroll that page. */
+function focusMenu() {
+  if (!menuFocus || touchMode || !document.hasFocus()) return;
+  if (document.activeElement && document.activeElement !== document.body) return;
+  menuFocus.focus({ preventScroll: true });
+}
+
+/* opts: cls    a class for the overlay
+         back   what Esc does, on a menu opened from another one
+         focus  which button starts focused (0)
+         wait   ms before it is: Space is also Bite, so a menu that lands mid-fight mustn't take the next press */
+function overlay(title, sub, bodyHTML, buttons, opts) {
+  const o = opts || {};
   const ov = document.getElementById('overlay');
+  menuBack = o.back || null; menuFocus = null; settingsShow = null;
+  clearTimeout(menuTimer);
+  ov.className = o.cls || '';
+  ov.scrollTop = 0;
   document.getElementById('ovTitle').textContent = title;
   document.getElementById('ovSub').textContent = sub || '';
   document.getElementById('ovBody').innerHTML = bodyHTML || '';
   const row = document.getElementById('ovBtns');
   row.innerHTML = '';
-  (buttons || []).forEach(function (b) {
+  let first = null;
+  (buttons || []).forEach(function (b, i) {
+    if (b.brk) { const br = document.createElement('div'); br.className = 'brk'; row.appendChild(br); }
     const el = document.createElement('button');
-    el.className = 'btn' + (b.ghost ? ' ghost' : '');
+    el.className = 'btn' + (b.ghost ? ' ghost' : '') + (b.small ? ' small' : '');
     el.textContent = b.label;
-    el.addEventListener('click', b.go);
+    el.addEventListener('click', function () { b.go(); });
     row.appendChild(el);
+    if (i === (o.focus || 0)) first = el;
   });
   ov.classList.remove('hide');
+  if (o.wait) menuTimer = setTimeout(function () { menuFocus = first; focusMenu(); }, o.wait);
+  else { menuFocus = first; focusMenu(); }
 }
 function hideOverlay() {
+  menuBack = null; menuFocus = null; clearTimeout(menuTimer);
   const ov = document.getElementById('overlay');
   if (document.activeElement && ov.contains(document.activeElement)) document.activeElement.blur();   // hidden buttons keep no focus
   ov.classList.add('hide');
+}
+
+/* The font settings are attributes because page styles don't reach the <use> copies. */
+/* The logo, set in the game's own font: each letter tipped a little, then stacked in stroked layers for the weight, outline and depth. */
+const LOGO = (function () {
+  const rex = [['R', 358, 362, -4], ['E', 681, 346, 3], ['X', 1023, 358, -2]];
+  const rumble = [['R', 140, 650, 5], ['U', 359, 662, -4], ['M', 610, 652, 0], ['B', 851, 662, -4], ['L', 1056, 648, 3], ['E', 1260, 656, -2]];
+  const put = function (size) {
+    return function (l) { return '<text font-size="' + size + '" transform="translate(' + l[1] + ' ' + l[2] + ') rotate(' + l[3] + ')">' + l[0] + '</text>'; };
+  };
+  const layer = function (y, fill, stroke) {
+    return '<use href="#logoLetters" y="' + y + '" fill="' + fill + '"' + (stroke ? ' stroke="' + fill + '" stroke-width="' + stroke + '"' : '') + '/>';
+  };
+  return '<svg class="logo" viewBox="0 0 1400 735" role="img" aria-label="Rex Rumble"><defs><g id="logoLetters" font-weight="700" text-anchor="middle">' +
+    rex.map(put(460)).join('') + rumble.map(put(300)).join('') + '</g></defs>' +
+    layer(34, '#4a230b', 34) + layer(0, '#20140f', 34) + layer(5, '#ef6c35', 4) + layer(-7, '#fff1b8', 4) + layer(-1, '#ffd23f', 4) + '</svg>';
+})();
+
+function pressScreen() {
+  mode = 'press';
+  overlay('Rex Rumble', '', LOGO + '<button class="prompt">' + (touchMode ? 'Tap to start' : 'Click or press any button') + '</button>', [], { cls: 'press' });
+}
+/* The first press is also what lets the browser play sound, so the title arrives with a roar. */
+function pressStart() {
+  if (mode !== 'press') return;
+  audioStart();
+  SFX.roar();
+  titleScreen();
 }
 
 function titleScreen() {
@@ -4400,25 +4959,119 @@ function titleScreen() {
   ambStop();
   const best = SET.best ? '<p class="best">Best score so far: ' + SET.best + '</p>' : '';
   overlay('Rex Rumble', 'Seven floors of trouble. One very short pair of arms.',
-    '<div class="how">' +
-    '<p><b>Move</b> W A S D or the arrow keys. <b>Look</b> move the mouse.</p>' +
+    '<div class="how guide">' +
+    '<p class="pd only"><b>Move</b> left stick or D-pad. <b>Look</b> right stick, and click it to level out. <b>Pause</b> Start.</p>' +
+    '<p class="pd only"><b>Claw</b> RT, RB or X — fast and wide, and it knocks a dino off a strike it has started.</p>' +
+    '<p class="pd only"><b>Bite</b> LT, LB or A — slow, and it roots you. Double damage on a dino already committed.</p>' +
+    '<p class="pd only"><b>Roar</b> Y — freezes every dino nearby. Stars give you another one.</p>' +
+    '<p><b>Move</b> W A S D or the arrow keys. <b>Look</b> move the mouse. <b>V</b> to see yourself from behind.</p>' +
     '<p><b>Claw</b> left click or F — fast and wide, and it knocks a dino off a strike it has started.</p>' +
     '<p><b>Bite</b> right click or space — slow, and it roots you. Double damage on a dino already committed.</p>' +
-    '<p>A dino <b>flashing red</b> is winding up. Step out of the line, then bite it.</p>' +
+    '<p class="pd">A dino <b>flashing red</b> is winding up. Step out of the line, then bite it.</p>' +
     '<p><b>Roar</b> R — freezes every dino nearby. Stars give you another one.</p>' +
-    '<p>Golden eggs are points, meat is lunch, and the green footprint is the way out.</p>' +
-    '<p>Dark blue water is <b>deep</b>: you swim at half pace, and you are not alone in there.</p>' +
+    '<p class="pd">Golden eggs are points, meat is lunch, and the green footprint is the way out.</p>' +
+    '<p class="pd">Dark blue water is <b>deep</b>: you swim at half pace, and you are not alone in there.</p>' +
     '<p class="mob"><b>Walk</b> drag anywhere on the left side. <b>Look</b> drag the right side, up and down too.</p>' +
     '<p class="mob"><b>Claw</b>, <b>Bite</b> and <b>Roar</b> are the buttons at the bottom right. <b>Pause</b> is the II button.</p>' +
     '<p class="mob">Claw is fast and interrupts. Bite is slow, but does double damage to a dino <b>flashing red</b>.</p>' +
     '<p class="mob">Golden eggs are points, meat is lunch, and the green footprint is the way out.</p>' +
     '<p class="mob">Dark blue water is <b>deep</b>: you swim at half pace, and you are not alone in there.</p>' +
     '</div>' + best,
-    [
-      { label: 'Start stomping', go: function () { startGame(false); } },
-      { label: 'Easier mode', ghost: true, go: function () { startGame(true); } },
-      { label: '🦖 Level Editor', ghost: true, go: function () { openLevelEditor(0); } }
-    ]);
+    (SET.run ? [{ label: 'Continue: ' + LEVELS[SET.run.floor].name, go: continueGame }] : []).concat([
+      { label: SET.run ? 'New game' : 'Start stomping', ghost: !!SET.run, go: function () { newGame(false); } },
+      { label: SET.run ? 'New game, easier' : 'Easier mode', ghost: true, go: function () { newGame(true); } },
+      { label: '🦖 Level Editor', ghost: true, small: true, brk: true, go: function () { openLevelEditor(0); } },
+      { label: 'Settings', ghost: true, small: true, go: function () { settingsScreen(titleScreen); } },
+      { label: 'Credits', ghost: true, small: true, go: creditsScreen }
+    ]));
+}
+
+/* A new game replaces the saved run, so check first if there is one. */
+function newGame(easy) {
+  if (!SET.run) { startGame(easy); return; }
+  overlay('Start over?', 'You have a run waiting at ' + LEVELS[SET.run.floor].name + ', with ' + SET.run.score + ' points. A new game replaces it.', '', [
+    { label: 'Keep my run', go: titleScreen },
+    { label: 'Start a new game', ghost: true, go: function () { startGame(easy); } }
+  ], { back: titleScreen });
+}
+
+function toggleMusic() {
+  SET.music = !SET.music; saveSet();
+  if (settingsShow) settingsShow();
+  else if (mode === 'paused') pauseRefresh();
+  else if (mode === 'play') say(SET.music ? 'Music on' : 'Music off');
+}
+
+function settingsScreen(back) {
+  const slider = function (id, label, min, max, step) {
+    return '<label class="srow"><span>' + label + '</span><input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '"><output id="' + id + 'Out"></output></label>';
+  };
+  const leave = function () { saveSet(); back(); };
+  overlay('Settings', '', '<div class="set">' +
+    slider('setLook', padSeen ? 'Mouse speed' : 'Look speed', 0.3, 3.4, 0.1) +
+    (padSeen ? slider('setStick', 'Stick speed', 0.3, 2.5, 0.1) + '<label class="srow"><span>Rumble</span><input type="checkbox" id="setRumble"></label>' : '') +
+    '<label class="srow"><span>See from behind</span><input type="checkbox" id="setBehind"></label>' +
+    '<label class="srow"><span>Flip up / down</span><input type="checkbox" id="setInvert"></label>' +
+    slider('setMusic', 'Music', 0, 100, 5) +
+    slider('setSfx', 'Sound effects', 0, 100, 5) +
+    '<dl class="keys"><dt>Move</dt><dd>W A S D, or ↑ ↓</dd><dt>Look</dt><dd>Mouse, or Q E and ← →</dd>' +
+    '<dt>Up and down</dt><dd>Mouse, Page Up / Down, or I K (Home levels it)</dd>' +
+    '<dt>Claw</dt><dd>Left click or F</dd><dt>Bite</dt><dd>Right click or Space</dd><dt>Roar</dt><dd>R or Shift</dd>' +
+    '<dt>Change view</dt><dd>V</dd><dt>Pause</dt><dd>Esc or P</dd><dt>Music on / off</dt><dd>M</dd></dl>' +
+    '<dl class="keys pd"><dt>Move</dt><dd>Left stick or D-pad</dd><dt>Look</dt><dd>Right stick (click it to level out)</dd>' +
+    '<dt>Claw</dt><dd>RT, RB or X</dd><dt>Bite</dt><dd>LT, LB or A</dd><dt>Roar</dt><dd>Y</dd>' +
+    '<dt>Change view</dt><dd>Click the left stick</dd><dt>Pause</dt><dd>Start</dd><dt>Music on / off</dt><dd>Back</dd></dl>' +
+    '<dl class="keys mob"><dt>Walk</dt><dd>Drag on the left side</dd><dt>Look</dt><dd>Drag on the right side</dd>' +
+    '<dt>Attack</dt><dd>Claw, Bite and Roar buttons</dd><dt>Pause</dt><dd>The II button, top left</dd></dl></div>',
+    [{ label: 'Done', go: leave }], { back: leave });
+
+  const el = function (id) { return document.getElementById(id); };
+  settingsShow = function () {
+    el('setLook').value = SET.sens / SENS;
+    el('setLookOut').textContent = (SET.sens / SENS).toFixed(1) + 'x';
+    if (el('setStick')) {
+      el('setStick').value = SET.padSens; el('setStickOut').textContent = SET.padSens.toFixed(1) + 'x';
+      el('setRumble').checked = SET.rumble;
+    }
+    el('setInvert').checked = SET.invert;
+    el('setBehind').checked = SET.behind;
+    el('setMusic').value = SET.musicVol * 100;
+    el('setMusicOut').textContent = SET.music ? Math.round(SET.musicVol * 100) + '%' : 'Off';
+    el('setSfx').value = SET.sfxVol * 100;
+    el('setSfxOut').textContent = Math.round(SET.sfxVol * 100) + '%';
+  };
+  const on = function (id, ev, fn) { el(id).addEventListener(ev, function () { fn(this); applyVolume(); settingsShow(); }); };
+  on('setLook', 'input', function (i) { SET.sens = clamp(i.value * SENS, 0.0008, 0.009); });
+  if (el('setStick')) {
+    on('setStick', 'input', function (i) { SET.padSens = clamp(+i.value, 0.3, 2.5); });
+    on('setStick', 'change', saveSet);
+    on('setRumble', 'change', function (i) { SET.rumble = i.checked; saveSet(); rumble(0.35, 0.75, 250); });
+  }
+  on('setBehind', 'change', toggleView);
+  on('setInvert', 'change', function (i) { SET.invert = i.checked; saveSet(); });
+  on('setMusic', 'input', function (i) { SET.musicVol = i.value / 100; SET.music = true; });    // moving it turns music back on
+  on('setSfx', 'input', function (i) { SET.sfxVol = i.value / 100; });
+  // on letting go: save, and play something at the new level (no music plays behind a menu, so it gets a short phrase)
+  on('setLook', 'change', saveSet);
+  on('setMusic', 'change', function () {
+    saveSet(); audioStart(); applyVolume();
+    [220, 277, 330, 440].forEach(function (f, i) { tone(f, f, 0.45, 'triangle', 0.16, i * 0.13, musicLevel); });
+  });
+  on('setSfx', 'change', function () { saveSet(); audioStart(); applyVolume(); SFX.pick(); });
+  settingsShow();
+}
+
+function creditsScreen() {
+  const link = function (url, text) { return '<a href="' + url + '" target="_blank" rel="noopener">' + text + '</a>'; };
+  overlay('Credits', '', '<div class="cred">' +
+    '<h2>Game</h2><p>Design, code and floors by Rich Durham</p>' +
+    '<h2>Art, music and sound effects</h2><p>Drawn and played live by the game’s own code</p>' +
+    '<h2>T. rex roar</h2><p>Adapted from ' + link('https://freesound.org/people/BESTROFLMAN/sounds/212433/', 'BESTROFLMAN on FreeSound') +
+    ', ' + link('https://creativecommons.org/licenses/by/3.0/', 'CC BY 3.0') + '</p>' +
+    '<h2>Lettering</h2><p>' + link('https://github.com/hafontia/Fredoka-One', 'Fredoka') + ' by The Fredoka Project Authors, ' +
+    link('https://openfontlicense.org', 'SIL Open Font License 1.1') + '</p>' +
+    '<h2>Source</h2><p>' + link('https://github.com/richdurham/dino_doom', 'On GitHub') + ', under the MIT License</p></div>',
+    [{ label: 'Back', go: titleScreen }], { back: titleScreen });
 }
 
 let floorStartScore = 0, floorStartRoars = 1;   // what a floor retry goes back to (no farming score by dying)
@@ -4433,20 +5086,38 @@ function startGame(easy) {
   loadLevel(0);
 }
 
+/* Pick the saved run up at the start of the floor it had reached. */
+function continueGame() {
+  const g = SET.run;
+  if (!g) return;
+  SET.easy = g.easy;
+  audioStart();
+  playtesting = false;
+  totalScore = g.score; P.eggs = 0; P.roars = g.roars;
+  loadLevel(g.floor);
+}
+function saveRun(floor, score, roars) {
+  if (playtesting) return;                        // testing a floor leaves the real run alone
+  SET.run = floor > 0 ? { floor: floor, score: score, roars: roars, easy: SET.easy } : null;
+  saveSet();
+}
+
 function loadLevel(i, retry) {
   if (retry) { totalScore = floorStartScore; P.roars = floorStartRoars; }
   else { floorStartScore = totalScore; floorStartRoars = P.roars; }
+  saveRun(i, floorStartScore, floorStartRoars);
   lockHinted = false; edEditedRunning = false;
   curLevel = i;
   musicTrack = null;                              // every floor starts its music from the top, a retry too
   musicHeat = 0;                                  // and calm: the last floor's fight doesn't follow you down the stairs
   ambStop();
   W = buildLevel(i);
+  W.motes = 0;                                    // sparks, glints and spray in the air
   ambStart(W);
   P.x = W.spawn.x; P.y = W.spawn.y;
   P.ang = 0; P.hp = P.maxhp = SET.easy ? 130 : 100;
   P.keys = 0; P.atk = null; P.invT = 0; P.pitch = 0; P.lookPitch = 0;
-  P.eye = 0.5; P.swim = 0; P.wasDeep = false;
+  P.eye = 0.5; P.swim = 0; P.wasDeep = false; P.view = SET.behind ? 1 : 0;
   msgs = []; shake = 0; roarFx = 0; hitFx = 0;
   // face the most open direction so you never start nose-to-wall
   let bestA = 0, bestD = -1;
@@ -4465,7 +5136,7 @@ function loadLevel(i, retry) {
   tryLock();
 }
 
-function pause() {
+function pause(focus) {
   if (mode !== 'play') return;
   mode = 'paused';
   if (document.pointerLockElement === view) document.exitPointerLock();
@@ -4477,11 +5148,12 @@ function pause() {
     { label: 'Keep stomping', go: resume },
     { label: 'Restart this floor', ghost: true, go: function () { loadLevel(curLevel, true); } },
     { label: 'Edit this floor', ghost: true, go: function () { openLevelEditor(curLevel); } },
-    { label: SET.music ? 'Turn music off' : 'Turn music on', ghost: true, go: function () { SET.music = !SET.music; saveSet(); pauseRefresh(); } },
-    { label: 'Back to the start', ghost: true, go: titleScreen }
-  ]);
+    { label: 'Settings', ghost: true, small: true, brk: true, go: function () { settingsScreen(function () { pauseRefresh(3); }); } },
+    { label: SET.music ? 'Turn music off' : 'Turn music on', ghost: true, small: true, go: function () { toggleMusic(); } },
+    { label: 'Back to the start', ghost: true, small: true, go: titleScreen }
+  ], { focus: focus });
 }
-function pauseRefresh() { mode = 'play'; pause(); }
+function pauseRefresh(focus) { mode = 'play'; pause(focus === undefined ? 4 : focus); }    // 4: the music button
 function resume() {
   mode = 'play'; hideOverlay();
   tryLock();
@@ -4505,7 +5177,8 @@ function levelClear() {
     playtesting ? [{ label: 'Back to the editor', go: function () { openLevelEditor(curLevel); } },
                    { label: 'Back to the start', ghost: true, go: titleScreen }] :
     last ? [{ label: 'Play again', go: titleScreen }] :
-      [{ label: 'Next floor', go: function () { loadLevel(curLevel + 1); } }]);
+      [{ label: 'Next floor', go: function () { loadLevel(curLevel + 1); } }], { wait: 700 });
+  saveRun(last ? 0 : curLevel + 1, totalScore, P.roars);     // leaving from this screen still counts the floor as cleared
   if (last && !playtesting) {                 // a playtest of an edited floor never sets the best score
     if (!SET.best || totalScore > SET.best) { SET.best = totalScore; }
     saveSet();
@@ -4525,7 +5198,7 @@ function gameOver() {
   overlay('Flat on your tail', 'The dinos chased you off this floor.',
     '<div class="how"><p>Nothing is lost — the floor starts fresh, with the score and roars you arrived with.</p></div>',
     [{ label: 'Try this floor again', go: function () { loadLevel(curLevel, true); } },
-    { label: 'Back to the start', ghost: true, go: titleScreen }]);
+    { label: 'Back to the start', ghost: true, go: titleScreen }], { wait: 700 });
 }
 
 /* --------------------------------------------------------------- combat
@@ -4591,9 +5264,11 @@ function hurtDino(t, dmg, kind, punish) {
   }
   t.hp -= finalDmg;
   t.flash = 0.16;
+  hitSparks(t, kind === 'bite');
   if (t.state === 'sleep') wake(t);
   if (kind === 'bite') {
     SFX.chomp(punish);
+    if (punish) rumble(0.6, 0.3, 140);
     if (punish && t.hp > 0) tip('punish', 'Caught it mid-swing — double damage!');
   } else SFX.hit();
 
@@ -4614,7 +5289,7 @@ function hurtDino(t, dmg, kind, punish) {
   const push = (kind === 'bite' ? 0.34 : 0.16) * (t.type === 'king' || t.isBoss ? 0.25 : 1);
   moveCircle(t, kx / kd * push, ky / kd * push, 0.3);
   if (t.hp <= 0) scareOff(t);
-  else if (Math.random() < 0.5) SFX.growl(t.def.voice);
+  else if (Math.random() < 0.5) dinoSfx(t, 'growl', t.def.voice);
 }
 
 function goalDone(w) {
@@ -4661,7 +5336,7 @@ function doRoar() {
   P.roars--;
   roarFx = 1;
   shake = Math.max(shake, 9);
-  SFX.roar();
+  SFX.roar(); rumble(0.3, 0.55, 450);
   let n = 0;
   for (let i = 0; i < W.things.length; i++) {
     const t = W.things[i];
@@ -4682,7 +5357,7 @@ function hurtPlayer(dmg) {
   P.hp -= SET.easy ? dmg * 0.6 : dmg;
   P.invT = 0.75;
   hitFx = 1; shake = Math.max(shake, 8);
-  SFX.hurt();
+  SFX.hurt(); rumble(0.35, 0.75, 250);
   if (P.hp <= 0) { P.hp = 0; gameOver(); }
 }
 
@@ -4693,9 +5368,9 @@ function wake(t) {
   if (t.type === 'borealosuchus') t.vOff = 0.22;
   if (t.type === 'spino') {
     t.fireCd = 1.2;
-    SFX.spinoRoar(); shake = Math.max(shake, 8);
+    dinoSfx(t, 'spinoRoar'); shake = Math.max(shake, 8);
     say('The Robo-Spinosaurus powers up!', true);
-  } else SFX.growl(t.def.voice);
+  } else dinoSfx(t, 'growl', t.def.voice);
   const screeching = t.type === 'raptor';
   for (let i = 0; i < W.things.length; i++) {
     const o = W.things[i];
@@ -4714,7 +5389,7 @@ function wake(t) {
 /* A wind-up the player is meant to see coming: the sprite pulses red and the dino hisses.
    Call it every frame of the wind-up — the cue only sounds on the frame the tell begins. */
 function telegraph(t, dur) {
-  if (!(t.tell > 0)) SFX.tell(t.def.voice);
+  if (!(t.tell > 0)) dinoSfx(t, 'tell', t.def.voice);
   t.tell = dur;
 }
 
@@ -4848,12 +5523,13 @@ function updateMosa(t, dt, dist, toYou, spd) {
   if (t.lunging > 0) {                                  // the pass: flat out and dead straight, through and beyond you
     t.lunging -= dt;
     t.frame = 2;
+    bowWave(t, dt);
     if (swimRoom(t, t.angle, 0.45) < 0.4) t.lunging = 0;   // ran out of water
     else moveCircle(t, t.lungeX * spd * MOSA_STRIKE * dt, t.lungeY * spd * MOSA_STRIKE * dt, MOSA_R);
     if (!t.hitDone && dist <= d.reach && losClear(t.x, t.y, P.x, P.y)) {
       t.hitDone = true;
       hurtPlayer(d.dmg);
-      SFX.chomp(false);
+      dinoSfx(t, 'chomp', false);
     }
     if (!(t.lunging > 0)) {
       t.lunging = 0; t.recover = MOSA_AFTER;
@@ -4865,13 +5541,14 @@ function updateMosa(t, dt, dist, toYou, spd) {
   if (t.coil > 0) {                                     // the tell: it keeps swimming, but it can barely adjust now
     t.coil -= dt;
     t.frame = 2;
+    bowWave(t, dt);
     telegraph(t, 0.2);
     swimOn(t, toYou, spd * MOSA_TELL_SPEED, MOSA_TURN * MOSA_TELL_TURN, dt);
     if (!(t.coil > 0)) {
       t.coil = 0; t.hitDone = false;
-      t.lunging = clamp((dist + MOSA_OVERSHOOT) / (spd * MOSA_STRIKE), 0.4, 1.6);
+      t.lunging = clamp((dist + MOSA_OVERSHOOT) / (spd * MOSA_STRIKE), 0.4, 2.0);   // long enough to carry past you from its full range
       t.lungeX = Math.cos(t.angle); t.lungeY = Math.sin(t.angle);
-      SFX.surge(); SFX.bite();
+      dinoSfx(t, 'surge'); dinoSfx(t, 'bite');
     }
     return;
   }
@@ -4968,7 +5645,7 @@ function updateDino(t, dt) {
     if (!t.hitDone && t.t >= d.wind) {
       t.hitDone = true;
       if (Math.hypot(P.x - t.x, P.y - t.y) <= d.reach + 0.45 && losClear(t.x, t.y, P.x, P.y)) hurtPlayer(d.dmg);
-      else SFX.bonk();
+      else dinoSfx(t, 'bonk');
     }
     if (t.t >= d.wind + 0.18) {
       t.state = 'rest'; t.t = 0;
@@ -4995,7 +5672,7 @@ function updateDino(t, dt) {
     if (!(t.charging > 0) && !(t.rearing > 0) && dist > 2.5 && dist < 12.0 &&
       Math.random() < dt * 2.0 && losClear(t.x, t.y, P.x, P.y)) {
       t.rearing = 0.5;
-      SFX.growl(0);
+      dinoSfx(t, 'growl', 0);
     }
     if (t.rearing > 0) {
       t.rearing -= dt;
@@ -5017,7 +5694,7 @@ function updateDino(t, dt) {
       const preX = t.x, preY = t.y;
       moveCircle(t, t.chargeX * spd * 1.7 * dt, t.chargeY * spd * 1.7 * dt, 0.3);
       if (Math.hypot(t.x - preX, t.y - preY) < 0.0005) {
-        t.charging = 0; t.stun = 0.8; t.state = 'stun'; SFX.bonk();
+        t.charging = 0; t.stun = 0.8; t.state = 'stun'; dinoSfx(t, 'bonk');
         return;
       }
       if (dist <= d.reach + 0.3 && losClear(t.x, t.y, P.x, P.y)) {
@@ -5040,7 +5717,7 @@ function updateDino(t, dt) {
      overheats: shorter cooldowns and a faster sweep. */
   if (t.type === 'spino') {
     const hot = t.hp < t.maxhp * 0.5;
-    if (hot && !t.overheat) { t.overheat = true; SFX.spinoRoar(); say('The Robo-Spinosaurus is overheating!', true); }
+    if (hot && !t.overheat) { t.overheat = true; dinoSfx(t, 'spinoRoar'); say('The Robo-Spinosaurus is overheating!', true); }
     if (t.fireCd > 0) t.fireCd -= dt;
     if (t.gunCd > 0) t.gunCd -= dt;
     if (t.inhale > 0) {
@@ -5050,12 +5727,12 @@ function updateDino(t, dt) {
       t.angle += Math.sign(da) * Math.min(Math.abs(da), turnRate * dt);
       t.emberT = (t.emberT || 0) - dt;
       if (t.emberT <= 0) { t.emberT = 0.04; spawnEmber(t); }
-      if (t.inhale <= 0) { t.roarT = 0.4; SFX.spinoRoar(); shake = Math.max(shake, 6); }
+      if (t.inhale <= 0) { t.roarT = 0.4; dinoSfx(t, 'spinoRoar'); shake = Math.max(shake, 6); }
       return;
     }
     if (t.roarT > 0) {
       t.roarT -= dt; t.frame = 2;
-      if (t.roarT <= 0) { t.breath = hot ? 1.4 : 1.15; t.fireT = 0; SFX.flame(t.breath); }
+      if (t.roarT <= 0) { t.breath = hot ? 1.4 : 1.15; t.fireT = 0; dinoSfx(t, 'flame', t.breath); }
       return;
     }
     if (t.breath > 0) {
@@ -5074,12 +5751,12 @@ function updateDino(t, dt) {
     }
     const seen = losClear(t.x, t.y, P.x, P.y);
     if (!(t.gunCd > 0) && dist < d.reach && seen) {
-      t.aim = hot ? 0.5 : 0.62; SFX.charge();
+      t.aim = hot ? 0.5 : 0.62; dinoSfx(t, 'charge');
       tip('cannon', 'Cannons charging — back off or claw it!');
       return;
     }
     if (!(t.fireCd > 0) && dist > d.reach + 0.3 && dist < 13 && seen && Math.abs(da) < 0.6 && Math.random() < dt * 1.5) {
-      t.inhale = 1.15; t.emberT = 0; SFX.inhale(1.15);
+      t.inhale = 1.15; t.emberT = 0; dinoSfx(t, 'inhale', 1.15);
       tip('inhale', 'It\'s breathing in — get behind a pillar or out of the line!');
       return;
     }
@@ -5111,7 +5788,7 @@ function updateDino(t, dt) {
         t.lunging = 0.55;
         t.lungeX = Math.cos(t.angle);
         t.lungeY = Math.sin(t.angle);
-        SFX.bite();
+        dinoSfx(t, 'bite');
       }
       return;
     }
@@ -5121,7 +5798,7 @@ function updateDino(t, dt) {
       const preX = t.x, preY = t.y;
       moveCircle(t, t.lungeX * spd * 2.4 * dt, t.lungeY * spd * 2.4 * dt, 0.3);
       if (Math.hypot(t.x - preX, t.y - preY) < 0.0005) {
-        t.lunging = 0; t.stun = 0.6; t.state = 'stun'; SFX.bonk();
+        t.lunging = 0; t.stun = 0.6; t.state = 'stun'; dinoSfx(t, 'bonk');
         return;
       }
       if (dist <= d.reach) {
@@ -5142,7 +5819,7 @@ function updateDino(t, dt) {
       t.chargeX = dx / (dist || 1);
       t.chargeY = dy / (dist || 1);
       t.angle = Math.atan2(t.chargeY, t.chargeX);
-      SFX.growl(1);
+      dinoSfx(t, 'growl', 1);
     }
     if (t.pawing > 0) {
       t.pawing -= dt;
@@ -5158,7 +5835,7 @@ function updateDino(t, dt) {
       const preX = t.x, preY = t.y;
       moveCircle(t, t.chargeX * spd * 1.9 * dt, t.chargeY * spd * 1.9 * dt, 0.3);
       if (Math.hypot(t.x - preX, t.y - preY) < 0.0005) {
-        t.trikeCharging = 0; t.stun = 0.8; t.state = 'stun'; SFX.bonk();
+        t.trikeCharging = 0; t.stun = 0.8; t.state = 'stun'; dinoSfx(t, 'bonk');
         return;
       }
       if (dist <= d.reach + 0.3 && losClear(t.x, t.y, P.x, P.y)) {
@@ -5175,7 +5852,7 @@ function updateDino(t, dt) {
       t.swoopCd = (t.swoopCd === undefined ? 0.8 + Math.random() * 1.2 : t.swoopCd) - dt;
       if (t.swoopCd <= 0 && dist > 3.2 && dist < 9 && losClear(t.x, t.y, P.x, P.y)) {
         t.swoop = 1.05; t.swoopCd = 2 + Math.random() * 1.5;
-        SFX.growl(d.voice);
+        dinoSfx(t, 'growl', d.voice);
       }
     }
     if (t.swoop > 0) {
@@ -5224,7 +5901,7 @@ function updateDino(t, dt) {
         t.leap = 0.34;
         t.leapX = Math.cos(t.angle);
         t.leapY = Math.sin(t.angle);
-        SFX.pounce();
+        dinoSfx(t, 'pounce');
       }
       return;
     }
@@ -5330,6 +6007,56 @@ function spawnFx(spr, x, y, h, scale, dur, to) {
   });
 }
 
+/* Sparks, glints and spray: thrown out with a velocity (tiles a second; vh is upwards), pulled down by `g`, shrinking
+   as they go, and gone when they land or hit a wall. */
+const MOTES_MAX = 140;                         // plenty for a brawl, without a slow machine feeling it
+function spawnMote(spr, x, y, h, scale, dur, vx, vy, vh, g) {
+  if (W.motes >= MOTES_MAX || solidAt(x, y)) return;
+  W.motes++;
+  W.things.push({
+    kind: 'fx', spr: spr, frame: Math.floor(Math.random() * SPR[spr].length), x: x, y: y, h: h, scale: scale, size: scale, vOff: scale / 2 - h,
+    vx: vx, vy: vy, vh: vh, g: g, life: 0, dur: dur, mote: true, alive: true, bright: true
+  });
+}
+function burst(spr, x, y, h, n, scale, dur, spd, up, g) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * TAU, v = spd * (0.4 + Math.random() * 0.6);
+    spawnMote(spr, x, y, h, scale * (0.6 + Math.random() * 0.6), dur * (0.7 + Math.random() * 0.5),
+      Math.cos(a) * v, Math.sin(a) * v, up * (Math.random() * 1.6 - 0.4), g);
+  }
+}
+
+// where your claws or jaws landed: on the near side of the dino, so the sparks fly in front of it
+function hitSparks(t, big) {
+  const dx = P.x - t.x, dy = P.y - t.y, d = Math.hypot(dx, dy) || 1, out = Math.min(0.35, d * 0.4);
+  const h = clamp(t.scale / 2 - (t.vOff || 0) - (t.sink || 0), 0.15, 0.7);
+  burst('spark', t.x + dx / d * out, t.y + dy / d * out, h, big ? 14 : 8, big ? 0.13 : 0.1, 0.32, big ? 2.4 : 1.7, big ? 1.5 : 1.1, 3);
+}
+
+// a pickup is all but under your feet when you take it, so its sparkle goes a step further out, where you can see it
+function pickupSparkle(t) {
+  const dx = t.x - P.x, dy = t.y - P.y, d = Math.hypot(dx, dy), k = d > 0.05 ? 1 / d : 0;
+  let x = P.x + (k ? dx * k : P.dirX) * 0.95, y = P.y + (k ? dy * k : P.dirY) * 0.95;
+  if (solidAt(x, y)) { x = t.x; y = t.y; }
+  burst(t.type === 'meat' ? 'glintMeat' : 'glint', x, y, 0.32, 14, 0.09, 0.6, 0.75, 0.8, 0.9);
+}
+
+// the wave a mosasaurus pushes up as it gathers itself and strikes: spray off both sides of its nose
+function bowWave(t, dt) {
+  t.sprayT = (t.sprayT || 0) - dt;
+  if (t.sprayT > 0) return;
+  const pass = t.lunging > 0;
+  t.sprayT = pass ? 0.05 : 0.1;
+  const fx = Math.cos(t.angle), fy = Math.sin(t.angle), x = t.x + fx * 0.45, y = t.y + fy * 0.45;
+  if (depthAt(x, y) === DRY) return;
+  const run = t.def.speed * (pass ? 1.3 : 0.4), wide = pass ? 1.5 : 0.8;
+  [-1, 1].forEach(function (side) {
+    const w = side * wide * (0.4 + Math.random() * 0.9), fwd = run * (0.6 + Math.random() * 0.6);
+    spawnMote('spray', x - fy * side * 0.15, y + fx * side * 0.15, 0.02, (pass ? 0.2 : 0.14) * (0.6 + Math.random() * 0.7), 0.6,
+      fx * fwd - fy * w, fy * fwd + fx * w, (pass ? 1.5 : 0.9) * (0.5 + Math.random() * 0.8), 4.5);
+  });
+}
+
 // a mote drawn in from all around the jaws while it breathes in
 function spawnEmber(t) {
   const m = spinoMouth(t), a = Math.random() * TAU, r = 1.4 + Math.random() * 0.9;
@@ -5351,7 +6078,7 @@ function spawnFlame(t) {
 }
 
 function fireCannons(t) {
-  SFX.cannon(); shake = Math.max(shake, 12);
+  dinoSfx(t, 'cannon'); shake = Math.max(shake, 12);
   const fx = Math.cos(t.angle), fy = Math.sin(t.angle);
   for (let s = -1; s <= 1; s += 2) {
     const bx = t.x + fx * 1.0 - fy * 0.75 * s, by = t.y + fy * 1.0 + fx * 0.75 * s;
@@ -5381,6 +6108,13 @@ function updateEffect(t, dt) {
     return;
   }
   const u = t.life / t.dur;
+  if (t.mote) {
+    t.x += t.vx * dt; t.y += t.vy * dt; t.vh -= t.g * dt; t.h += t.vh * dt;
+    if (u >= 1 || t.h < 0 || solidAt(t.x, t.y)) { t.alive = false; W.motes--; return; }
+    t.scale = t.size * (1 - u * 0.75);
+    t.vOff = t.scale / 2 - t.h;
+    return;
+  }
   if (u >= 1) { t.alive = false; return; }
   if (t.to) {
     t.x = lerp(t.from.x, t.to.x, u); t.y = lerp(t.from.y, t.to.y, u); t.h = lerp(t.from.h, t.to.h, u);
@@ -5395,7 +6129,7 @@ function update(dt) {
   if (W.mosaHold > 0) W.mosaHold -= dt;
 
   // look
-  P.ang += look.dx * SET.sens; look.dx = 0;
+  P.ang += look.dx * SET.sens + padIn.lx * PAD_YAW * SET.padSens * dt; look.dx = 0;
   // keyboard turning: Q / E, or the left / right arrows (unless A / D is held to strafe)
   let turn = 0;
   if (keys.KeyQ || (keys.ArrowLeft && !keys.KeyA)) turn -= 1;
@@ -5406,7 +6140,7 @@ function update(dt) {
 
   // vertical pitch look (tilt head up/down to gaze into tall trees/canopy or down at feet)
   if (!P.lookPitch) P.lookPitch = 0;
-  P.lookPitch = clamp(P.lookPitch - (look.dy || 0) * SET.sens * 38, -80, 80);
+  P.lookPitch = clamp(P.lookPitch - ((look.dy || 0) * SET.sens + padIn.ly * PAD_PITCH * SET.padSens * dt) * (SET.invert ? -1 : 1) * 38, -80, 80);
   look.dy = 0;
   if (keys.PageUp || keys.KeyI) P.lookPitch = clamp(P.lookPitch + 90 * dt, -80, 80);
   if (keys.PageDown || keys.KeyK) P.lookPitch = clamp(P.lookPitch - 90 * dt, -80, 80);
@@ -5419,6 +6153,7 @@ function update(dt) {
   if (keys.KeyA) strafe -= 1;
   if (keys.KeyD) strafe += 1;
   if (joy.active) { fwd -= joy.y; strafe += joy.x; }
+  fwd += padIn.fwd; strafe += padIn.strafe;
   const mag = Math.hypot(fwd, strafe);
   if (mag > 1) { fwd /= mag; strafe /= mag; }
   const deep = depthAt(P.x, P.y) === DEEP;
@@ -5442,6 +6177,8 @@ function update(dt) {
   const bob = Math.sin(P.bobPhase) * bobAmt + (shake > 0 ? (Math.random() - 0.5) * shake : 0);
   P.pitch = P.lookPitch + bob;
   P.eye = lerp(0.5, SWIM_EYE + Math.sin(P.bobPhase) * SWIM_EYE_BOB, P.swim);
+
+  P.view = clamp(P.view + (SET.behind ? 1 : -1) * dt * 3, 0, 1);
 
   // a swish of water on every stroke, alternating sides: two to each bob
   const stroke = Math.floor(P.bobPhase / Math.PI);
@@ -5534,6 +6271,7 @@ function update(dt) {
 
 function pickup(t) {
   t.alive = false;
+  pickupSparkle(t);
   if (t.type === 'egg') {
     W.eggs++; P.eggs++; totalScore += 50; SFX.pick();
     if (W.eggs === W.eggsTotal) { say('Every egg on this floor. Nice.', true); SFX.big(); }
@@ -5567,6 +6305,20 @@ function heart(ctx, x, y, s, fill) {
   ctx.fillStyle = fill; ctx.fill();
   ctx.lineWidth = 2.6; ctx.strokeStyle = INK; ctx.stroke();
   ctx.restore();
+}
+
+/* the streaks a claw leaves in the air, round a point below the middle of the screen */
+function drawSwipe(c, swing, y, rad) {
+  if (swing <= 0.25) return;
+  c.save();
+  c.globalAlpha = (swing - 0.25) * 1.1;
+  c.strokeStyle = '#fffbe6'; c.lineWidth = 5.5; c.lineCap = 'round';
+  for (let k = 0; k < 3; k++) {
+    c.beginPath();
+    c.arc(240, y, rad + k * 19, -2.30 + swing * 0.42, -1.62 + swing * 0.42);
+    c.stroke();
+  }
+  c.restore();
 }
 
 function drawArms(c) {
@@ -5627,18 +6379,7 @@ function drawArms(c) {
     }
   }
 
-  // swipe streaks
-  if (swing > 0.25) {
-    c.save();
-    c.globalAlpha = (swing - 0.25) * 1.1;
-    c.strokeStyle = '#fffbe6'; c.lineWidth = 5.5; c.lineCap = 'round';
-    for (let k = 0; k < 3; k++) {
-      c.beginPath();
-      c.arc(240, 336, 116 + k * 19, -2.30 + swing * 0.42, -1.62 + swing * 0.42);
-      c.stroke();
-    }
-    c.restore();
-  }
+  drawSwipe(c, swing, 336, 116);
 
   // the bite: our own jaws swing into frame
   if (bite >= 0) {
@@ -5774,7 +6515,7 @@ function drawHUD() {
     const fade = clamp((m.life - m.t) * 2.5, 0, 1) * clamp(m.t * 6, 0, 1);
     c.globalAlpha = fade;
     c.font = (m.big ? '700 17px' : '500 13px') + ' Fredoka, system-ui, sans-serif';
-    const y = 208 - i * 18;
+    const y = (P.view > 0.5 ? 96 : 208) - i * 18;      // clear of your own back in the view from behind
     c.lineWidth = 5; c.strokeStyle = 'rgba(16,36,28,0.85)';
     c.strokeText(m.text, 240, y);
     c.fillStyle = m.big ? '#ffd23f' : '#ffffff';
@@ -5783,7 +6524,8 @@ function drawHUD() {
   c.globalAlpha = 1;
   c.textAlign = 'left';
 
-  drawArms(c);
+  if (P.view < 0.4) drawArms(c);
+  else drawSwipe(c, P.atk && P.atk.kind === 'claw' ? Math.sin(clamp(P.atk.t / P.atk.dur, 0, 1) * Math.PI) : 0, 285, 96);
 
   // full-screen tints
   if (hitFx > 0) {
@@ -5835,8 +6577,10 @@ function frame(ts) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (ts - lastT) / 1000 || 0);
   lastT = ts;
+  padTick(dt);
   if (mode === 'play') {
     update(dt);
+    dinoVoiceTick();
     musicTick();
     frozen = false;
   } else if (mode === 'editor' && edListen) musicTick();     // the editor's Listen button
@@ -5846,10 +6590,7 @@ function frame(ts) {
   const stillFrame = (mode === 'paused' || mode === 'clear' || mode === 'dead') && !frozen;
   if (mode === 'play' || stillFrame) {
     if (W) {
-      renderWorld({
-        x: P.x, y: P.y, dirX: P.dirX, dirY: P.dirY,
-        planeX: P.planeX, planeY: P.planeY, pitch: P.pitch, eyeH: P.eye
-      });
+      renderWorld(camera());
       vctx.imageSmoothingEnabled = false;
       vctx.drawImage(sceneCv, 0, 0, RW, RH, 0, 0, view.width, view.height);
       drawHUD();
@@ -6149,9 +6890,10 @@ function initEditorUI() {
   edCanvas.addEventListener('pointermove', function (e) {
     const pos = getCellCoords(e);
     const moved = pos.gx !== edHoverX || pos.gy !== edHoverY;
+    if (edIsDrawing) paintLine(edHoverX, edHoverY, pos.gx, pos.gy, edErase ? '.' : edActiveChar);
     edHoverX = pos.gx; edHoverY = pos.gy;
-    if (edIsDrawing) paintCell(pos.gx, pos.gy, edErase ? '.' : edActiveChar);
-    else if (moved) renderEditorGrid();
+    if (edIsDrawing) return;
+    if (moved) renderEditorGrid();
   });
   edCanvas.addEventListener('pointerup', endStroke);
   edCanvas.addEventListener('pointercancel', endStroke);
@@ -6249,6 +6991,13 @@ function saveCurrentEditorFloor() {
   const m = document.getElementById('edMusic').value;
   if (trackOk(m)) lvl.music = m;
   lvl.ceilH = clamp(parseFloat(document.getElementById('edCeilH').value) || 1.35, 1, 4);
+}
+
+/* A quick drag jumps several cells between two pointer events, so paint the ones in between too. */
+function paintLine(x0, y0, x1, y1, ch) {
+  const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+  if (ch === 'P' || ch === 'E' || !n) { paintCell(x1, y1, ch); return; }    // there is only one of these: just move it
+  for (let i = 1; i <= n; i++) paintCell(Math.round(x0 + (x1 - x0) * i / n), Math.round(y0 + (y1 - y0) * i / n), ch);
 }
 
 function paintCell(gx, gy, chToPaint) {
@@ -6700,7 +7449,7 @@ function boot() {
   addEventListener('resize', resize);
   setTouchMode(detectTouch());
   document.getElementById('loading').classList.add('hide');
-  titleScreen();
+  pressScreen();
   requestAnimationFrame(frame);
 }
 // This script sits at the end of <body>, so the page is already parsed: start right away (after one paint of the
