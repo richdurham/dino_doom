@@ -25,6 +25,7 @@
  *  13. dino sounds — a dino is heard from where it is, and keeps its place as you turn
  *  14. controller — sticks, buttons, rumble, handing over to the keyboard, and only one press per push
  *  15. effects — sparks, sparkles and spray appear when they should, within a limit, and go away
+ *  16. view from behind — it switches, is remembered, and no wall ever comes between you and the camera
  *
  * The level check calls getEditorValidation() rather than reimplementing its rules, so it
  * cannot drift from what the in-game editor tells a player.
@@ -815,6 +816,55 @@ console.log('\nsyntax');
   check('a pickup sparkles, and a hit throws sparks: more for a bite', fx.glints > 8 && fx.claw > 4 && fx.bite > fx.claw && fx.near, JSON.stringify(fx));
   check('a striking mosasaurus throws up a bow wave, and a cruising one doesn\'t', fx.calm === 0 && fx.spray >= 4, fx.calm + ' then ' + fx.spray);
   check('there is a limit to them, and they are all cleared away', fx.cap && fx.after === 0 && fx.listed === 0, JSON.stringify(fx));
+
+  /* ------------------------------------------------------ 16. view from behind */
+  console.log('\nview from behind');
+  const bv = JSON.parse(ev(`JSON.stringify((function () {
+    var out = { hidden: 0, looked: 0, slabs: 0, bad: 0 }, i, a, n, x, y, k, flat;
+    SET.behind = false; loadLevel(0);
+    var c = camera(); out.own = c.back === 0 && c.x === P.x && c.eyeH === P.eye && !c.rex;
+    W.things.forEach(function (t) { if (t.kind === 'dino') t.alive = false; });
+    // draw every step of the slide, there and back, on every floor, with something standing behind you
+    out.slide = '';
+    try {
+      for (n = 0; n < LEVELS.length; n++) {
+        SET.behind = false; loadLevel(n); P.invT = 1e9;
+        for (a = 0; a < 2; a++) {
+          toggleView();
+          for (i = 0; i < 30; i++) { spawnItem(W, 'meat', P.x - P.dirX * 0.7, P.y - P.dirY * 0.7); update(1 / 60); renderWorld(camera()); drawHUD(); }
+        }
+      }
+    } catch (e) { out.slide = LEVELS[n].name + ': ' + e.message; }
+    SET.behind = false; loadLevel(0); W.things.forEach(function (t) { if (t.kind === 'dino') t.alive = false; });
+    toggleView(); for (i = 0; i < 40; i++) update(1 / 60);
+    c = camera(); out.behind = (P.x - c.x) * P.dirX + (P.y - c.y) * P.dirY; out.above = c.eyeH; out.rex = !!c.rex;
+    out.saved = JSON.parse(localStorage.getItem('rexrumble')).behind;
+    SET.behind = false; loadSet(); out.kept = SET.behind;
+    for (n = 0; n < LEVELS.length; n++) {
+      loadLevel(n);
+      for (i = 0; i < 60; i++) {
+        do { x = 1 + Math.random() * (MW - 2); y = 1 + Math.random() * (MH - 2); }
+        while (solidAt(x - 0.26, y - 0.26) || solidAt(x + 0.26, y - 0.26) || solidAt(x - 0.26, y + 0.26) || solidAt(x + 0.26, y + 0.26));
+        a = Math.random() * TAU; P.x = x; P.y = y; P.dirX = Math.cos(a); P.dirY = Math.sin(a); P.planeX = -P.dirY * FOV; P.planeY = P.dirX * FOV;
+        c = camera(); renderWorld(c); out.looked++;
+        if (zbuf[RW / 2] < c.back) out.hidden++;                      // a wall in front of you
+        if (zbuf.some(function (z) { return !(z > 0); })) out.bad++;
+        for (k = flat = 0; k < RW; k++) if (Math.abs(zbuf[k] - (c.back - 0.2)) < 1e-4) flat++;
+        if (flat > 12) out.slabs++;                                   // a wall sliced through, flat across the picture
+      }
+    }
+    P.invT = 0; P.atk = null; attack('claw'); var f0 = camera().rex.frame; P.atk = null; attack('bite'); var f1 = camera().rex.frame; P.atk.done = true;
+    out.frames = [f0, f1, camera().rex.frame]; out.baked = SPR.rex.length > REX_HURT;
+    P.atk = null; SET.behind = false; saveSet(); P.view = 0; shadeFrom = 0;
+    return out;
+  })())`));
+  check('through your own eyes nothing changes', bv.own);
+  check('from behind, the camera is back and above, and you are in the picture', bv.behind > 1.5 && bv.above > 0.8 && bv.rex, JSON.stringify(bv));
+  check('it can be drawn all the way through the slide from one view to the other', !bv.slide, bv.slide);
+  check('the choice is remembered', bv.saved === true && bv.kept === true);
+  check('no wall ever hides you, wherever you stand', bv.hidden === 0 && bv.bad === 0, bv.hidden + ' hidden, ' + bv.bad + ' bad of ' + bv.looked);
+  check('nor is one sliced through at the edge of the picture', bv.slabs === 0, bv.slabs + ' of ' + bv.looked);
+  check('claws, open jaws and shut jaws each have a pose', bv.baked && new Set(bv.frames).size === 3, bv.frames.join(' '));
 
   /* ----------------------------------------------------------------- 12. menus */
   console.log('\nmenus');
