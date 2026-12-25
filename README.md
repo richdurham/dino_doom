@@ -35,7 +35,9 @@ Every dino flashes **red** while it winds up an attack. Step out of its line, th
 
 **Continue** on the title screen picks your run up at the last floor you reached, with the score and roars you arrived with. **Settings**, on the title screen and the pause menu, has look speed, flipping up and down, separate music and effects volumes, and the controls. Both are saved in your browser.
 
-The game switches between touch and mouse controls as you use them, so a touch-screen laptop works either way. On a tablet or phone, turn it sideways and use **Full Window** on the web page for the biggest view.
+**Controller** (Xbox names; a PlayStation pad works the same way by position): left stick or D-pad moves, right stick looks and clicks to level out, `RT` `RB` `X` claw, `LT` `LB` `A` bite, `Y` roars, `Start` pauses, `Back` turns music on and off, and `B` backs out of menus. Stick speed and rumble are in **Settings** once a controller has been used. The level editor needs a mouse or touch.
+
+The game switches between controller, touch and mouse controls as you use them, so a touch-screen laptop works either way. On a tablet or phone, turn it sideways and use **Full Window** on the web page for the biggest view.
 
 ---
 

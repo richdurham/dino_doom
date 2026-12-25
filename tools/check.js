@@ -23,6 +23,7 @@
  *  12. menus   — Continue picks up the saved run and only a real run writes it, settings survive a
  *                reload and reach the sound, and the editor paints every cell of a quick drag
  *  13. dino sounds — a dino is heard from where it is, and keeps its place as you turn
+ *  14. controller — sticks, buttons, rumble, handing over to the keyboard, and only one press per push
  *
  * The level check calls getEditorValidation() rather than reimplementing its rules, so it
  * cannot drift from what the in-game editor tells a player.
@@ -738,6 +739,49 @@ console.log('\nsyntax');
   check('your own claws stay in the middle', ears.mine);
   check('a sound swaps sides if you turn round while it plays', ears.turned < -0.5, String(ears.turned));
   check('and is cleared away afterwards', ears.left_over === 0, ears.left_over + ' left');
+
+  /* ------------------------------------------------------------- 14. controller */
+  console.log('\ncontroller');
+  const pad = JSON.parse(ev(`JSON.stringify((function () {
+    var buzz = [], pad = { index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: [],
+      vibrationActuator: { playEffect: function (k, o) { buzz.push(o.duration); return Promise.resolve(); } } };
+    for (var i = 0; i < 17; i++) pad.buttons.push({ pressed: false, value: 0 });
+    navigator.getGamepads = function () { return [null, pad]; };
+    pad.index = 1;
+    var press = function (b) { pad.buttons[b] = { pressed: true, value: 1 }; padTick(1 / 60); };
+    var lift = function () { pad.buttons.forEach(function (b) { b.pressed = false; b.value = 0; }); padTick(1 / 60); };
+    var out = {}, solid = solidAt;
+    pressScreen(); padTick(1 / 60); out.idle = mode === 'press' && !padOn;
+    press(0); out.start = mode; lift();
+    loadLevel(0); W.things.forEach(function (t) { if (t.kind === 'dino') t.alive = false; });
+    solidAt = function () { return false; };
+    var run = function (axes, n) { P.x = P.y = 12; P.ang = 0; P.lookPitch = 0; pad.axes = axes; for (var f = 0; f < n; f++) { padTick(1 / 60); update(1 / 60); } return { x: P.x - 12, y: P.y - 12, ang: P.ang, pitch: P.lookPitch }; };
+    out.fwd = run([0, -1, 0, 0], 30); out.half = run([0, -0.5, 0, 0], 30); out.right = run([1, 0, 0, 0], 30);
+    out.drift = run([0.1, -0.12, 0.1, 0.08], 30);
+    out.look = run([0, 0, 1, 0], 30); out.up = run([0, 0, 0, -1], 30); out.nudge = run([0, 0, 0.5, 0], 30);
+    pad.axes = [0, 0, 0, 0];
+    solidAt = solid;
+    var kinds = [];
+    [7, 5, 2, 6, 4, 0].forEach(function (b) { P.atk = null; press(b); kinds.push(P.atk && P.atk.kind); lift(); });
+    out.kinds = kinds.join(' ');
+    P.roars = 3; press(3); padTick(1 / 60); padTick(1 / 60); out.roars = P.roars; lift();
+    out.buzzed = buzz.length; SET.rumble = false; press(3); lift(); out.quiet = buzz.length; SET.rumble = true;
+    press(9); out.paused = mode; padTick(1 / 60); out.stays = mode; lift(); press(1); out.resumed = mode; lift();
+    pad.axes = [0, -1, 0, 0]; padTick(1 / 60); var moving = padIn.fwd;
+    pad.axes = [0, -0.3, 0, 0]; padUse(false); padTick(1 / 60); out.handed = moving === 1 && padIn.fwd === 0 && !padOn;
+    navigator.getGamepads = undefined; pad.axes = [0, 0, 0, 0]; padTick(1 / 60);
+    SET.easy = false;
+    return out;
+  })())`));
+  check('any button leaves the logo screen, and a resting pad does nothing', pad.idle && pad.start === 'title', JSON.stringify([pad.idle, pad.start]));
+  check('the left stick walks and strafes, slower for a gentle push', pad.fwd.x > 1 && Math.abs(pad.fwd.y) < 0.01 && pad.right.y > 1 && pad.half.x > 0.2 && pad.half.x < pad.fwd.x * 0.6, JSON.stringify([pad.fwd, pad.right, pad.half]));
+  check('a stick that rests off centre doesn\'t drift', pad.drift.x === 0 && pad.drift.y === 0 && pad.drift.ang === 0 && pad.drift.pitch === 0, JSON.stringify(pad.drift));
+  check('the right stick looks, finely near the middle', Math.abs(pad.look.ang - 1.5) < 0.01 && pad.up.pitch > 0 && pad.nudge.ang > 0 && pad.nudge.ang < pad.look.ang / 4, JSON.stringify([pad.look, pad.up, pad.nudge]));
+  check('triggers, bumpers and face buttons claw and bite', pad.kinds === 'claw claw claw bite bite bite', pad.kinds);
+  check('holding a button is one press', pad.roars === 2, pad.roars + ' roars left of 3');
+  check('a roar rumbles, unless rumble is off', pad.buzzed === 1 && pad.quiet === 1, pad.buzzed + ', ' + pad.quiet);
+  check('Start pauses once, and B carries on', pad.paused === 'paused' && pad.stays === 'paused' && pad.resumed === 'play', JSON.stringify([pad.paused, pad.stays, pad.resumed]));
+  check('a key takes over from the pad', pad.handed);
 
   /* ----------------------------------------------------------------- 12. menus */
   console.log('\nmenus');

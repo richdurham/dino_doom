@@ -58,9 +58,9 @@ body{
 #ovBody{margin:22px auto 0;max-width:56ch}
 .how p{margin:.45em 0;font-size:15px;line-height:1.55;color:#d8e8dc;font-weight:400}
 .how b{color:var(--lime);font-weight:600}
-.how .mob{display:none}
-body.touch .how .mob{display:block}
-body.touch .how p:not(.mob){display:none}
+.guide .mob,.guide .only{display:none}
+body.touch .guide .mob,body.pad .guide .only{display:block}
+body.touch .guide p:not(.mob),body.pad .guide p:not(.pd){display:none}
 .best{margin-top:16px;color:var(--egg);font-size:15px}
 .tally{max-width:20rem;margin:0 auto;text-align:left}
 .trow{display:flex;justify-content:space-between;gap:20px;padding:9px 2px;
@@ -106,8 +106,12 @@ body.touch .how p:not(.mob){display:none}
 .keys dt{color:var(--lime);font-weight:600}
 .keys dd{margin:0}
 .keys.mob{display:none}
-body.touch .keys{display:none}
-body.touch .keys.mob{display:grid}
+.keys.pd{display:none}
+body.touch .keys,body.pad .keys{display:none}
+body.touch .keys.mob,body.pad .keys.pd{display:grid}
+/* a controller has no pointer, so its place in the menu always shows */
+body.pad .btn:focus,body.pad .srow input:focus,body.pad .cred a:focus{outline:3px solid var(--lime);outline-offset:4px}
+body.pad #view{cursor:none}
 .cred h2{margin:16px 0 2px;font-size:17px;font-weight:600;color:var(--lime)}
 .cred p{margin:0;font-size:15px;line-height:1.5;color:#d8e8dc}
 .cred a{color:var(--egg)}
@@ -126,7 +130,7 @@ body.touch .keys.mob{display:grid}
   .cred h2{margin-top:9px}
   .set{width:min(54rem,88vw);display:grid;grid-template-columns:1fr 1fr;gap:0 40px;align-items:start}
   .set .srow{grid-column:1;grid-template-columns:7rem 1fr 3.2rem}
-  .set .keys{grid-column:2;grid-row:1 / span 5;margin:0;padding:6px 0 0 24px;grid-template-columns:7rem 1fr;
+  .set .keys{grid-column:2;grid-row:1 / span 7;margin:0;padding:6px 0 0 24px;grid-template-columns:7rem 1fr;
     border-top:0;border-left:2px dotted rgba(255,255,255,.14)}
 }
 
@@ -3090,7 +3094,7 @@ let lastT = 0, acc = 0;
 
 const SENS = 0.0026;         // radians a pixel of mouse movement, at 1x look speed
 // `run` is the saved game: the floor last reached, with the score and roars you arrived with. Null when there isn't one.
-const SET = { music: true, sfx: true, easy: false, sens: SENS, invert: false, musicVol: 1, sfxVol: 1, run: null };
+const SET = { music: true, sfx: true, easy: false, sens: SENS, invert: false, musicVol: 1, sfxVol: 1, padSens: 1, rumble: true, run: null };
 
 const P = {
   x: 1.5, y: 1.5, ang: 0, dirX: 1, dirY: 0, planeX: 0, planeY: 0.72,
@@ -3119,6 +3123,8 @@ function loadSet() {
     if (typeof s.invert === 'boolean') SET.invert = s.invert;
     if (typeof s.musicVol === 'number') SET.musicVol = clamp(s.musicVol, 0, 1);
     if (typeof s.sfxVol === 'number') SET.sfxVol = clamp(s.sfxVol, 0, 1);
+    if (typeof s.padSens === 'number') SET.padSens = clamp(s.padSens, 0.3, 2.5);
+    if (typeof s.rumble === 'boolean') SET.rumble = s.rumble;
     const g = s.run;
     // the first floor isn't worth continuing: that is just a new game
     if (g && Number.isInteger(g.floor) && g.floor > 0 && g.floor < LEVELS.length && Number.isFinite(g.score) && Number.isFinite(g.roars)) {
@@ -3175,6 +3181,9 @@ function playRoar(vol, rate) {
 function audioStart() {
   initRoarAudio();            // start loading the roar now so the first roar isn't late
   if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  // Not every browser lets a controller button unlock sound. Until something does, stay without a context: one that
+  // can't run would pile every sound up and play them all at once later. (bindInput tries again on a click or key.)
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
   const Ctor = window.AudioContext || window.webkitAudioContext;
   if (!Ctor) return;
   AC = new Ctor();
@@ -4328,7 +4337,7 @@ function lockUnavailable() {
   if (!lockHinted && mode === 'play') { lockHinted = true; say('Mouse-look is blocked here. Click to attack, arrows to turn.'); }
 }
 function tryLock() {
-  if (touchMode) return;
+  if (touchMode || padOn) return;
   if (!view || !view.requestPointerLock) { lockUnavailable(); return; }
   lockDenied = false;
   try {
@@ -4387,7 +4396,149 @@ function joyEnd() {
   stickEl.classList.remove('on');
 }
 
+/* ---- controller -----------------------------------------------------------
+   Browsers have no controller events for sticks and buttons, so padTick() reads them every frame. Buttons are the
+   standard layout's numbers (Xbox names; a PlayStation pad has the same places). Whatever you touched last is in
+   charge: a key, the mouse or a finger takes over, and a button or a firm push of a stick takes it back. */
+const PAD_YAW = 3.0, PAD_PITCH = 1.7;          // radians a second with the stick all the way over
+const PAD_MOVE_DEAD = 0.2, PAD_LOOK_DEAD = 0.15;
+const PAD_ACTS = { 0: 'bite', 4: 'bite', 6: 'bite', 2: 'claw', 5: 'claw', 7: 'claw', 3: 'roar', 8: 'music', 9: 'pause' };   // A LB LT, X RB RT, Y, Back, Start
+let padOn = false, padSeen = false, padIdx = -1;
+const padIn = { fwd: 0, strafe: 0, lx: 0, ly: 0 };
+const padWas = {};                             // each pad's buttons last frame, to spot new presses
+let padDir = '', padRepeat = 0, padSlider = null, padMuteHint = false;
+
+function padUse(on) {
+  if (on) padSeen = true;
+  if (padOn === on) return;
+  padOn = on;
+  if (on) setTouchMode(false);
+  document.body.classList.toggle('pad', on);
+}
+/* Is this page, or the page it is embedded in, the one being used? A controller reaches every open window. */
+function pageFocused() {
+  try { return window.top.document.hasFocus(); } catch (e) { return document.hasFocus(); }
+}
+function padStick(x, y, dead) {                // a round deadzone, then smoothly up from nothing
+  const m = Math.hypot(x, y);
+  if (m <= dead) return { x: 0, y: 0 };
+  const k = Math.min(1, (m - dead) / (1 - dead)) / m;
+  return { x: x * k, y: y * k };
+}
+function rumble(weak, strong, ms) {
+  if (!padOn || !SET.rumble) return;
+  try {
+    const p = navigator.getGamepads()[padIdx], v = p && p.vibrationActuator;
+    if (!v || !v.playEffect) return;
+    const q = v.playEffect('dual-rumble', { duration: ms, weakMagnitude: weak, strongMagnitude: strong });
+    if (q && q.catch) q.catch(function () {});
+  } catch (e) { }
+}
+
+function padTick(dt) {
+  padIn.fwd = padIn.strafe = padIn.lx = padIn.ly = 0;
+  if (!navigator.getGamepads || !pageFocused()) return;
+  let list;
+  try { list = navigator.getGamepads(); } catch (e) { return; }      // an embed can forbid it
+  let pad = null, hits = [];
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i];
+    if (!p || !p.connected || p.mapping !== 'standard') continue;      // any other layout would be a guess
+    const was = padWas[p.index] || [], now = [], fresh = [];
+    for (let b = 0; b < p.buttons.length; b++) {
+      now[b] = p.buttons[b].pressed || p.buttons[b].value > 0.5;
+      if (now[b] && !was[b]) fresh.push(b);
+    }
+    padWas[p.index] = now;
+    if (fresh.length || p.axes.some(function (a) { return Math.abs(a) > 0.5; })) { padIdx = p.index; padUse(true); }
+    if (p.index === padIdx) { pad = p; hits = fresh; }
+  }
+  if (!pad || !padOn) return;
+  const held = padWas[padIdx];
+
+  if (mode === 'play') {
+    if (!AC && !padMuteHint) { padMuteHint = true; say('Click or press a key once to turn the sound on.'); }
+    for (let i = 0; i < hits.length && mode === 'play'; i++) {
+      const act = PAD_ACTS[hits[i]];
+      if (act === 'bite' || act === 'claw') attack(act);
+      else if (act === 'roar') doRoar();
+      else if (act === 'music') toggleMusic();
+      else if (act === 'pause') pause();
+      else if (hits[i] === 11) P.lookPitch = 0;                      // clicking the right stick
+    }
+    const m = padStick(pad.axes[0], pad.axes[1], PAD_MOVE_DEAD), l = padStick(pad.axes[2], pad.axes[3], PAD_LOOK_DEAD);
+    const len = Math.hypot(l.x, l.y);                                // squared: fine aim near the middle, quick at the edge
+    padIn.fwd = -m.y + (held[12] ? 1 : 0) - (held[13] ? 1 : 0);
+    padIn.strafe = m.x + (held[15] ? 1 : 0) - (held[14] ? 1 : 0);
+    padIn.lx = l.x * len; padIn.ly = l.y * len;
+    padDir = '';
+    return;
+  }
+  padMenu(pad, hits, held, dt);
+}
+
+function padMenu(pad, hits, held, dt) {
+  if (mode === 'press') { if (hits.length) pressStart(); return; }
+  if (mode === 'editor') {                                            // the editor needs a mouse or a finger: B gets you out
+    if (hits.indexOf(1) >= 0) { if (document.getElementById('edModal').classList.contains('show')) closeModal(); else closeLevelEditor(); }
+    return;
+  }
+  const ov = document.getElementById('overlay');
+  let at = ov.contains(document.activeElement) ? document.activeElement : null;
+  if (!at && menuFocus) { at = menuFocus; at.focus({ preventScroll: true }); }      // still null while a menu is making you wait
+
+  // the D-pad or left stick, repeating while it is held
+  const x = pad.axes[0], y = pad.axes[1], far = Math.max(Math.abs(x), Math.abs(y)) > 0.55, wide = Math.abs(x) > Math.abs(y);
+  const dir = held[12] || (far && !wide && y < 0) ? 'up' : held[13] || (far && !wide && y > 0) ? 'down' :
+    held[14] || (far && wide && x < 0) ? 'left' : held[15] || (far && wide && x > 0) ? 'right' : '';
+  if (dir !== padDir) {
+    padDir = dir; padRepeat = 0.4;
+    if (padSlider) { const s = padSlider; padSlider = null; s.dispatchEvent(new Event('change')); }   // let go of the slider
+    if (dir && at) menuMove(ov, at, dir);
+  } else if (dir && at && (padRepeat -= dt) <= 0) { padRepeat = 0.12; menuMove(ov, at, dir); }
+
+  const on = function (b) { return hits.indexOf(b) >= 0; };
+  if (on(8)) toggleMusic();
+  else if (on(1) || (on(9) && (menuBack || mode === 'paused'))) { if (menuBack) menuBack(); else if (mode === 'paused') resume(); }
+  else if ((on(0) || on(9)) && at && document.activeElement && document.activeElement.type !== 'range') document.activeElement.click();
+}
+
+/* Move to the nearest thing in that direction, or along the slider you are on. */
+function menuMove(ov, at, dir) {
+  if (at.type === 'range' && (dir === 'left' || dir === 'right')) {
+    if (dir === 'left') at.stepDown(); else at.stepUp();
+    padSlider = at;
+    at.dispatchEvent(new Event('input'));
+    return;
+  }
+  const a = at.getBoundingClientRect(), ax = (a.left + a.right) / 2, ay = (a.top + a.bottom) / 2;
+  const side = dir === 'left' || dir === 'right', sign = dir === 'left' || dir === 'up' ? -1 : 1;
+  let best = null, bd = 1e9;
+  ov.querySelectorAll('button, input, a[href]').forEach(function (el) {
+    const b = el.getBoundingClientRect();
+    if (el === at || !b.width) return;
+    const dx = (b.left + b.right) / 2 - ax, dy = (b.top + b.bottom) / 2 - ay;
+    const along = (side ? dx : dy) * sign, off = Math.abs(side ? dy : dx);
+    if (along < 6 || (side && off > a.height / 2)) return;             // sideways stays on its own row
+    const d = along * 3 + off;                                         // the next row first, then the closest in it
+    if (d < bd) { bd = d; best = el; }
+  });
+  if (best) { best.focus({ preventScroll: true }); best.scrollIntoView({ block: 'nearest' }); }
+}
+
 function bindInput() {
+  ['keydown', 'pointerdown', 'touchstart'].forEach(function (n) {
+    addEventListener(n, function () {
+      padUse(false);
+      if (!AC && mode !== 'press') audioStart();                        // started from a controller that couldn't unlock sound
+    }, { capture: true, passive: true });
+  });
+  addEventListener('gamepaddisconnected', function (e) {
+    delete padWas[e.gamepad.index];
+    if (e.gamepad.index !== padIdx) return;
+    padIdx = -1;
+    if (padOn && mode === 'play') { pause(); document.getElementById('ovSub').textContent = 'Your controller disconnected.'; }
+  });
   stickEl = document.getElementById('stick'); stickKnob = document.getElementById('stickKnob');
   // Any real touch switches to touch controls; a real mouse switches back (touch-screen laptops, tablets with a trackpad).
   addEventListener('touchstart', function () { setTouchMode(true); }, { capture: true, passive: true });
@@ -4576,7 +4727,7 @@ const LOGO = (function () {
 
 function pressScreen() {
   mode = 'press';
-  overlay('Rex Rumble', '', LOGO + '<button class="prompt">' + (touchMode ? 'Tap to start' : 'Click or press any key') + '</button>', [], { cls: 'press' });
+  overlay('Rex Rumble', '', LOGO + '<button class="prompt">' + (touchMode ? 'Tap to start' : 'Click or press any button') + '</button>', [], { cls: 'press' });
 }
 /* The first press is also what lets the browser play sound, so the title arrives with a roar. */
 function pressStart() {
@@ -4591,14 +4742,18 @@ function titleScreen() {
   ambStop();
   const best = SET.best ? '<p class="best">Best score so far: ' + SET.best + '</p>' : '';
   overlay('Rex Rumble', 'Seven floors of trouble. One very short pair of arms.',
-    '<div class="how">' +
+    '<div class="how guide">' +
+    '<p class="pd only"><b>Move</b> left stick or D-pad. <b>Look</b> right stick, and click it to level out. <b>Pause</b> Start.</p>' +
+    '<p class="pd only"><b>Claw</b> RT, RB or X — fast and wide, and it knocks a dino off a strike it has started.</p>' +
+    '<p class="pd only"><b>Bite</b> LT, LB or A — slow, and it roots you. Double damage on a dino already committed.</p>' +
+    '<p class="pd only"><b>Roar</b> Y — freezes every dino nearby. Stars give you another one.</p>' +
     '<p><b>Move</b> W A S D or the arrow keys. <b>Look</b> move the mouse.</p>' +
     '<p><b>Claw</b> left click or F — fast and wide, and it knocks a dino off a strike it has started.</p>' +
     '<p><b>Bite</b> right click or space — slow, and it roots you. Double damage on a dino already committed.</p>' +
-    '<p>A dino <b>flashing red</b> is winding up. Step out of the line, then bite it.</p>' +
+    '<p class="pd">A dino <b>flashing red</b> is winding up. Step out of the line, then bite it.</p>' +
     '<p><b>Roar</b> R — freezes every dino nearby. Stars give you another one.</p>' +
-    '<p>Golden eggs are points, meat is lunch, and the green footprint is the way out.</p>' +
-    '<p>Dark blue water is <b>deep</b>: you swim at half pace, and you are not alone in there.</p>' +
+    '<p class="pd">Golden eggs are points, meat is lunch, and the green footprint is the way out.</p>' +
+    '<p class="pd">Dark blue water is <b>deep</b>: you swim at half pace, and you are not alone in there.</p>' +
     '<p class="mob"><b>Walk</b> drag anywhere on the left side. <b>Look</b> drag the right side, up and down too.</p>' +
     '<p class="mob"><b>Claw</b>, <b>Bite</b> and <b>Roar</b> are the buttons at the bottom right. <b>Pause</b> is the II button.</p>' +
     '<p class="mob">Claw is fast and interrupts. Bite is slow, but does double damage to a dino <b>flashing red</b>.</p>' +
@@ -4636,7 +4791,8 @@ function settingsScreen(back) {
   };
   const leave = function () { saveSet(); back(); };
   overlay('Settings', '', '<div class="set">' +
-    slider('setLook', 'Look speed', 0.3, 3.4, 0.1) +
+    slider('setLook', padSeen ? 'Mouse speed' : 'Look speed', 0.3, 3.4, 0.1) +
+    (padSeen ? slider('setStick', 'Stick speed', 0.3, 2.5, 0.1) + '<label class="srow"><span>Rumble</span><input type="checkbox" id="setRumble"></label>' : '') +
     '<label class="srow"><span>Flip up / down</span><input type="checkbox" id="setInvert"></label>' +
     slider('setMusic', 'Music', 0, 100, 5) +
     slider('setSfx', 'Sound effects', 0, 100, 5) +
@@ -4644,6 +4800,9 @@ function settingsScreen(back) {
     '<dt>Up and down</dt><dd>Mouse, Page Up / Down, or I K (Home levels it)</dd>' +
     '<dt>Claw</dt><dd>Left click or F</dd><dt>Bite</dt><dd>Right click or Space</dd><dt>Roar</dt><dd>R or Shift</dd>' +
     '<dt>Pause</dt><dd>Esc or P</dd><dt>Music on / off</dt><dd>M</dd></dl>' +
+    '<dl class="keys pd"><dt>Move</dt><dd>Left stick or D-pad</dd><dt>Look</dt><dd>Right stick (click it to level out)</dd>' +
+    '<dt>Claw</dt><dd>RT, RB or X</dd><dt>Bite</dt><dd>LT, LB or A</dd><dt>Roar</dt><dd>Y</dd>' +
+    '<dt>Pause</dt><dd>Start</dd><dt>Music on / off</dt><dd>Back</dd></dl>' +
     '<dl class="keys mob"><dt>Walk</dt><dd>Drag on the left side</dd><dt>Look</dt><dd>Drag on the right side</dd>' +
     '<dt>Attack</dt><dd>Claw, Bite and Roar buttons</dd><dt>Pause</dt><dd>The II button, top left</dd></dl></div>',
     [{ label: 'Done', go: leave }], { back: leave });
@@ -4652,6 +4811,10 @@ function settingsScreen(back) {
   settingsShow = function () {
     el('setLook').value = SET.sens / SENS;
     el('setLookOut').textContent = (SET.sens / SENS).toFixed(1) + 'x';
+    if (el('setStick')) {
+      el('setStick').value = SET.padSens; el('setStickOut').textContent = SET.padSens.toFixed(1) + 'x';
+      el('setRumble').checked = SET.rumble;
+    }
     el('setInvert').checked = SET.invert;
     el('setMusic').value = SET.musicVol * 100;
     el('setMusicOut').textContent = SET.music ? Math.round(SET.musicVol * 100) + '%' : 'Off';
@@ -4660,6 +4823,11 @@ function settingsScreen(back) {
   };
   const on = function (id, ev, fn) { el(id).addEventListener(ev, function () { fn(this); applyVolume(); settingsShow(); }); };
   on('setLook', 'input', function (i) { SET.sens = clamp(i.value * SENS, 0.0008, 0.009); });
+  if (el('setStick')) {
+    on('setStick', 'input', function (i) { SET.padSens = clamp(+i.value, 0.3, 2.5); });
+    on('setStick', 'change', saveSet);
+    on('setRumble', 'change', function (i) { SET.rumble = i.checked; saveSet(); rumble(0.35, 0.75, 250); });
+  }
   on('setInvert', 'change', function (i) { SET.invert = i.checked; saveSet(); });
   on('setMusic', 'input', function (i) { SET.musicVol = i.value / 100; SET.music = true; });    // moving it turns music back on
   on('setSfx', 'input', function (i) { SET.sfxVol = i.value / 100; });
@@ -4878,6 +5046,7 @@ function hurtDino(t, dmg, kind, punish) {
   if (t.state === 'sleep') wake(t);
   if (kind === 'bite') {
     SFX.chomp(punish);
+    if (punish) rumble(0.6, 0.3, 140);
     if (punish && t.hp > 0) tip('punish', 'Caught it mid-swing — double damage!');
   } else SFX.hit();
 
@@ -4945,7 +5114,7 @@ function doRoar() {
   P.roars--;
   roarFx = 1;
   shake = Math.max(shake, 9);
-  SFX.roar();
+  SFX.roar(); rumble(0.3, 0.55, 450);
   let n = 0;
   for (let i = 0; i < W.things.length; i++) {
     const t = W.things[i];
@@ -4966,7 +5135,7 @@ function hurtPlayer(dmg) {
   P.hp -= SET.easy ? dmg * 0.6 : dmg;
   P.invT = 0.75;
   hitFx = 1; shake = Math.max(shake, 8);
-  SFX.hurt();
+  SFX.hurt(); rumble(0.35, 0.75, 250);
   if (P.hp <= 0) { P.hp = 0; gameOver(); }
 }
 
@@ -5679,7 +5848,7 @@ function update(dt) {
   if (W.mosaHold > 0) W.mosaHold -= dt;
 
   // look
-  P.ang += look.dx * SET.sens; look.dx = 0;
+  P.ang += look.dx * SET.sens + padIn.lx * PAD_YAW * SET.padSens * dt; look.dx = 0;
   // keyboard turning: Q / E, or the left / right arrows (unless A / D is held to strafe)
   let turn = 0;
   if (keys.KeyQ || (keys.ArrowLeft && !keys.KeyA)) turn -= 1;
@@ -5690,7 +5859,7 @@ function update(dt) {
 
   // vertical pitch look (tilt head up/down to gaze into tall trees/canopy or down at feet)
   if (!P.lookPitch) P.lookPitch = 0;
-  P.lookPitch = clamp(P.lookPitch - (look.dy || 0) * (SET.invert ? -1 : 1) * SET.sens * 38, -80, 80);
+  P.lookPitch = clamp(P.lookPitch - ((look.dy || 0) * SET.sens + padIn.ly * PAD_PITCH * SET.padSens * dt) * (SET.invert ? -1 : 1) * 38, -80, 80);
   look.dy = 0;
   if (keys.PageUp || keys.KeyI) P.lookPitch = clamp(P.lookPitch + 90 * dt, -80, 80);
   if (keys.PageDown || keys.KeyK) P.lookPitch = clamp(P.lookPitch - 90 * dt, -80, 80);
@@ -5703,6 +5872,7 @@ function update(dt) {
   if (keys.KeyA) strafe -= 1;
   if (keys.KeyD) strafe += 1;
   if (joy.active) { fwd -= joy.y; strafe += joy.x; }
+  fwd += padIn.fwd; strafe += padIn.strafe;
   const mag = Math.hypot(fwd, strafe);
   if (mag > 1) { fwd /= mag; strafe /= mag; }
   const deep = depthAt(P.x, P.y) === DEEP;
@@ -6119,6 +6289,7 @@ function frame(ts) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (ts - lastT) / 1000 || 0);
   lastT = ts;
+  padTick(dt);
   if (mode === 'play') {
     update(dt);
     dinoVoiceTick();
