@@ -24,6 +24,7 @@
  *                reload and reach the sound, and the editor paints every cell of a quick drag
  *  13. dino sounds — a dino is heard from where it is, and keeps its place as you turn
  *  14. controller — sticks, buttons, rumble, handing over to the keyboard, and only one press per push
+ *  15. effects — sparks, sparkles and spray appear when they should, within a limit, and go away
  *
  * The level check calls getEditorValidation() rather than reimplementing its rules, so it
  * cannot drift from what the in-game editor tells a player.
@@ -782,6 +783,38 @@ console.log('\nsyntax');
   check('a roar rumbles, unless rumble is off', pad.buzzed === 1 && pad.quiet === 1, pad.buzzed + ', ' + pad.quiet);
   check('Start pauses once, and B carries on', pad.paused === 'paused' && pad.stays === 'paused' && pad.resumed === 'play', JSON.stringify([pad.paused, pad.stays, pad.resumed]));
   check('a key takes over from the pad', pad.handed);
+
+  /* ---------------------------------------------------------------- 15. effects */
+  console.log('\neffects');
+  const fx = JSON.parse(ev(`JSON.stringify((function () {
+    var motes = function (spr) { return W.things.filter(function (t) { return t.mote && t.alive && (!spr || t.spr === spr); }); };
+    var out = {}, f;
+    loadLevel(0); P.invT = 1e9;
+    var egg = W.things.find(function (t) { return t.type === 'egg'; }), dino = W.things.find(function (t) { return t.kind === 'dino'; });
+    W.things.forEach(function (t) { if (t.kind === 'dino' && t !== dino) t.alive = false; });
+    P.x = egg.x; P.y = egg.y; pickup(egg); out.glints = motes('glint').length;
+    P.x = dino.x + 1; P.y = dino.y; hitSparks(dino, false); out.claw = motes('spark').length;
+    hitSparks(dino, true); out.bite = motes('spark').length - out.claw;
+    out.near = motes('spark').every(function (t) { return Math.hypot(t.x - P.x, t.y - P.y) < 1; });
+    for (f = 0; f < 50; f++) hitSparks(dino, true);
+    out.cap = W.motes === motes().length && W.motes <= MOTES_MAX;
+    dino.alive = false;
+    P.x = W.spawn.x; P.y = W.spawn.y;
+    for (f = 0; f < 150; f++) update(1 / 60);
+    out.after = W.motes; out.listed = W.things.filter(function (t) { return t.mote; }).length;
+    loadLevel(LEVELS.findIndex(function (L) { return L.name === 'Glassmere Lake'; }));
+    var m = W.things.find(function (t) { return t.type === 'mosasaurus'; });
+    m.state = 'chase'; swimOn(m, m.angle, m.def.speed, MOSA_TURN, 1 / 60); out.calm = motes('spray').length;
+    // point it down its longest run of open water, so the bank doesn't cut the strike short
+    for (var a = 0, room = -1; a < 16; a++) { var q = swimRoom(m, a * TAU / 16, 6); if (q > room) { room = q; m.angle = a * TAU / 16; } }
+    m.coil = 0.01; m.lunging = 0; updateMosa(m, 1 / 60, 5, m.angle, m.def.speed);
+    for (f = 0; f < 12 && m.lunging > 0; f++) updateMosa(m, 1 / 60, 5, m.angle, m.def.speed);
+    out.spray = motes('spray').length;
+    return out;
+  })())`));
+  check('a pickup sparkles, and a hit throws sparks: more for a bite', fx.glints > 8 && fx.claw > 4 && fx.bite > fx.claw && fx.near, JSON.stringify(fx));
+  check('a striking mosasaurus throws up a bow wave, and a cruising one doesn\'t', fx.calm === 0 && fx.spray >= 4, fx.calm + ' then ' + fx.spray);
+  check('there is a limit to them, and they are all cleared away', fx.cap && fx.after === 0 && fx.listed === 0, JSON.stringify(fx));
 
   /* ----------------------------------------------------------------- 12. menus */
   console.log('\nmenus');

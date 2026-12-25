@@ -1895,6 +1895,28 @@ function drawEmber(ctx) {
   ell(ctx, 48, 48, 7, 7); ctx.fillStyle = '#ffe9a0'; ctx.fill();
 }
 
+/* a spark or a glint: a star with `n` points, pale in the middle */
+function drawTwinkle(ctx, n, thin, col, core) {
+  const star = function (r) {
+    ctx.beginPath();
+    for (let i = 0; i < n * 2; i++) {
+      const a = i / (n * 2) * TAU - Math.PI / 2, q = i % 2 ? r * thin : r;
+      ctx.lineTo(48 + Math.cos(a) * q, 48 + Math.sin(a) * q);
+    }
+    ctx.closePath();
+  };
+  star(46); ctx.fillStyle = col; ctx.fill();
+  star(28); ctx.fillStyle = core; ctx.fill();
+}
+/* a fleck of spray */
+// A fling of water: a few uneven drops, so a row of these reads as a splash and not as beads.
+function drawSpray(ctx, drops) {
+  drops.forEach(function (d) {
+    ell(ctx, d[0], d[1], d[2], d[2] * 1.15); ctx.fillStyle = '#9fd0dc'; ctx.fill();
+    ell(ctx, d[0] - d[2] * 0.12, d[1] - d[2] * 0.18, d[2] * 0.7, d[2] * 0.8); ctx.fillStyle = '#f2fbfb'; ctx.fill();
+  });
+}
+
 /* the muzzle blast of an arm cannon */
 function drawBoom(ctx, step) {
   const n = 9, r0 = 18 + step * 12;
@@ -2231,6 +2253,14 @@ function buildArt() {
     spriteFrom(96, function (c) { drawFire(c, 1); }, false)
   ];
   SPR.ember = [spriteFrom(96, drawEmber, false)];
+  SPR.spark = [spriteFrom(96, function (c) { drawTwinkle(c, 5, 0.42, '#ffb52e', '#fff6cf'); }, false)];
+  SPR.glint = [spriteFrom(96, function (c) { drawTwinkle(c, 4, 0.26, '#ffd23f', '#fffbe6'); }, false)];
+  SPR.glintMeat = [spriteFrom(96, function (c) { drawTwinkle(c, 4, 0.26, '#ff8a7a', '#fff0ec'); }, false)];
+  SPR.spray = [
+    [[40, 60, 20], [66, 42, 13], [24, 32, 10], [74, 74, 9], [50, 14, 7]],
+    [[56, 56, 18], [28, 66, 12], [34, 30, 14], [78, 32, 8], [66, 84, 8]],
+    [[46, 40, 16], [70, 62, 15], [22, 54, 9], [40, 78, 10], [68, 18, 8]]
+  ].map(function (drops) { return spriteFrom(96, function (c) { drawSpray(c, drops); }, false); });
   SPR.boom = [
     spriteFrom(96, function (c) { drawBoom(c, 0); }, false),
     spriteFrom(96, function (c) { drawBoom(c, 1); }, false),
@@ -4892,6 +4922,7 @@ function loadLevel(i, retry) {
   musicHeat = 0;                                  // and calm: the last floor's fight doesn't follow you down the stairs
   ambStop();
   W = buildLevel(i);
+  W.motes = 0;                                    // sparks, glints and spray in the air
   ambStart(W);
   P.x = W.spawn.x; P.y = W.spawn.y;
   P.ang = 0; P.hp = P.maxhp = SET.easy ? 130 : 100;
@@ -5043,6 +5074,7 @@ function hurtDino(t, dmg, kind, punish) {
   }
   t.hp -= finalDmg;
   t.flash = 0.16;
+  hitSparks(t, kind === 'bite');
   if (t.state === 'sleep') wake(t);
   if (kind === 'bite') {
     SFX.chomp(punish);
@@ -5301,6 +5333,7 @@ function updateMosa(t, dt, dist, toYou, spd) {
   if (t.lunging > 0) {                                  // the pass: flat out and dead straight, through and beyond you
     t.lunging -= dt;
     t.frame = 2;
+    bowWave(t, dt);
     if (swimRoom(t, t.angle, 0.45) < 0.4) t.lunging = 0;   // ran out of water
     else moveCircle(t, t.lungeX * spd * MOSA_STRIKE * dt, t.lungeY * spd * MOSA_STRIKE * dt, MOSA_R);
     if (!t.hitDone && dist <= d.reach && losClear(t.x, t.y, P.x, P.y)) {
@@ -5318,6 +5351,7 @@ function updateMosa(t, dt, dist, toYou, spd) {
   if (t.coil > 0) {                                     // the tell: it keeps swimming, but it can barely adjust now
     t.coil -= dt;
     t.frame = 2;
+    bowWave(t, dt);
     telegraph(t, 0.2);
     swimOn(t, toYou, spd * MOSA_TELL_SPEED, MOSA_TURN * MOSA_TELL_TURN, dt);
     if (!(t.coil > 0)) {
@@ -5783,6 +5817,56 @@ function spawnFx(spr, x, y, h, scale, dur, to) {
   });
 }
 
+/* Sparks, glints and spray: thrown out with a velocity (tiles a second; vh is upwards), pulled down by `g`, shrinking
+   as they go, and gone when they land or hit a wall. */
+const MOTES_MAX = 140;                         // plenty for a brawl, without a slow machine feeling it
+function spawnMote(spr, x, y, h, scale, dur, vx, vy, vh, g) {
+  if (W.motes >= MOTES_MAX || solidAt(x, y)) return;
+  W.motes++;
+  W.things.push({
+    kind: 'fx', spr: spr, frame: Math.floor(Math.random() * SPR[spr].length), x: x, y: y, h: h, scale: scale, size: scale, vOff: scale / 2 - h,
+    vx: vx, vy: vy, vh: vh, g: g, life: 0, dur: dur, mote: true, alive: true, bright: true
+  });
+}
+function burst(spr, x, y, h, n, scale, dur, spd, up, g) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * TAU, v = spd * (0.4 + Math.random() * 0.6);
+    spawnMote(spr, x, y, h, scale * (0.6 + Math.random() * 0.6), dur * (0.7 + Math.random() * 0.5),
+      Math.cos(a) * v, Math.sin(a) * v, up * (Math.random() * 1.6 - 0.4), g);
+  }
+}
+
+// where your claws or jaws landed: on the near side of the dino, so the sparks fly in front of it
+function hitSparks(t, big) {
+  const dx = P.x - t.x, dy = P.y - t.y, d = Math.hypot(dx, dy) || 1, out = Math.min(0.35, d * 0.4);
+  const h = clamp(t.scale / 2 - (t.vOff || 0) - (t.sink || 0), 0.15, 0.7);
+  burst('spark', t.x + dx / d * out, t.y + dy / d * out, h, big ? 14 : 8, big ? 0.13 : 0.1, 0.32, big ? 2.4 : 1.7, big ? 1.5 : 1.1, 3);
+}
+
+// a pickup is all but under your feet when you take it, so its sparkle goes a step further out, where you can see it
+function pickupSparkle(t) {
+  const dx = t.x - P.x, dy = t.y - P.y, d = Math.hypot(dx, dy), k = d > 0.05 ? 1 / d : 0;
+  let x = P.x + (k ? dx * k : P.dirX) * 0.95, y = P.y + (k ? dy * k : P.dirY) * 0.95;
+  if (solidAt(x, y)) { x = t.x; y = t.y; }
+  burst(t.type === 'meat' ? 'glintMeat' : 'glint', x, y, 0.32, 14, 0.09, 0.6, 0.75, 0.8, 0.9);
+}
+
+// the wave a mosasaurus pushes up as it gathers itself and strikes: spray off both sides of its nose
+function bowWave(t, dt) {
+  t.sprayT = (t.sprayT || 0) - dt;
+  if (t.sprayT > 0) return;
+  const pass = t.lunging > 0;
+  t.sprayT = pass ? 0.05 : 0.1;
+  const fx = Math.cos(t.angle), fy = Math.sin(t.angle), x = t.x + fx * 0.45, y = t.y + fy * 0.45;
+  if (depthAt(x, y) === DRY) return;
+  const run = t.def.speed * (pass ? 1.3 : 0.4), wide = pass ? 1.5 : 0.8;
+  [-1, 1].forEach(function (side) {
+    const w = side * wide * (0.4 + Math.random() * 0.9), fwd = run * (0.6 + Math.random() * 0.6);
+    spawnMote('spray', x - fy * side * 0.15, y + fx * side * 0.15, 0.02, (pass ? 0.2 : 0.14) * (0.6 + Math.random() * 0.7), 0.6,
+      fx * fwd - fy * w, fy * fwd + fx * w, (pass ? 1.5 : 0.9) * (0.5 + Math.random() * 0.8), 4.5);
+  });
+}
+
 // a mote drawn in from all around the jaws while it breathes in
 function spawnEmber(t) {
   const m = spinoMouth(t), a = Math.random() * TAU, r = 1.4 + Math.random() * 0.9;
@@ -5834,6 +5918,13 @@ function updateEffect(t, dt) {
     return;
   }
   const u = t.life / t.dur;
+  if (t.mote) {
+    t.x += t.vx * dt; t.y += t.vy * dt; t.vh -= t.g * dt; t.h += t.vh * dt;
+    if (u >= 1 || t.h < 0 || solidAt(t.x, t.y)) { t.alive = false; W.motes--; return; }
+    t.scale = t.size * (1 - u * 0.75);
+    t.vOff = t.scale / 2 - t.h;
+    return;
+  }
   if (u >= 1) { t.alive = false; return; }
   if (t.to) {
     t.x = lerp(t.from.x, t.to.x, u); t.y = lerp(t.from.y, t.to.y, u); t.h = lerp(t.from.h, t.to.h, u);
@@ -5988,6 +6079,7 @@ function update(dt) {
 
 function pickup(t) {
   t.alive = false;
+  pickupSparkle(t);
   if (t.type === 'egg') {
     W.eggs++; P.eggs++; totalScore += 50; SFX.pick();
     if (W.eggs === W.eggsTotal) { say('Every egg on this floor. Nice.', true); SFX.big(); }
