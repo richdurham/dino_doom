@@ -103,6 +103,7 @@ fn is_bindable_key(name: &str) -> bool {
             | "Down"
             | "Left"
             | "Right"
+            | "Shift"
             | "LShift"
             | "RShift"
             | "LCtrl"
@@ -291,7 +292,7 @@ impl WebApp {
     }
 
     fn key_matches(&self, a: BindAction, key_name: &str) -> bool {
-        self.gs.set.keys.get(a) == key_name
+        self.gs.set.keys.matches_key(a, key_name)
     }
 
     fn held(&self, key_name: &str) -> bool {
@@ -299,7 +300,15 @@ impl WebApp {
     }
 
     fn held_act(&self, a: BindAction) -> bool {
-        self.held_keys.contains(self.gs.set.keys.get(a))
+        let bound = self.gs.set.keys.get(a);
+        if bound.eq_ignore_ascii_case("Shift")
+            || bound.eq_ignore_ascii_case("LShift")
+            || bound.eq_ignore_ascii_case("RShift")
+        {
+            self.held("Shift") || self.held("LShift") || self.held("RShift")
+        } else {
+            self.held_keys.contains(bound)
+        }
     }
 
     fn apply_slider_at(&mut self, w: &crate::ui::menus::UiWidget, ux: i32) {
@@ -766,10 +775,7 @@ impl WebApp {
                 crate::combat::attack(&mut self.gs, AttackKind::Claw);
             } else if self.key_matches(BindAction::Bite, key_name) {
                 crate::combat::attack(&mut self.gs, AttackKind::Bite);
-            } else if self.key_matches(BindAction::Roar, key_name)
-                || ((key_name == "LShift" || key_name == "RShift")
-                    && !self.gs.set.keys.is_bound(key_name))
-            {
+            } else if self.key_matches(BindAction::Roar, key_name) {
                 crate::combat::do_roar(&mut self.gs);
             } else if key_name == "Home" {
                 self.gs.input.pitch_center = true;

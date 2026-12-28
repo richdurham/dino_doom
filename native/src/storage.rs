@@ -67,7 +67,7 @@ impl BindAction {
             BindAction::StrafeRight => "D",
             BindAction::TurnLeft => "Q",
             BindAction::TurnRight => "E",
-            BindAction::Claw => "F",
+            BindAction::Claw => "Shift",
             BindAction::Bite => "Space",
             BindAction::Roar => "R",
             BindAction::ToggleView => "V",
@@ -148,28 +148,47 @@ impl KeyBindings {
         }
     }
 
+    pub fn normalize_key(key: &str) -> String {
+        let trimmed = key.trim();
+        if trimmed.eq_ignore_ascii_case("LShift")
+            || trimmed.eq_ignore_ascii_case("RShift")
+            || trimmed.eq_ignore_ascii_case("Shift")
+        {
+            "Shift".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    }
+
+    pub fn matches_key(&self, action: BindAction, key_name: &str) -> bool {
+        let bound = Self::normalize_key(self.get(action));
+        let pressed = Self::normalize_key(key_name);
+        bound.eq_ignore_ascii_case(&pressed)
+    }
+
     pub fn set_or_swap(&mut self, action: BindAction, new_key: String) {
-        let trimmed = new_key.trim();
-        if trimmed.is_empty() {
+        let normalized = Self::normalize_key(&new_key);
+        if normalized.is_empty() {
             return;
         }
-        let prev = self.get(action).to_string();
-        if prev.eq_ignore_ascii_case(trimmed) {
+        let prev = Self::normalize_key(self.get(action));
+        if prev.eq_ignore_ascii_case(&normalized) {
             return;
         }
-        let conflict = BindAction::ALL
-            .into_iter()
-            .find(|&other| other != action && self.get(other).eq_ignore_ascii_case(trimmed));
+        let conflict = BindAction::ALL.into_iter().find(|&other| {
+            other != action && Self::normalize_key(self.get(other)).eq_ignore_ascii_case(&normalized)
+        });
         if let Some(other) = conflict {
             *self.get_mut(other) = prev;
         }
-        *self.get_mut(action) = trimmed.to_string();
+        *self.get_mut(action) = normalized;
     }
 
     pub fn is_bound(&self, key_name: &str) -> bool {
+        let needle = Self::normalize_key(key_name);
         BindAction::ALL
             .into_iter()
-            .any(|a| self.get(a).eq_ignore_ascii_case(key_name))
+            .any(|a| Self::normalize_key(self.get(a)).eq_ignore_ascii_case(&needle))
     }
 
     pub fn reset_defaults(&mut self) {
@@ -178,17 +197,22 @@ impl KeyBindings {
 
     pub fn sanitize(&mut self) {
         for a in BindAction::ALL {
-            if self.get(a).trim().is_empty() {
+            let norm = Self::normalize_key(self.get(a));
+            if norm.is_empty() {
                 *self.get_mut(a) = a.default_key().to_string();
+            } else {
+                *self.get_mut(a) = norm;
             }
         }
     }
 
     pub fn display_key(key: &str) -> String {
         match key {
-            "LShift" | "RShift" => "Shift".to_string(),
-            "LCtrl" | "RCtrl" => "Ctrl".to_string(),
-            "LAlt" | "RAlt" => "Alt".to_string(),
+            "Shift" | "LShift" | "RShift" => "Shift".to_string(),
+            "LCtrl" => "L Ctrl".to_string(),
+            "RCtrl" => "R Ctrl".to_string(),
+            "LAlt" => "L Alt".to_string(),
+            "RAlt" => "R Alt".to_string(),
             "Return" => "Enter".to_string(),
             "PageUp" => "PgUp".to_string(),
             "PageDown" => "PgDn".to_string(),

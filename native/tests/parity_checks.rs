@@ -681,16 +681,30 @@ fn keybindings_rebind_swap_reset_and_persist() {
 
     let mut kb = KeyBindings::default();
     assert_eq!(kb.get(BindAction::MoveForward), "W");
-    assert_eq!(kb.get(BindAction::Claw), "F");
+    assert_eq!(kb.get(BindAction::Claw), "Shift");
     assert_eq!(kb.get(BindAction::Bite), "Space");
     assert_eq!(kb.get(BindAction::Roar), "R");
+    assert!(kb.matches_key(BindAction::Claw, "LShift"));
+    assert!(kb.matches_key(BindAction::Claw, "RShift"));
+    assert!(kb.matches_key(BindAction::Claw, "Shift"));
+    assert_eq!(KeyBindings::display_key("Shift"), "Shift");
+    assert_eq!(KeyBindings::display_key("LCtrl"), "L Ctrl");
+    assert_eq!(KeyBindings::display_key("RCtrl"), "R Ctrl");
+    assert_eq!(KeyBindings::display_key("LAlt"), "L Alt");
+    assert_eq!(KeyBindings::display_key("RAlt"), "R Alt");
 
     // Rebind to a free key
     kb.set_or_swap(BindAction::Claw, "J".to_string());
     assert_eq!(kb.get(BindAction::Claw), "J");
-    assert!(!kb.is_bound("F"));
+    assert!(!kb.is_bound("Shift"));
+
+    // Binding LShift or RShift normalizes to unified "Shift"
+    kb.set_or_swap(BindAction::Claw, "RShift".to_string());
+    assert_eq!(kb.get(BindAction::Claw), "Shift");
+    assert!(kb.is_bound("LShift"));
 
     // Swap when binding to an already-used key (case-insensitive)
+    kb.set_or_swap(BindAction::Claw, "J".to_string());
     kb.set_or_swap(BindAction::Roar, "j".to_string());
     assert_eq!(kb.get(BindAction::Roar), "j");
     assert_eq!(kb.get(BindAction::Claw), "R");

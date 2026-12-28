@@ -174,8 +174,7 @@ pub fn keycode_to_name(kc: Keycode) -> Option<String> {
         Keycode::Down => "Down",
         Keycode::Left => "Left",
         Keycode::Right => "Right",
-        Keycode::LShift => "LShift",
-        Keycode::RShift => "RShift",
+        Keycode::LShift | Keycode::RShift => "Shift",
         Keycode::LCtrl => "LCtrl",
         Keycode::RCtrl => "RCtrl",
         Keycode::LAlt => "LAlt",
@@ -259,7 +258,7 @@ pub fn name_to_keycode(name: &str) -> Option<Keycode> {
         "Down" => Keycode::Down,
         "Left" => Keycode::Left,
         "Right" => Keycode::Right,
-        "LShift" => Keycode::LShift,
+        "Shift" | "LShift" => Keycode::LShift,
         "RShift" => Keycode::RShift,
         "LCtrl" => Keycode::LCtrl,
         "RCtrl" => Keycode::RCtrl,
@@ -297,7 +296,15 @@ fn action_keycode(gs: &GameState, a: BindAction) -> Option<Keycode> {
 }
 
 fn key_matches(gs: &GameState, a: BindAction, kc: Keycode) -> bool {
-    action_keycode(gs, a) == Some(kc)
+    let bound = gs.set.keys.get(a);
+    if bound.eq_ignore_ascii_case("Shift")
+        || bound.eq_ignore_ascii_case("LShift")
+        || bound.eq_ignore_ascii_case("RShift")
+    {
+        matches!(kc, Keycode::LShift | Keycode::RShift)
+    } else {
+        action_keycode(gs, a) == Some(kc)
+    }
 }
 
 fn menu_step_dir(
@@ -1150,10 +1157,7 @@ pub fn run_app() -> Result<(), String> {
                             crate::combat::attack(&mut gs, AttackKind::Claw);
                         } else if key_matches(&gs, BindAction::Bite, kc) {
                             crate::combat::attack(&mut gs, AttackKind::Bite);
-                        } else if key_matches(&gs, BindAction::Roar, kc)
-                            || ((kc == Keycode::LShift || kc == Keycode::RShift)
-                                && !keycode_to_name(kc).map_or(false, |n| gs.set.keys.is_bound(&n)))
-                        {
+                        } else if key_matches(&gs, BindAction::Roar, kc) {
                             crate::combat::do_roar(&mut gs);
                         } else if kc == Keycode::Home {
                             gs.input.pitch_center = true;
@@ -1351,7 +1355,17 @@ pub fn run_app() -> Result<(), String> {
 
         // Update keyboard input vector from remappable bindings (with unbound arrow/IK fallbacks)
         let held = |k: Keycode| *held_keys.get(&k).unwrap_or(&false);
-        let held_act = |a: BindAction| name_to_keycode(gs.set.keys.get(a)).map_or(false, held);
+        let held_act = |a: BindAction| {
+            let bound = gs.set.keys.get(a);
+            if bound.eq_ignore_ascii_case("Shift")
+                || bound.eq_ignore_ascii_case("LShift")
+                || bound.eq_ignore_ascii_case("RShift")
+            {
+                held(Keycode::LShift) || held(Keycode::RShift)
+            } else {
+                name_to_keycode(bound).map_or(false, held)
+            }
+        };
         gs.input.fwd = (if held_act(BindAction::MoveForward)
             || (!gs.set.keys.is_bound("Up") && held(Keycode::Up))
         {
@@ -1634,13 +1648,23 @@ mod tests {
             let kc = name_to_keycode(name).expect("default binding must resolve to Keycode");
             assert_eq!(keycode_to_name(kc).as_deref(), Some(name));
         }
+        assert_eq!(keycode_to_name(Keycode::LShift).as_deref(), Some("Shift"));
+        assert_eq!(keycode_to_name(Keycode::RShift).as_deref(), Some("Shift"));
+        assert!(name_to_keycode("Shift").is_some());
+        let mut gs = crate::world::GameState::new(
+            crate::levels::load_factory_levels(),
+            crate::storage::Settings::default(),
+            1,
+        );
+        gs.persist_saves = false;
+        assert!(super::key_matches(&gs, BindAction::Claw, Keycode::LShift));
+        assert!(super::key_matches(&gs, BindAction::Claw, Keycode::RShift));
+        assert!(!super::key_matches(&gs, BindAction::Roar, Keycode::LShift));
         for kc in [
             Keycode::Up,
             Keycode::Down,
             Keycode::Left,
             Keycode::Right,
-            Keycode::LShift,
-            Keycode::RShift,
             Keycode::LCtrl,
             Keycode::RCtrl,
             Keycode::LAlt,
