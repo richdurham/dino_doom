@@ -1427,7 +1427,8 @@ impl GameState {
 
     pub fn say(&mut self, text: impl Into<String>, big: bool) {
         let msg = text.into();
-        let life = if big { 2.6 } else { 1.9 };
+        let extra = (msg.chars().count().saturating_sub(24) as f32 * 0.045).min(2.2);
+        let life = if big { 5.2 + extra } else { 4.2 + extra };
         if let Some(existing) = self.msgs.iter_mut().find(|m| m.text == msg) {
             existing.t = 0.0;
             existing.life = life;
@@ -1451,7 +1452,7 @@ impl GameState {
             None => return,
         };
         if let Some(&last) = self.tip_at.get(key) {
-            if (now - last).abs() < 5.0 {
+            if (now - last).abs() < 8.0 {
                 return;
             }
         }

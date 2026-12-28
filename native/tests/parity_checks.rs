@@ -1042,12 +1042,24 @@ fn third_person_wall_cutaway_has_no_false_corner_jump() {
     let art = ArtBank::load_embedded().expect("art bank");
     gs.load_level(1, false);
     gs.player.view = 1.0;
+    {
+        let w = gs.world.as_mut().unwrap();
+        let gw = w.width;
+        for y in 1..(w.height - 1) {
+            for x in 1..gw - 1 {
+                w.tiles[y * gw + x] = 0;
+            }
+        }
+        w.doors.clear();
+        w.things.clear();
+        w.solid_indices.clear();
+    }
 
     let cases: &[(f32, f32, f32, Option<std::ops::Range<usize>>, &str)] = &[
-        (5.5, 23.5, -0.55, Some(300..(RW - 1)), "fernback south wall NE"),
-        (5.5, 23.2, -0.55, Some(300..(RW - 1)), "fernback south wall inner NE"),
-        (4.5, 23.4, -0.55, Some(300..(RW - 1)), "fernback south-west NE"),
-        (6.5, 23.4, -2.5, Some(0..120), "fernback south-east NW"),
+        (5.5, 24.5, -0.55, Some(300..(RW - 1)), "fernback south wall NE"),
+        (5.5, 24.2, -0.55, Some(300..(RW - 1)), "fernback south wall inner NE"),
+        (4.5, 24.4, -0.55, Some(300..(RW - 1)), "fernback south-west NE"),
+        (6.5, 24.4, -2.5, Some(0..120), "fernback south-east NW"),
         (2.5, 12.5, 0.0, None, "fernback corridor E"),
     ];
     let mut buf = vec![0u32; RW * RH];
@@ -1085,9 +1097,9 @@ fn third_person_claw_swipe_renders_behind_rex() {
     let art = ArtBank::load_embedded().expect("art bank");
     gs.load_level(1, false);
     gs.player.view = 1.0;
-    gs.player.x = 5.5;
-    gs.player.y = 18.0;
-    gs.player.ang = -0.55;
+    gs.player.x = 18.0;
+    gs.player.y = 21.0;
+    gs.player.ang = 0.0;
     gs.player.update_basis();
 
     // Baseline: mid-claw pose WITHOUT swipe arc (via manual attack-free render using same rex frame).
@@ -1198,9 +1210,9 @@ fn export_bugfix_verify_png() {
     let mut fonts = rex_rumble::ui::FontCache::new(font);
     gs.load_level(1, false);
     gs.player.view = 1.0;
-    gs.player.x = 5.5;
-    gs.player.y = 18.0;
-    gs.player.ang = -0.55;
+    gs.player.x = 18.0;
+    gs.player.y = 21.0;
+    gs.player.ang = 0.0;
     gs.player.update_basis();
     gs.player.atk = Some(rex_rumble::world::AttackState {
         kind: AttackKind::Claw,
@@ -1363,8 +1375,8 @@ fn lava_wall_hurts_and_lightly_repels_player() {
         }
     }
 
-    // Press right up against west lava wall at x=2.0 (player center at 2.27, radius 0.26 -> dist 0.27 <= 0.285)
-    gs.player.x = 2.27;
+    // Press right up against west lava wall at x=1.0 (player center at 1.27, radius 0.26 -> dist 0.27 <= 0.285)
+    gs.player.x = 1.27;
     gs.player.y = 2.5;
     gs.player.inv_t = 0.0;
     gs.player.hp = gs.player.max_hp;
@@ -1395,9 +1407,17 @@ fn lava_wall_hurts_and_lightly_repels_player() {
         "player should no longer be touching lava wall after repel settles"
     );
 
-    // 1-tile double-lava corridor on Bubbling Basalt: row 9, col 2 (lava at col 1 and col 3)
-    gs.player.x = 2.27;
-    gs.player.y = 9.5;
+    // Synthetic 1-tile double-lava corridor (keeps shipped F5 free of 1-tile lava traps
+    // while verifying the physics nudge settles cleanly clear of both walls).
+    {
+        let w = gs.world.as_mut().unwrap();
+        let gw = w.width;
+        w.tiles[2 * gw + 0] = 4; // 'L' lava wall
+        w.tiles[2 * gw + 1] = 0;
+        w.tiles[2 * gw + 2] = 4; // 'L' lava wall
+    }
+    gs.player.x = 1.27;
+    gs.player.y = 2.5;
     gs.player.inv_t = 0.0;
     gs.player.lava_push_x = 0.0;
     gs.player.lava_push_y = 0.0;
@@ -1407,7 +1427,7 @@ fn lava_wall_hurts_and_lightly_repels_player() {
         gs.update(1.0 / 60.0);
     }
     assert!(
-        gs.player.x > 2.35 && gs.player.x < 2.65,
+        gs.player.x > 1.35 && gs.player.x < 1.65,
         "1-tile corridor repel should nudge near center without hitting opposite wall: x={:.3}",
         gs.player.x
     );
@@ -1470,7 +1490,7 @@ fn glassmere_lake_water_boss_gate_and_hidden_carno() {
     );
 
     // Approaching its SE peninsula wakes it up
-    gs.player.x = 26.0;
+    gs.player.x = 27.0;
     gs.player.y = 26.5;
     gs.player.inv_t = 1e9;
     for _ in 0..10 {
@@ -2162,16 +2182,16 @@ fn variable_grid_sizes_and_spawn_triggers() {
         SpawnTrigger {
             id: 1,
             cond: TriggerCond::KillEnemy,
-            target_x: 18,
-            target_y: 20,
+            target_x: 19,
+            target_y: 21,
             target_ch: None,
             after_id: None,
             delay: 0.0,
             spawn_ch: 'r',
             count: 1,
             at: SpawnAt::Tile,
-            spawn_x: 18,
-            spawn_y: 19,
+            spawn_x: 19,
+            spawn_y: 20,
             msg: "Backup!".to_string(),
         },
         SpawnTrigger {
@@ -2200,7 +2220,7 @@ fn variable_grid_sizes_and_spawn_triggers() {
         .unwrap()
         .things
         .iter()
-        .position(|t| t.spawn_tile == Some((18, 20)))
+        .position(|t| t.spawn_tile == Some((19, 21)))
         .expect("trike spawn tile");
     scare_off(&mut gs, trike_i);
     rex_rumble::combat::tick_triggers(&mut gs, 0.05); // fires T1, arms T2
@@ -2283,4 +2303,23 @@ fn easier_mode_score_scaling_and_rank_calibration() {
         "easy mode must cap below A/S, got {}",
         easy.rank
     );
+}
+
+#[test]
+fn hud_advice_message_durations_are_readable() {
+    let mut gs = make_game();
+    gs.say("Short tip", false);
+    let short_life = gs.msgs.last().unwrap().life;
+    assert!(short_life >= 4.0, "normal HUD advice too brief: {short_life}");
+
+    gs.say("A much longer gameplay hint explaining how to flank the boss!", false);
+    let long_life = gs.msgs.last().unwrap().life;
+    assert!(
+        long_life > short_life,
+        "longer advice should stay up longer: long={long_life}, short={short_life}"
+    );
+
+    gs.say("Big banner", true);
+    let big_life = gs.msgs.last().unwrap().life;
+    assert!(big_life >= 5.0, "big HUD banner too brief: {big_life}");
 }

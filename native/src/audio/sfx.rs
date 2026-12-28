@@ -402,13 +402,13 @@ pub fn play_sfx(
             spawn(VoiceParams {
                 src: VoiceSource::RoarSample,
                 dur: 2.2,
-                vol: 0.90,
+                vol: 0.28,
                 sample_rate_mult: 1.0,
                 bus,
                 ..Default::default()
             });
-            tone_fx(spawn, bus, Wave::Sine, 76.0, 30.0, 0.65, 0.015, 0.20, 0.0, 0.0, 0.0, 0.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
-            noise_fx(spawn, bus, 0.50, 0.025, 0.18, 480.0, 170.0, 0.85, FilterType::Lowpass, 0.0, 0.0, r());
+            tone_fx(spawn, bus, Wave::Sine, 76.0, 30.0, 0.65, 0.015, 0.14, 0.0, 0.0, 0.0, 0.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
+            noise_fx(spawn, bus, 0.50, 0.025, 0.12, 480.0, 170.0, 0.85, FilterType::Lowpass, 0.0, 0.0, r());
         }
         SfxKind::Inhale(ms) => {
             let dur = (ms as f32 / 1000.0).max(0.1);
@@ -423,14 +423,14 @@ pub fn play_sfx(
             spawn(VoiceParams {
                 src: VoiceSource::RoarSample,
                 dur: 3.0,
-                vol: 0.80,
+                vol: 0.24,
                 sample_rate_mult: 0.72,
                 bus,
                 ..Default::default()
             });
-            tone_fx(spawn, bus, Wave::Square, 108.0, 38.0, 0.85, 0.015, 0.12, 0.0, 820.0, 200.0, 1.8, 0.0, 0.0, 42.0, 0.55, 0.0, 0.0, false);
-            tone_fx(spawn, bus, Wave::Sawtooth, 111.0, 40.0, 0.85, 0.015, 0.11, 0.0, 980.0, 220.0, 1.6, 0.0, 0.0, 38.0, 0.45, 0.0, 0.0, true);
-            noise_fx(spawn, bus, 0.65, 0.02, 0.18, 480.0, 160.0, 0.9, FilterType::Lowpass, 0.0, 0.0, r());
+            tone_fx(spawn, bus, Wave::Square, 108.0, 38.0, 0.85, 0.015, 0.09, 0.0, 820.0, 200.0, 1.8, 0.0, 0.0, 42.0, 0.55, 0.0, 0.0, false);
+            tone_fx(spawn, bus, Wave::Sawtooth, 111.0, 40.0, 0.85, 0.015, 0.08, 0.0, 980.0, 220.0, 1.6, 0.0, 0.0, 38.0, 0.45, 0.0, 0.0, true);
+            noise_fx(spawn, bus, 0.65, 0.02, 0.12, 480.0, 160.0, 0.9, FilterType::Lowpass, 0.0, 0.0, r());
         }
         SfxKind::Flame(ms) => {
             let dur = (ms as f32 / 1000.0).max(0.1);

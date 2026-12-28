@@ -550,3 +550,59 @@ fn export_title_music_wav() {
     }
     f.write_all(&pcm).unwrap();
 }
+
+#[test]
+fn roar_loudness_matches_combat_sfx_mix() {
+    use rex_rumble::events::SfxKind;
+
+    fn measure(kind: SfxKind) -> (f32, f32) {
+        let mut engine = make_audio();
+        let mut gs = make_game();
+        gs.push_sfx(kind);
+        engine.sync_from_game(&mut gs, 1.0 / 60.0);
+        let frames = (1.6 * 44100.0) as usize;
+        let mut buf = vec![0.0f32; frames * 2];
+        engine.render_interleaved(&mut buf);
+        let peak = buf.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        let win = (0.05 * 44100.0) as usize * 2;
+        let step = (0.01 * 44100.0) as usize * 2;
+        let mut active_sq = Vec::new();
+        let mut i = 0usize;
+        while i + win <= buf.len() {
+            let seg = &buf[i..i + win];
+            let rms = (seg.iter().map(|s| s * s).sum::<f32>() / seg.len() as f32).sqrt();
+            if rms > 0.01 {
+                active_sq.push(rms * rms);
+            }
+            i += step;
+        }
+        let active_rms = if active_sq.is_empty() {
+            0.0
+        } else {
+            (active_sq.iter().sum::<f32>() / active_sq.len() as f32).sqrt()
+        };
+        (peak, active_rms)
+    }
+
+    let (roar_peak, roar_rms) = measure(SfxKind::Roar);
+    let (spino_peak, spino_rms) = measure(SfxKind::SpinoRoar);
+    let (_bite_peak, bite_rms) = measure(SfxKind::Bite);
+    let (_chomp_peak, chomp_punish_rms) = measure(SfxKind::Chomp(true));
+
+    assert!(
+        roar_peak <= 0.65 && spino_peak <= 0.65,
+        "roar peaks too hot: roar={roar_peak:.3}, spino={spino_peak:.3}"
+    );
+    assert!(
+        roar_rms > bite_rms * 1.05,
+        "roar should stay punchier than bite: roar={roar_rms:.4}, bite={bite_rms:.4}"
+    );
+    assert!(
+        roar_rms < chomp_punish_rms * 2.2,
+        "roar too loud vs chomp punish: roar={roar_rms:.4}, chomp_punish={chomp_punish_rms:.4}"
+    );
+    assert!(
+        spino_rms < chomp_punish_rms * 2.0,
+        "spino roar too loud vs chomp punish: spino={spino_rms:.4}, chomp_punish={chomp_punish_rms:.4}"
+    );
+}

@@ -60,7 +60,7 @@ impl AudioEngine {
         drive_lp_r.set(FilterType::Lowpass, 1800.0, 0.707);
         Self {
             clock: 0.0,
-            master_gain: 0.55,
+            master_gain: 0.80,
             sfx_vol: 1.0,
             music_vol: 1.0,
             music_enabled: true,
