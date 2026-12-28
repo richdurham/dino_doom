@@ -66,7 +66,10 @@ fn decode_png_rgba(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| format!("png read_info: {e}"))?;
-    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let buf_size = reader
+        .output_buffer_size()
+        .ok_or_else(|| "png output buffer size overflow".to_string())?;
+    let mut buf = vec![0u8; buf_size];
     let info = reader.next_frame(&mut buf).map_err(|e| format!("png next_frame: {e}"))?;
     let w = info.width as usize;
     let h = info.height as usize;

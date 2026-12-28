@@ -31,10 +31,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
           SELF_NAME: Auto-merge Dependabot PRs
         run: |
           set -euo pipefail
-          echo "Monitoring checks for PR #${PR_NUMBER} (${HEAD_SHA})..."
+          echo "Monitoring checks for PR #${PR_NUMBER} (${HEAD_SHA}, ecosystem=${ECOSYSTEM})..."
           sleep 15
 
           deadline=$(( $(date +%s) + 1620 ))
@@ -42,16 +43,20 @@ jobs:
             runs_json="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/check-runs" --paginate --slurp)"
             summary="$(printf '%s' "$runs_json" | jq -r --arg self "$SELF_NAME" '
               [.[].check_runs[] | select(.name != $self)] as $checks
+              | (["Build (macos-arm64)", "Build (linux-x86_64)", "Build (windows-x86_64)"]
+                 | map(. as $req | ($checks | any(.name == $req and .status == "completed" and .conclusion == "success")))
+                 | all) as $native_ok
               | {
                   total: ($checks | length),
                   pending: ([$checks[] | select(.status != "completed")] | length),
                   failed: ([$checks[] | select(.status == "completed" and (.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral"))] | length),
+                  native_ok: $native_ok,
                   failed_names: ([$checks[] | select(.status == "completed" and (.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")) | "\(.name) (\(.conclusion))"] | join(", "))
                 }
-              | "\(.total)|\(.pending)|\(.failed)|\(.failed_names)"
+              | "\(.total)|\(.pending)|\(.failed)|\(.native_ok)|\(.failed_names)"
             ')"
-            IFS='|' read -r total pending failed failed_names <<< "$summary"
-            echo "Checks: total=${total} pending=${pending} failed=${failed}"
+            IFS='|' read -r total pending failed native_ok failed_names <<< "$summary"
+            echo "Checks: total=${total} pending=${pending} failed=${failed} native_ok=${native_ok}"
 
             if [ "$failed" -gt 0 ]; then
               echo "::error::Cannot auto-merge PR #${PR_NUMBER}; failed checks: ${failed_names}"
@@ -59,9 +64,13 @@ jobs:
             fi
 
             if [ "$total" -gt 0 ] && [ "$pending" -eq 0 ]; then
-              echo "All ${total} checks passed. Merging PR #${PR_NUMBER}..."
-              gh pr merge --squash --delete-branch "$PR_NUMBER" --match-head-commit "$HEAD_SHA" --repo "$GITHUB_REPOSITORY"
-              exit 0
+              if [ "$ECOSYSTEM" = "cargo" ] && [ "$native_ok" != "true" ]; then
+                echo "Waiting for required Native Desktop Build checks (cargo PR)..."
+              else
+                echo "All ${total} checks passed. Merging PR #${PR_NUMBER}..."
+                gh pr merge --squash --delete-branch "$PR_NUMBER" --match-head-commit "$HEAD_SHA" --repo "$GITHUB_REPOSITORY"
+                exit 0
+              fi
             fi
 
             if [ "$(date +%s)" -ge "$deadline" ]; then
