@@ -1862,4 +1862,42 @@ fn third_person_rex_casts_animated_floor_and_wall_shadow() {
         wall_shadow > 20,
         "expected shadow climbing the wall directly ahead of Rex, got {wall_shadow}"
     );
+
+    // 5. Shadow maintains a fixed global world orientation as Rex turns.
+    gs.world.as_mut().unwrap().tiles[10 * MW + 11] = 0;
+    gs.player.x = 10.0;
+    gs.player.y = 10.5;
+    let count_sides = |gs: &GameState| -> (usize, usize) {
+        let (with_s, without_s) = render_pair(gs);
+        let mut left = 0usize;
+        let mut right = 0usize;
+        let mid = RW / 2;
+        for y in 110..245 {
+            for x in 100..(RW - 100) {
+                let idx = y * RW + x;
+                if with_s[idx] != without_s[idx] && lum(with_s[idx]) + 18 < lum(without_s[idx]) {
+                    if x < mid {
+                        left += 1;
+                    } else if x > mid {
+                        right += 1;
+                    }
+                }
+            }
+        }
+        (left, right)
+    };
+    gs.player.ang = 0.0; // Facing East: sun_right = +0.6247 -> shadow falls to the right.
+    gs.player.update_basis();
+    let (east_l, east_r) = count_sides(&gs);
+    assert!(
+        east_r > east_l,
+        "facing East should cast shadow predominantly right (left={east_l}, right={east_r})"
+    );
+    gs.player.ang = std::f32::consts::PI * 0.5; // Facing South: sun_right = -0.7809 -> shadow falls to the left.
+    gs.player.update_basis();
+    let (south_l, south_r) = count_sides(&gs);
+    assert!(
+        south_l > south_r,
+        "facing South should cast shadow predominantly left (left={south_l}, right={south_r})"
+    );
 }

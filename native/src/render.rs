@@ -151,6 +151,7 @@ fn draw_third_person_swipe(
 }
 
 /// Animated perspective ground + wall shadow cast from Rex's active sprite frame in 3rd-person view.
+/// Projects along a fixed global world-space sun direction so turning Rex/camera rotates the shadow naturally.
 #[allow(clippy::too_many_arguments)]
 fn draw_rex_shadow(
     buf: &mut [u32],
@@ -163,6 +164,8 @@ fn draw_rex_shadow(
     size: i32,
     tstep: f32,
     t_y: f32,
+    dir_x: f32,
+    dir_y: f32,
     horizon: usize,
     eye_h: f32,
     ceil_h: f32,
@@ -194,12 +197,19 @@ fn draw_rex_shadow(
     }
     let foot_y = (y0 as f32 + (foot_ty as f32 + 0.5) / tstep).round() as i32;
 
+    // Project fixed world-space sun cast direction into camera space.
+    const SUN_X: f32 = 0.78087; // casts shadow toward East-Southeast in world space
+    const SUN_Y: f32 = 0.62470;
+    const SHADOW_LEN: f32 = 0.58; // world tiles at Rex's head
+    let sun_fwd = SUN_X * dir_x + SUN_Y * dir_y;
+    let sun_right = SUN_X * (-dir_y) + SUN_Y * dir_x;
+
     // Heap-allocated tight bounding-box alpha mask so overlapping silhouette/contact pixels never double-blend.
-    let pad_x = (size as f32 * 0.72).ceil() as i32 + 8;
+    let pad_x = (size as f32 * 1.35).ceil() as i32 + 12;
     let bb_x0 = (screen_x - pad_x).max(0);
     let bb_x1 = (screen_x + pad_x).min(rw as i32 - 1);
     let bb_y0 = (y0 - (size as f32 * 0.35).ceil() as i32).max(0);
-    let bb_y1 = (foot_y + (size as f32 * 0.14).ceil() as i32 + 4).min(RH as i32 - 1);
+    let bb_y1 = RH as i32 - 1;
     if bb_x0 > bb_x1 || bb_y0 > bb_y1 {
         return;
     }
@@ -243,7 +253,7 @@ fn draw_rex_shadow(
         }
     }
 
-    // 2. Animated sprite silhouette skewed forward-right in perspective (climbing walls directly ahead).
+    // 2. Animated sprite silhouette skewed along the global sun vector (climbing walls directly ahead).
     let foot_denom = foot_ty.max(1) as f32;
     let half_size = size as f32 * 0.5;
     let sy_end = ((foot_ty as f32 + 1.0) / tstep).ceil() as i32;
@@ -253,9 +263,9 @@ fn draw_rex_shadow(
             continue;
         }
         let h_norm = ((foot_ty - ty) as f32 / foot_denom).clamp(0.0, 1.0);
-        let d = t_y + h_norm * 0.72;
+        let d = (t_y + h_norm * SHADOW_LEN * sun_fwd).max(0.35);
         let persp = t_y / d;
-        let skew_x = h_norm * size as f32 * 0.42 * persp;
+        let skew_x = (h_norm * SHADOW_LEN * sun_right) * (RW as f32 * 0.5) / (d * FOV);
         let a = ((94.0 - 46.0 * h_norm) * shadow_vis) as u8;
         if a == 0 {
             continue;
@@ -278,12 +288,12 @@ fn draw_rex_shadow(
                 continue;
             }
             let wd = zbuf[sx as usize];
-            if wd < t_y - 0.12 {
+            if wd < t_y.min(d) - 0.12 {
                 continue;
             }
             let sy = if d <= wd {
                 floor_sy
-            } else {
+            } else if sun_fwd > -0.15 {
                 let wall_base_y = horizon as f32 + (eye_h * RH as f32) / wd;
                 let wall_top_y = horizon as f32 - ((ceil_h - eye_h) * RH as f32) / wd;
                 let sy_f = wall_base_y - (d - wd) * 1.15 * RH as f32 / wd;
@@ -291,10 +301,16 @@ fn draw_rex_shadow(
                     continue;
                 }
                 sy_f.round() as i32
+            } else {
+                continue;
             };
+            if sy < 0 || sy >= RH as i32 {
+                continue;
+            }
             stamp(&mut mask, sx, sy, a);
-            if sx + 1 <= bb_x1 && zbuf[(sx + 1) as usize] >= t_y - 0.12 {
-                stamp(&mut mask, sx + 1, sy, a);
+            let fill_x = sx + if sun_right >= 0.0 { 1 } else { -1 };
+            if fill_x >= bb_x0 && fill_x <= bb_x1 && zbuf[fill_x as usize] >= t_y.min(d) - 0.12 {
+                stamp(&mut mask, fill_x, sy, a);
             }
         }
     }
@@ -1355,8 +1371,8 @@ pub fn render_world_sized(
         let x_end = x1.min(rw as i32);
         if is_self {
             draw_rex_shadow(
-                buf, zbuf, rw, frame, flip, screen_x, y0, size, tstep, t_y, horizon, eye_h,
-                ceil_h, p.swim,
+                buf, zbuf, rw, frame, flip, screen_x, y0, size, tstep, t_y, dir_x, dir_y, horizon,
+                eye_h, ceil_h, p.swim,
             );
             if let Some(a) = p.atk {
                 if a.kind == AttackKind::Claw {
