@@ -571,8 +571,10 @@ body.touch.playing #topTouch { display: flex; }
     }
   }
 
+  let parentFullscreen = false;
+
   function syncFullscreen() {
-    const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    const fs = !!(document.fullscreenElement || document.webkitFullscreenElement || parentFullscreen);
     if (wasm) wasm.rex_set_fullscreen(fs ? 1 : 0);
     resizeCanvas();
   }
@@ -1032,6 +1034,13 @@ body.touch.playing #topTouch { display: flex; }
 
   document.addEventListener('fullscreenchange', syncFullscreen);
   document.addEventListener('webkitfullscreenchange', syncFullscreen);
+  window.addEventListener('message', (e) => {
+    if (e.source !== window.parent) return;
+    if (e.data && e.data.rexRumble === 'fullscreenState') {
+      parentFullscreen = !!e.data.active;
+      syncFullscreen();
+    }
+  });
   window.addEventListener('resize', resizeCanvas);
   window.addEventListener('orientationchange', () => {
     setTimeout(resizeCanvas, 100);
@@ -1074,6 +1083,10 @@ body.touch.playing #topTouch { display: flex; }
         const savedLvl = localStorage.getItem(LEVELS_KEY);
         if (savedLvl) withString(savedLvl, (p, n) => wasm.rex_load_custom_levels(p, n));
       } catch (_) {}
+      syncFullscreen();
+      if (window.parent && window.parent !== window) {
+        try { window.parent.postMessage({ rexRumble: 'queryFullscreen' }, '*'); } catch (_) {}
+      }
 
       const flags = wasm.rex_tick(0);
       handleFlags(flags);

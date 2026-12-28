@@ -747,6 +747,7 @@ function toggleFullWindow() {
     }
   }
   syncExpandedBounds();
+  notifyFrameFullscreen();
 
   // Trigger resize inside iframe so canvas perfectly matches the new viewport
   const frame = document.getElementById('gameFrame');
@@ -758,7 +759,24 @@ function toggleFullWindow() {
   }
 }
 
-// The game posts this when its level editor opens/closes or toggles fullscreen.
+function isParentFullscreen() {
+  const container = document.getElementById('gameContainer');
+  const hasNativeFs = !!(container && (container.requestFullscreen || container.webkitRequestFullscreen));
+  return hasNativeFs
+    ? !!(document.fullscreenElement || document.webkitFullscreenElement)
+    : !!(container && container.classList.contains('expanded'));
+}
+
+function notifyFrameFullscreen() {
+  const frame = document.getElementById('gameFrame');
+  if (!frame || !frame.contentWindow) return;
+  try {
+    frame.contentWindow.postMessage({ rexRumble: 'fullscreenState', active: isParentFullscreen() }, '*');
+    frame.contentWindow.dispatchEvent(new Event('resize'));
+  } catch (e) {}
+}
+
+// The game posts this when its level editor opens/closes or toggles/queries fullscreen.
 window.addEventListener('message', function (e) {
   const d = e.data;
   if (!d) return;
@@ -770,12 +788,19 @@ window.addEventListener('message', function (e) {
     try { frame.contentWindow.dispatchEvent(new Event('resize')); } catch (err) {}
   } else if (d.rexRumble === 'fullscreen') {
     requestBrowserFullscreen();
+  } else if (d.rexRumble === 'queryFullscreen') {
+    notifyFrameFullscreen();
   }
 });
 
 function requestBrowserFullscreen() {
   const container = document.getElementById('gameContainer');
-  if (!document.fullscreenElement) {
+  const hasNativeFs = !!(container && (container.requestFullscreen || container.webkitRequestFullscreen));
+  if (!hasNativeFs) {
+    toggleFullWindow();
+    return;
+  }
+  if (!(document.fullscreenElement || document.webkitFullscreenElement)) {
     if (container.requestFullscreen) {
       container.requestFullscreen();
     } else if (container.webkitRequestFullscreen) {
@@ -784,9 +809,14 @@ function requestBrowserFullscreen() {
   } else {
     if (document.exitFullscreen) {
       document.exitFullscreen();
+    } else if (document.webkitExitFullscreen) {
+      document.webkitExitFullscreen();
     }
   }
 }
+
+document.addEventListener('fullscreenchange', notifyFrameFullscreen);
+document.addEventListener('webkitfullscreenchange', notifyFrameFullscreen);
 
 // Touch devices: show touch instructions, and hide the Fullscreen button where the browser can't do element
 // fullscreen (iPhone). "Full window" always works.
