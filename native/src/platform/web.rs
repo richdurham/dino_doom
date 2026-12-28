@@ -165,6 +165,8 @@ pub struct WebApp {
     pad_menu_repeat: f32,
     ed_dir: i8,
     ed_repeat: f32,
+    touch_fwd: f32,
+    touch_strafe: f32,
     audio_buf: Vec<f32>,
     pub settings_json_buf: String,
     pub levels_json_buf: String,
@@ -222,6 +224,8 @@ impl WebApp {
             pad_menu_repeat: 0.0,
             ed_dir: 0,
             ed_repeat: 0.0,
+            touch_fwd: 0.0,
+            touch_strafe: 0.0,
             audio_buf: Vec::new(),
             settings_json_buf: String::new(),
             levels_json_buf: String::new(),
@@ -848,11 +852,64 @@ impl WebApp {
 
     pub fn on_blur(&mut self) {
         self.held_keys.clear();
+        self.touch_fwd = 0.0;
+        self.touch_strafe = 0.0;
         self.dragging_slider = None;
         self.ed.end_stroke(&mut self.gs);
         if self.gs.mode == GameMode::Play {
             self.gs.mode = GameMode::Paused;
             self.ms.focus = 0;
+        }
+    }
+
+    pub fn on_touch_move(&mut self, fwd: f32, strafe: f32) {
+        self.gs.pad_on = false;
+        self.touch_fwd = clamp(fwd, -1.0, 1.0);
+        self.touch_strafe = clamp(strafe, -1.0, 1.0);
+    }
+
+    pub fn on_touch_look(&mut self, dx: f32, dy: f32) {
+        if self.gs.mode == GameMode::Play {
+            self.gs.pad_on = false;
+            self.gs.input.look_dx += clamp(dx, -150.0, 150.0);
+            self.gs.input.look_dy += clamp(dy, -150.0, 150.0);
+        }
+    }
+
+    pub fn on_touch_action(&mut self, action: u32) {
+        self.gs.pad_on = false;
+        match action {
+            0 => {
+                if self.gs.mode == GameMode::Play {
+                    crate::combat::attack(&mut self.gs, AttackKind::Claw);
+                }
+            }
+            1 => {
+                if self.gs.mode == GameMode::Play {
+                    crate::combat::attack(&mut self.gs, AttackKind::Bite);
+                }
+            }
+            2 => {
+                if self.gs.mode == GameMode::Play {
+                    crate::combat::do_roar(&mut self.gs);
+                }
+            }
+            3 => {
+                if self.gs.mode == GameMode::Play {
+                    self.gs.mode = GameMode::Paused;
+                    self.ms.focus = 0;
+                    self.touch_fwd = 0.0;
+                    self.touch_strafe = 0.0;
+                } else if self.gs.mode == GameMode::Paused {
+                    self.gs.mode = GameMode::Play;
+                }
+            }
+            4 => {
+                if self.gs.mode == GameMode::Play {
+                    self.gs.toggle_view();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1069,8 +1126,12 @@ impl WebApp {
         self.ms.time += dt;
         self.gs.clear_wait = (self.gs.clear_wait - dt).max(0.0);
 
-        // Update keyboard input vector
-        self.gs.input.fwd = (if self.held_act(BindAction::MoveForward)
+        // Update keyboard + touch input vector
+        if self.gs.mode != GameMode::Play {
+            self.touch_fwd = 0.0;
+            self.touch_strafe = 0.0;
+        }
+        let kb_fwd = (if self.held_act(BindAction::MoveForward)
             || (!self.gs.set.keys.is_bound("Up") && self.held("Up"))
         {
             1.0
@@ -1083,7 +1144,7 @@ impl WebApp {
         } else {
             0.0
         });
-        self.gs.input.strafe = (if self.held_act(BindAction::StrafeRight) {
+        let kb_strafe = (if self.held_act(BindAction::StrafeRight) {
             1.0
         } else {
             0.0
@@ -1092,6 +1153,8 @@ impl WebApp {
         } else {
             0.0
         });
+        self.gs.input.fwd = clamp(kb_fwd + self.touch_fwd, -1.0, 1.0);
+        self.gs.input.strafe = clamp(kb_strafe + self.touch_strafe, -1.0, 1.0);
         self.gs.input.turn_key = (if self.held_act(BindAction::TurnRight)
             || (!self.gs.set.keys.is_bound("Right") && self.held("Right"))
         {
@@ -1534,6 +1597,33 @@ mod wasm_api {
     }
 
     #[no_mangle]
+    pub extern "C" fn rex_on_touch_move(fwd: f32, strafe: f32) {
+        APP.with(|cell| {
+            if let Some(app) = cell.borrow_mut().as_mut() {
+                app.on_touch_move(fwd, strafe);
+            }
+        });
+    }
+
+    #[no_mangle]
+    pub extern "C" fn rex_on_touch_look(dx: f32, dy: f32) {
+        APP.with(|cell| {
+            if let Some(app) = cell.borrow_mut().as_mut() {
+                app.on_touch_look(dx, dy);
+            }
+        });
+    }
+
+    #[no_mangle]
+    pub extern "C" fn rex_on_touch_action(action: u32) {
+        APP.with(|cell| {
+            if let Some(app) = cell.borrow_mut().as_mut() {
+                app.on_touch_action(action);
+            }
+        });
+    }
+
+    #[no_mangle]
     pub extern "C" fn rex_on_pointer_lock_lost() {
         APP.with(|cell| {
             if let Some(app) = cell.borrow_mut().as_mut() {
@@ -1761,5 +1851,58 @@ mod tests {
         app.gs.levels[0].name = "Other".to_string();
         app.import_editor_json(&json);
         assert_eq!(app.gs.levels[0].name, "Test Web Floor");
+    }
+
+    #[test]
+    fn webapp_touch_controls_work_without_pointer_lock() {
+        let _guard = DIRTY_TEST_LOCK.lock().unwrap();
+        let mut app = WebApp::new().expect("WebApp init");
+        app.gs.persist_saves = false;
+
+        // Enter Play mode directly
+        app.on_key("Space", true, false, false);
+        app.on_key("Space", false, false, false);
+        let _ = app.tick(1.0 / 60.0);
+        app.on_key("Return", true, false, false);
+        app.on_key("Return", false, false, false);
+        assert_eq!(app.gs.mode, GameMode::Play);
+
+        let x0 = app.gs.player.x;
+        let y0 = app.gs.player.y;
+        let ang0 = app.gs.player.ang;
+        app.on_touch_move(1.0, 0.25);
+        app.on_touch_look(40.0, -10.0);
+        for _ in 0..10 {
+            let _ = app.tick(1.0 / 60.0);
+        }
+        assert!(
+            (app.gs.player.x - x0).hypot(app.gs.player.y - y0) > 0.05,
+            "touch move should advance player"
+        );
+        assert!(
+            (app.gs.player.ang - ang0).abs() > 0.01,
+            "touch look should turn player without pointer lock"
+        );
+
+        // Claw, Bite, Roar, Toggle View
+        app.on_touch_action(0);
+        assert!(app.gs.player.atk.is_some());
+        app.gs.player.atk = None;
+        app.on_touch_action(1);
+        assert!(app.gs.player.atk.is_some());
+        let roars_before = app.gs.player.roars;
+        app.on_touch_action(2);
+        assert!(app.gs.player.roars <= roars_before);
+        let behind_before = app.gs.set.behind;
+        app.on_touch_action(4);
+        assert_ne!(app.gs.set.behind, behind_before);
+
+        // Pause & resume via touch action 3, verifying stick clears on pause
+        app.on_touch_action(3);
+        assert_eq!(app.gs.mode, GameMode::Paused);
+        assert_eq!(app.touch_fwd, 0.0);
+        assert_eq!(app.touch_strafe, 0.0);
+        app.on_touch_action(3);
+        assert_eq!(app.gs.mode, GameMode::Play);
     }
 }

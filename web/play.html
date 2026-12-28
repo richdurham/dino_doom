@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Rex Rumble</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -10,11 +10,15 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
   background: #070f0b;
   color: #e2e8f0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
 }
 #wrap {
   width: 100%;
@@ -23,19 +27,149 @@ html, body {
   align-items: center;
   justify-content: center;
   position: relative;
+  overflow: hidden;
 }
 #game {
-  width: 100vw;
-  height: 56.25vw;
-  max-height: 100vh;
-  max-width: 177.7778vh;
+  display: block;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
-  display: block;
   background: #070f0b;
   outline: none;
   cursor: default;
+  touch-action: none;
 }
+
+/* ---------- mobile touch controls ---------- */
+#touchzone {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: none;
+  touch-action: none;
+}
+body.touch.playing #touchzone { display: block; }
+
+/* Floating walk stick: appears under the left thumb wherever it lands */
+#stick {
+  position: fixed;
+  left: 0;
+  top: 0;
+  display: none;
+  z-index: 15;
+  pointer-events: none;
+  border-radius: 50%;
+  border: 3px solid rgba(247, 240, 221, 0.5);
+  background: rgba(13, 31, 24, 0.34);
+}
+#stick.on { display: block; }
+#stickKnob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44%;
+  height: 44%;
+  margin: -22% 0 0 -22%;
+  border-radius: 50%;
+  background: rgba(247, 240, 221, 0.85);
+  border: 3px solid #20140f;
+}
+
+/* Bottom-right thumb-arc button cluster */
+#pad {
+  position: absolute;
+  right: max(10px, env(safe-area-inset-right, 0px));
+  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  display: none;
+  z-index: 20;
+  grid-template-columns: auto auto;
+  grid-template-areas: ". roar" "claw bite";
+  gap: 8px 10px;
+  align-items: end;
+  justify-items: end;
+}
+body.touch.playing #pad { display: grid; }
+.tbtn {
+  width: clamp(44px, 15vmin, 96px);
+  height: clamp(44px, 15vmin, 96px);
+  border-radius: 50%;
+  border: 3px solid #20140f;
+  font-family: inherit;
+  font-weight: 800;
+  font-size: clamp(11px, 3vmin, 17px);
+  color: #20140f;
+  background: #8be04e;
+  box-shadow: 0 3px 0 #20140f;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  cursor: pointer;
+}
+.tbtn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #20140f;
+}
+#bRoar { grid-area: roar; background: #e85d3f; color: #f7f0dd; }
+#bClaw { grid-area: claw; }
+#bBite {
+  grid-area: bite;
+  width: clamp(54px, 19vmin, 118px);
+  height: clamp(54px, 19vmin, 118px);
+  font-size: clamp(12px, 3.4vmin, 19px);
+  background: #f4be38;
+}
+
+/* Top-left compact touch bar (Pause + 1st/3rd-person View) */
+#topTouch {
+  position: absolute;
+  top: max(8px, env(safe-area-inset-top, 0px));
+  left: max(8px, env(safe-area-inset-left, 0px));
+  z-index: 20;
+  display: none;
+  gap: 8px;
+  align-items: center;
+}
+body.touch.playing #topTouch { display: flex; }
+.tmini {
+  min-width: clamp(36px, 9vmin, 52px);
+  height: clamp(34px, 8.5vmin, 48px);
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 3px solid #20140f;
+  background: rgba(247, 240, 221, 0.9);
+  color: #20140f;
+  font-size: clamp(12px, 2.8vmin, 15px);
+  font-weight: 800;
+  font-family: inherit;
+  box-shadow: 0 2px 0 #20140f;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  cursor: pointer;
+}
+.tmini:active {
+  transform: translateY(2px);
+  box-shadow: 0 0 0 #20140f;
+}
+
+#rotate {
+  position: absolute;
+  left: 50%;
+  top: max(8px, env(safe-area-inset-top, 0px));
+  transform: translateX(-50%);
+  z-index: 35;
+  display: none;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(13, 31, 24, 0.88);
+  color: #f7f0dd;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+  white-space: nowrap;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+@media (orientation: portrait) {
+  body.touch #rotate { display: block; }
+}
+
 #loading {
   position: fixed;
   inset: 0;
@@ -45,7 +179,7 @@ html, body {
   align-items: center;
   justify-content: center;
   gap: 14px;
-  z-index: 10;
+  z-index: 50;
   transition: opacity 0.2s ease;
 }
 #loading.hidden {
@@ -72,6 +206,18 @@ html, body {
 <body>
 <div id="wrap">
   <canvas id="game" width="960" height="540" tabindex="0"></canvas>
+  <div id="touchzone"></div>
+  <div id="topTouch">
+    <button id="bPause" class="tmini" type="button" aria-label="Pause">II</button>
+    <button id="bView" class="tmini" type="button" aria-label="Change view">View</button>
+  </div>
+  <div id="pad">
+    <button id="bRoar" class="tbtn" type="button">Roar</button>
+    <button id="bClaw" class="tbtn" type="button">Claw</button>
+    <button id="bBite" class="tbtn" type="button">Bite</button>
+  </div>
+  <div id="stick"><div id="stickKnob"></div></div>
+  <div id="rotate">↻ Turn your phone sideways for landscape view</div>
 </div>
 <div id="loading">
   <h1>Rex Rumble</h1>
@@ -158,8 +304,16 @@ html, body {
     );
   }
 
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+  }
+
+  const wrapEl = document.getElementById('wrap');
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d', { alpha: false });
+  const touchZone = document.getElementById('touchzone');
+  const stickEl = document.getElementById('stick');
+  const stickKnob = document.getElementById('stickKnob');
   const loadingEl = document.getElementById('loading');
   const statusEl = document.getElementById('status');
   const errEl = document.getElementById('err');
@@ -172,8 +326,14 @@ html, body {
   let lastFrameBuf = null;
   let textInputActive = false;
   let wantsLock = false;
+  let prevWantsLock = false;
   let hadPointerLock = false;
   let lastT = performance.now();
+
+  // Touch state
+  let touchMode = false;
+  const joy = { active: false, id: -1, ox: 0, oy: 0, x: 0, y: 0 };
+  const lookPtr = { id: -1, lx: 0, ly: 0 };
 
   // Audio state
   let audioCtx = null;
@@ -184,6 +344,103 @@ html, body {
 
   // Gamepad state
   let padSeen = false;
+
+  function resizeCanvas() {
+    const aw = wrapEl.clientWidth || window.innerWidth;
+    const ah = wrapEl.clientHeight || window.innerHeight;
+    if (aw <= 0 || ah <= 0) return;
+    const scale = Math.min(aw / 16, ah / 9);
+    const cw = Math.max(160, Math.floor(scale * 16));
+    const ch = Math.max(90, Math.floor(scale * 9));
+    canvas.style.width = cw + 'px';
+    canvas.style.height = ch + 'px';
+    if (joy.active) stickPlace();
+  }
+
+  function detectTouch() {
+    try {
+      if (window.matchMedia && matchMedia('(pointer: coarse)').matches) return true;
+    } catch (_) {}
+    return ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+  }
+
+  function releaseTouchInputs() {
+    joy.active = false;
+    joy.id = -1;
+    joy.x = 0;
+    joy.y = 0;
+    lookPtr.id = -1;
+    stickEl.classList.remove('on');
+    if (wasm) wasm.rex_on_touch_move(0, 0);
+  }
+
+  function setTouchMode(on) {
+    if (touchMode === on) return;
+    touchMode = on;
+    document.body.classList.toggle('touch', on);
+    releaseTouchInputs();
+    if (on && isLocked()) releasePointerLock();
+  }
+
+  function stickRadius() {
+    const w = wrapEl.clientWidth || window.innerWidth;
+    const h = wrapEl.clientHeight || window.innerHeight;
+    return clamp(Math.min(w, h) * 0.11, 36, 86);
+  }
+
+  function stickPlace() {
+    const R = stickRadius();
+    stickEl.style.width = stickEl.style.height = (R * 2) + 'px';
+    stickEl.style.left = (joy.ox - R) + 'px';
+    stickEl.style.top = (joy.oy - R) + 'px';
+  }
+
+  function joyStart(x, y, id) {
+    joy.active = true;
+    joy.id = id;
+    joy.ox = x;
+    joy.oy = y;
+    joy.x = 0;
+    joy.y = 0;
+    stickPlace();
+    stickKnob.style.transform = 'translate(0px,0px)';
+    stickEl.classList.add('on');
+    if (wasm) wasm.rex_on_touch_move(0, 0);
+  }
+
+  function joyMove(cx, cy) {
+    const R = stickRadius();
+    let dx = cx - joy.ox;
+    let dy = cy - joy.oy;
+    let d = Math.hypot(dx, dy);
+    if (d > R * 1.5) {
+      const k = (d - R * 1.5) / d;
+      joy.ox += dx * k;
+      joy.oy += dy * k;
+      dx = cx - joy.ox;
+      dy = cy - joy.oy;
+      d = Math.hypot(dx, dy);
+      stickPlace();
+    }
+    const m = Math.min(1, d / R);
+    const dead = 0.12;
+    const s = m < dead ? 0 : (m - dead) / (1 - dead);
+    joy.x = d > 0 ? (dx / d) * s : 0;
+    joy.y = d > 0 ? (dy / d) * s : 0;
+    const kd = Math.min(d, R);
+    stickKnob.style.transform =
+      'translate(' + (d > 0 ? (dx / d) * kd : 0) + 'px,' + (d > 0 ? (dy / d) * kd : 0) + 'px)';
+    if (wasm) wasm.rex_on_touch_move(-joy.y, joy.x);
+  }
+
+  function joyEnd() {
+    joy.active = false;
+    joy.id = -1;
+    joy.x = 0;
+    joy.y = 0;
+    stickEl.classList.remove('on');
+    if (wasm) wasm.rex_on_touch_move(0, 0);
+  }
 
   function withString(str, fn) {
     const bytes = encoder.encode(str || '');
@@ -218,7 +475,7 @@ html, body {
   }
 
   function tryRequestPointerLock() {
-    if (isLocked() || !canvas.requestPointerLock) return;
+    if (touchMode || isLocked() || !canvas.requestPointerLock) return;
     try {
       const p = canvas.requestPointerLock();
       if (p && typeof p.catch === 'function') p.catch(() => {});
@@ -234,6 +491,7 @@ html, body {
   function syncFullscreen() {
     const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
     if (wasm) wasm.rex_set_fullscreen(fs ? 1 : 0);
+    resizeCanvas();
   }
 
   function toggleFullscreen() {
@@ -414,7 +672,10 @@ html, body {
         mask |= (1 << i);
       }
     }
-    if (mask !== 0) initAudio();
+    if (mask !== 0) {
+      setTouchMode(false);
+      initAudio();
+    }
     const lt = btn[6] ? btn[6].value : 0;
     const rt = btn[7] ? btn[7].value : 0;
     wasm.rex_on_gamepad(
@@ -446,6 +707,11 @@ html, body {
   function handleFlags(flags) {
     wantsLock = (flags & FLAG_WANT_LOCK) !== 0;
     textInputActive = (flags & FLAG_TEXT_INPUT) !== 0;
+    document.body.classList.toggle('playing', wantsLock);
+    if (prevWantsLock && !wantsLock) {
+      releaseTouchInputs();
+    }
+    prevWantsLock = wantsLock;
     if (!wantsLock && isLocked()) {
       releasePointerLock();
     }
@@ -505,7 +771,85 @@ html, body {
     requestAnimationFrame(frame);
   }
 
-  // Event wiring
+  // Detect real touch vs mouse dynamically (tablets with trackpad, touch laptops)
+  window.addEventListener('touchstart', () => setTouchMode(true), { capture: true, passive: true });
+  window.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') setTouchMode(false);
+    else if (e.pointerType === 'touch') setTouchMode(true);
+  }, true);
+  window.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse') setTouchMode(false);
+  }, true);
+
+  // Touch play controls: left 45% floating stick, right 55% look drag
+  touchZone.addEventListener('touchstart', (e) => {
+    if (!wasm) return;
+    setTouchMode(true);
+    initAudio();
+    const w = wrapEl.clientWidth || window.innerWidth;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.clientX < w * 0.45) {
+        if (!joy.active) joyStart(t.clientX, t.clientY, t.identifier);
+      } else if (lookPtr.id === -1) {
+        lookPtr.id = t.identifier;
+        lookPtr.lx = t.clientX;
+        lookPtr.ly = t.clientY;
+      }
+    }
+    e.preventDefault();
+  }, { passive: false });
+
+  touchZone.addEventListener('touchmove', (e) => {
+    if (!wasm) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === joy.id) {
+        joyMove(t.clientX, t.clientY);
+      } else if (t.identifier === lookPtr.id) {
+        wasm.rex_on_touch_look((t.clientX - lookPtr.lx) * 1.7, (t.clientY - lookPtr.ly) * 1.7);
+        lookPtr.lx = t.clientX;
+        lookPtr.ly = t.clientY;
+      }
+    }
+    e.preventDefault();
+  }, { passive: false });
+
+  function touchEnd(e) {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === joy.id) joyEnd();
+      if (t.identifier === lookPtr.id) lookPtr.id = -1;
+    }
+    e.preventDefault();
+  }
+  touchZone.addEventListener('touchend', touchEnd, { passive: false });
+  touchZone.addEventListener('touchcancel', touchEnd, { passive: false });
+
+  function bindTouchBtn(id, actionCode) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setTouchMode(true);
+      initAudio();
+      if (wasm) wasm.rex_on_touch_action(actionCode);
+    }, { passive: false });
+    el.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      initAudio();
+      if (wasm) wasm.rex_on_touch_action(actionCode);
+    });
+  }
+  bindTouchBtn('bClaw', 0);
+  bindTouchBtn('bBite', 1);
+  bindTouchBtn('bRoar', 2);
+  bindTouchBtn('bPause', 3);
+  bindTouchBtn('bView', 4);
+
+  // Keyboard wiring
   window.addEventListener('keydown', (e) => {
     if (!wasm) return;
     initAudio();
@@ -522,7 +866,7 @@ html, body {
     if (keyName) {
       withString(keyName, (p, n) => wasm.rex_on_key(p, n, 1, e.shiftKey ? 1 : 0, e.repeat ? 1 : 0));
     }
-    if (wasm.rex_wants_lock()) {
+    if (!touchMode && wasm.rex_wants_lock()) {
       tryRequestPointerLock();
     }
   }, { passive: false });
@@ -535,7 +879,8 @@ html, body {
     }
   });
 
-  canvas.addEventListener('mousedown', (e) => {
+  // Pointer events for canvas (works seamlessly for mouse AND touch on menus/sliders/editor)
+  canvas.addEventListener('pointerdown', (e) => {
     if (!wasm) return;
     e.preventDefault();
     canvas.focus();
@@ -543,18 +888,24 @@ html, body {
     const [ux, uy] = toUiCoords(e.clientX, e.clientY);
     const wasWantLock = wasm.rex_wants_lock() !== 0;
     wasm.rex_on_mouse_button(e.button, 1, ux, uy);
-    if (wasWantLock || wasm.rex_wants_lock() !== 0) {
+    if (e.pointerType === 'mouse' && !touchMode && (wasWantLock || wasm.rex_wants_lock() !== 0)) {
       tryRequestPointerLock();
     }
   });
 
-  window.addEventListener('mouseup', (e) => {
+  window.addEventListener('pointerup', (e) => {
     if (!wasm) return;
     const [ux, uy] = toUiCoords(e.clientX, e.clientY);
     wasm.rex_on_mouse_button(e.button, 0, ux, uy);
   });
 
-  window.addEventListener('mousemove', (e) => {
+  window.addEventListener('pointercancel', (e) => {
+    if (!wasm) return;
+    const [ux, uy] = toUiCoords(e.clientX, e.clientY);
+    wasm.rex_on_mouse_button(e.button, 0, ux, uy);
+  });
+
+  window.addEventListener('pointermove', (e) => {
     if (!wasm) return;
     const [ux, uy] = toUiCoords(e.clientX, e.clientY);
     wasm.rex_on_mouse_move(ux, uy, e.movementX || 0, e.movementY || 0, isLocked() ? 1 : 0);
@@ -568,16 +919,18 @@ html, body {
       hadPointerLock = true;
     } else if (hadPointerLock) {
       hadPointerLock = false;
-      wasm.rex_on_pointer_lock_lost();
+      if (!touchMode) wasm.rex_on_pointer_lock_lost();
     }
   });
 
   window.addEventListener('blur', () => {
+    releaseTouchInputs();
     if (wasm) wasm.rex_on_blur();
   });
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      releaseTouchInputs();
       if (wasm) wasm.rex_on_blur();
       if (audioCtx && audioCtx.state === 'running') {
         audioCtx.suspend().catch(() => {});
@@ -589,8 +942,18 @@ html, body {
 
   document.addEventListener('fullscreenchange', syncFullscreen);
   document.addEventListener('webkitfullscreenchange', syncFullscreen);
+  window.addEventListener('resize', resizeCanvas);
+  window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 50));
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', resizeCanvas);
+  }
+  if (window.ResizeObserver) {
+    new ResizeObserver(resizeCanvas).observe(wrapEl);
+  }
 
   async function boot() {
+    resizeCanvas();
+    setTouchMode(detectTouch());
     try {
       let mod;
       if (WebAssembly.instantiateStreaming) {
@@ -619,6 +982,7 @@ html, body {
 
       const flags = wasm.rex_tick(0);
       handleFlags(flags);
+      resizeCanvas();
       blitFrame();
       loadingEl.classList.add('hidden');
       setTimeout(() => loadingEl.remove(), 250);

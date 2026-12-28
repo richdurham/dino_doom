@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Rex Rumble: play in your browser</title>
 <meta name="description" content="You are a T. rex with very short arms. A retro first-person action game in the spirit of Wolfenstein 3D and Doom, free to play in your browser, with a built-in level editor.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><g fill=%22%23f4be38%22><ellipse cx=%2250%22 cy=%2266%22 rx=%2222%22 ry=%2220%22/><ellipse cx=%2224%22 cy=%2232%22 rx=%229%22 ry=%2216%22 transform=%22rotate(-24 24 32)%22/><ellipse cx=%2250%22 cy=%2222%22 rx=%229%22 ry=%2217%22/><ellipse cx=%2276%22 cy=%2232%22 rx=%229%22 ry=%2216%22 transform=%22rotate(24 76 32)%22/></g></svg>">
@@ -405,7 +405,18 @@ body {
   .top-bar { padding: 12px 16px; }
   .brand h1 { font-size: 1.1rem; }
   .btn { padding: 6px 12px; font-size: 0.8rem; }
+  .main-content { padding: 14px 12px 48px; }
   .game-container { border-radius: 8px; }
+  .game-toolbar { flex-direction: column; align-items: stretch; gap: 10px; }
+  .toolbar-buttons { flex-wrap: wrap; justify-content: flex-end; }
+}
+
+@media (max-height: 500px) {
+  .game-container.expanded .exit-full-btn {
+    margin: 2px 8px;
+    padding: 3px 10px;
+    font-size: 0.78rem;
+  }
 }
 </style>
 </head>
@@ -425,7 +436,7 @@ body {
 
   <section class="intro">
     <h2>You are a T. rex with very short arms, and seven floors of the prehistoric world want you gone.</h2>
-    <p>Powered by the native <b>Rust + WebAssembly</b> engine. Click the game to start — keyboard, mouse, or controller.</p>
+    <p>Powered by the native <b>Rust + WebAssembly</b> engine. Click or tap the game to start — keyboard &amp; mouse, controller, or touch screen.</p>
   </section>
 
   <section class="game-section">
@@ -511,6 +522,22 @@ body {
           <tr><td>Bite</td><td><kbd>LT</kbd>, <kbd>LB</kbd> or <kbd>A</kbd></td></tr>
           <tr><td>Roar</td><td><kbd>Y</kbd></td></tr>
           <tr><td>Pause</td><td><kbd>Start</kbd></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3>Phone and tablet</h3>
+      <table class="controls-table">
+        <thead>
+          <tr><th>Action</th><th>Touch</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Walk</td><td>Drag anywhere on the left half. A stick appears under your thumb.</td></tr>
+          <tr><td>Look around</td><td>Drag on the right half, up and down too</td></tr>
+          <tr><td>Claw, bite, roar</td><td>The buttons at the bottom right</td></tr>
+          <tr><td>Pause / view</td><td>The <kbd>II</kbd> and <kbd>View</kbd> buttons, top left</td></tr>
+          <tr><td>Best view</td><td>Turn sideways, and tap <b>Full window</b> above</td></tr>
         </tbody>
       </table>
     </div>
@@ -668,8 +695,14 @@ function toggleFullWindow() {
 
   if (isExpanded) {
     document.body.style.overflow = 'hidden';
+    if (window.matchMedia && matchMedia('(pointer: coarse)').matches && screen.orientation && screen.orientation.lock) {
+      screen.orientation.lock('landscape').catch(function () {});
+    }
   } else {
     document.body.style.overflow = '';
+    if (screen.orientation && screen.orientation.unlock) {
+      try { screen.orientation.unlock(); } catch (e) {}
+    }
   }
 
   // Trigger resize inside iframe so canvas perfectly matches the new viewport
@@ -712,11 +745,28 @@ function requestBrowserFullscreen() {
   }
 }
 
-// Hide the Fullscreen button where the browser can't do element fullscreen (iPhone).
+// Touch devices: show touch instructions, and hide the Fullscreen button where the browser can't do element
+// fullscreen (iPhone). "Full window" always works.
 (function () {
+  const coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+  if (coarse) {
+    document.getElementById('gameHint').innerHTML =
+      '<span>Drag the left side to walk, the right side to look. Tap <b>Full window</b> for the biggest view, and turn sideways.</span>';
+  }
   const c = document.getElementById('gameContainer');
   if (!c.requestFullscreen && !c.webkitRequestFullscreen) document.getElementById('fullscreenBtn').style.display = 'none';
 })();
+
+// Forward resize & orientation changes into the game frame when expanded
+function notifyFrameResize() {
+  const container = document.getElementById('gameContainer');
+  const frame = document.getElementById('gameFrame');
+  if (container && frame && frame.contentWindow && container.classList.contains('expanded')) {
+    try { frame.contentWindow.dispatchEvent(new Event('resize')); } catch (e) {}
+  }
+}
+window.addEventListener('resize', notifyFrameResize);
+window.addEventListener('orientationchange', function () { setTimeout(notifyFrameResize, 60); });
 
 // Exit full window on Escape if triggered on parent window
 window.addEventListener('keydown', function (e) {
