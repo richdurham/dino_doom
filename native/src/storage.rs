@@ -1,5 +1,8 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -293,43 +296,19 @@ impl Settings {
     }
 }
 
-pub fn config_dir() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("rex-rumble"))
+static SETTINGS_DIRTY: AtomicBool = AtomicBool::new(false);
+static LEVELS_DIRTY: AtomicBool = AtomicBool::new(false);
+
+pub fn take_settings_dirty() -> bool {
+    SETTINGS_DIRTY.swap(false, Ordering::Relaxed)
 }
 
-pub fn exports_dir() -> Option<PathBuf> {
-    config_dir().map(|d| d.join("exports"))
+pub fn take_levels_dirty() -> bool {
+    LEVELS_DIRTY.swap(false, Ordering::Relaxed)
 }
 
-pub fn load_settings(level_count: usize, max_roars: i32) -> Settings {
-    let Some(dir) = config_dir() else {
-        return Settings::default();
-    };
-    let path = dir.join("settings.json");
-    match fs::read_to_string(path) {
-        Ok(raw) => Settings::from_json_str(&raw, level_count, max_roars),
-        Err(_) => Settings::default(),
-    }
-}
-
-pub fn save_settings(set: &Settings) {
-    let Some(dir) = config_dir() else {
-        return;
-    };
-    let _ = fs::create_dir_all(&dir);
-    if let Ok(json) = serde_json::to_string_pretty(set) {
-        let _ = fs::write(dir.join("settings.json"), json);
-    }
-}
-
-pub fn load_custom_levels(levels: &mut [LevelDef], factory: &[LevelDef]) {
-    let Some(dir) = config_dir() else {
-        return;
-    };
-    let Ok(raw) = fs::read_to_string(dir.join("custom_levels.json")) else {
-        return;
-    };
-    let Ok(serde_json::Value::Array(arr)) = serde_json::from_str(&raw) else {
+pub fn load_custom_levels_from_str(raw: &str, levels: &mut [LevelDef], factory: &[LevelDef]) {
+    let Ok(serde_json::Value::Array(arr)) = serde_json::from_str::<serde_json::Value>(raw) else {
         return;
     };
     for (i, val) in arr.iter().enumerate() {
@@ -344,10 +323,7 @@ pub fn load_custom_levels(levels: &mut [LevelDef], factory: &[LevelDef]) {
     }
 }
 
-pub fn save_custom_levels(levels: &[LevelDef], factory: &[LevelDef]) {
-    let Some(dir) = config_dir() else {
-        return;
-    };
+pub fn custom_levels_to_json(levels: &[LevelDef], factory: &[LevelDef]) -> Option<String> {
     let changed: Vec<Option<&LevelDef>> = levels
         .iter()
         .enumerate()
@@ -359,13 +335,88 @@ pub fn save_custom_levels(levels: &[LevelDef], factory: &[LevelDef]) {
             }
         })
         .collect();
-    let path = dir.join("custom_levels.json");
     if changed.iter().all(|c| c.is_none()) {
+        return None;
+    }
+    serde_json::to_string_pretty(&changed).ok()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn config_dir() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("rex-rumble"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn exports_dir() -> Option<PathBuf> {
+    config_dir().map(|d| d.join("exports"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_settings(level_count: usize, max_roars: i32) -> Settings {
+    let Some(dir) = config_dir() else {
+        return Settings::default();
+    };
+    let path = dir.join("settings.json");
+    match fs::read_to_string(path) {
+        Ok(raw) => Settings::from_json_str(&raw, level_count, max_roars),
+        Err(_) => Settings::default(),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn load_settings(level_count: usize, max_roars: i32) -> Settings {
+    let mut s = Settings::default();
+    s.sanitize(level_count, max_roars);
+    s
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_settings(set: &Settings) {
+    SETTINGS_DIRTY.store(true, Ordering::Relaxed);
+    let Some(dir) = config_dir() else {
+        return;
+    };
+    let _ = fs::create_dir_all(&dir);
+    if let Ok(json) = serde_json::to_string_pretty(set) {
+        let _ = fs::write(dir.join("settings.json"), json);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn save_settings(_set: &Settings) {
+    SETTINGS_DIRTY.store(true, Ordering::Relaxed);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_custom_levels(levels: &mut [LevelDef], factory: &[LevelDef]) {
+    let Some(dir) = config_dir() else {
+        return;
+    };
+    let Ok(raw) = fs::read_to_string(dir.join("custom_levels.json")) else {
+        return;
+    };
+    load_custom_levels_from_str(&raw, levels, factory);
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn load_custom_levels(_levels: &mut [LevelDef], _factory: &[LevelDef]) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_custom_levels(levels: &[LevelDef], factory: &[LevelDef]) {
+    LEVELS_DIRTY.store(true, Ordering::Relaxed);
+    let Some(dir) = config_dir() else {
+        return;
+    };
+    let path = dir.join("custom_levels.json");
+    let Some(json) = custom_levels_to_json(levels, factory) else {
         let _ = fs::remove_file(path);
         return;
-    }
+    };
     let _ = fs::create_dir_all(&dir);
-    if let Ok(json) = serde_json::to_string_pretty(&changed) {
-        let _ = fs::write(path, json);
-    }
+    let _ = fs::write(path, json);
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn save_custom_levels(_levels: &[LevelDef], _factory: &[LevelDef]) {
+    LEVELS_DIRTY.store(true, Ordering::Relaxed);
 }

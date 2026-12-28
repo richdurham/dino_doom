@@ -27,13 +27,27 @@ jobs:
           persist-credentials: false
       - name: Setup Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      # Publish only what the site serves: the wrapper page, the game (the roar is embedded in it), and the
-      # front page's pictures.
-      # tools/, REVIEW.md, the screenshot and the source audio stay in the repo.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+          key: wasm-cargo-${{ hashFiles('native/Cargo.lock') }}
+      - name: Build Rust Wasm engine
+        working-directory: native
+        run: cargo rustc --release --target wasm32-unknown-unknown --lib --crate-type=cdylib
       - name: Stage site
         run: |
-          mkdir _site
-          cp index.html rex-rumble.html _site/
+          mkdir -p _site
+          cp index.html _site/
+          cp web/play.html web/audio-worklet.js _site/
+          cp native/target/wasm32-unknown-unknown/release/rex_rumble.wasm _site/
           cp -R media _site/
       - name: Upload artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1

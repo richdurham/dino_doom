@@ -5,7 +5,9 @@ use crate::constants::{
 };
 use crate::levels::{clean_level, goal_of, pad_grid, ExitGoal, LevelDef};
 use crate::math::clamp;
-use crate::storage::{exports_dir, save_custom_levels};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::storage::exports_dir;
+use crate::storage::save_custom_levels;
 use crate::ui::{Canvas, FontCache, Rect, TextAlign, UH, UW};
 use crate::validation::get_editor_validation;
 use crate::world::{GameMode, GameState};
@@ -339,21 +341,28 @@ impl EditorState {
 
     pub fn export_to_disk(&mut self, gs: &GameState) -> String {
         let json = self.export_json(gs);
-        if let Some(dir) = exports_dir() {
-            let _ = std::fs::create_dir_all(&dir);
-            let safe_name: String = gs.levels[self.floor_idx]
-                .name
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-                .collect();
-            let path = dir.join(format!("floor_{}_{}.json", self.floor_idx, safe_name));
-            if std::fs::write(&path, &json).is_ok() {
-                self.note = format!("Copied JSON & saved {}", path.file_name().unwrap().to_string_lossy());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(dir) = exports_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+                let safe_name: String = gs.levels[self.floor_idx]
+                    .name
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                    .collect();
+                let path = dir.join(format!("floor_{}_{}.json", self.floor_idx, safe_name));
+                if std::fs::write(&path, &json).is_ok() {
+                    self.note = format!("Copied JSON & saved {}", path.file_name().unwrap().to_string_lossy());
+                } else {
+                    self.note = "Copied level JSON to clipboard!".to_string();
+                }
             } else {
                 self.note = "Copied level JSON to clipboard!".to_string();
             }
-        } else {
-            self.note = "Copied level JSON to clipboard!".to_string();
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.note = "Copied level JSON & started download!".to_string();
         }
         json
     }

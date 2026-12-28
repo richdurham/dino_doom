@@ -129,6 +129,43 @@ fn main() {
         levels_json.to_string_lossy()
     ));
 
+    // Pre-decode roar MP3 on the host so wasm32 doesn't need rmp3's C stdlib build.
+    let roar_path = Path::new(&manifest_dir)
+        .join("../sounds/212433__bestroflman__large-dinosaur-roar.mp3")
+        .canonicalize()
+        .expect("roar mp3 must exist");
+    println!("cargo:rerun-if-changed={}", roar_path.display());
+    let roar_mp3 = fs::read(&roar_path).expect("read roar mp3");
+    let mut decoder = rmp3::Decoder::new(&roar_mp3);
+    let mut roar_pcm_bytes = Vec::<u8>::new();
+    let mut roar_sr = 44100u32;
+    while let Some(frame) = decoder.next() {
+        if let rmp3::Frame::Audio(audio) = frame {
+            roar_sr = audio.sample_rate();
+            let ch = audio.channels() as usize;
+            let samples = audio.samples();
+            if ch == 1 {
+                for &s in samples {
+                    roar_pcm_bytes.extend_from_slice(&s.to_le_bytes());
+                }
+            } else {
+                for chunk in samples.chunks_exact(ch) {
+                    let sum: i32 = chunk.iter().map(|&s| s as i32).sum();
+                    let mono = (sum / ch as i32).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                    roar_pcm_bytes.extend_from_slice(&mono.to_le_bytes());
+                }
+            }
+        }
+    }
+    assert!(!roar_pcm_bytes.is_empty(), "roar MP3 decoded to 0 samples");
+    let roar_pcm_path = Path::new(&out_dir).join("roar.pcm");
+    fs::write(&roar_pcm_path, &roar_pcm_bytes).expect("write roar.pcm");
+    code.push_str(&format!("pub const EMBEDDED_ROAR_SR: u32 = {roar_sr};\n"));
+    code.push_str(&format!(
+        "pub const EMBEDDED_ROAR_PCM_I16_LE: &[u8] = include_bytes!({:?});\n",
+        roar_pcm_path.to_string_lossy()
+    ));
+
     fs::write(Path::new(&out_dir).join("embedded_assets.rs"), code).unwrap();
 }
 

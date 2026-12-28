@@ -395,19 +395,23 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     );
                 }
             }
-            layout_button_row(
-                c,
-                fonts,
-                ms,
-                434,
+            let secondary: &[(&str, bool, bool, UiAction)] = if cfg!(target_arch = "wasm32") {
+                &[
+                    ("Level Editor", true, true, UiAction::OpenEditor(0)),
+                    ("Controls", true, true, UiAction::OpenControls),
+                    ("Settings", true, true, UiAction::OpenSettings),
+                    ("Credits", true, true, UiAction::OpenCredits),
+                ]
+            } else {
                 &[
                     ("Level Editor", true, true, UiAction::OpenEditor(0)),
                     ("Controls", true, true, UiAction::OpenControls),
                     ("Settings", true, true, UiAction::OpenSettings),
                     ("Credits", true, true, UiAction::OpenCredits),
                     ("Quit", true, true, UiAction::Quit),
-                ],
-            );
+                ]
+            };
+            layout_button_row(c, fonts, ms, 434, secondary);
         }
         GameMode::ConfirmNew => {
             let sub = if let Some(ref run) = gs.set.run {
@@ -476,11 +480,19 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     ("Edit this floor", true, false, UiAction::OpenEditor(gs.cur_level)),
                 ],
             );
-            layout_button_row(
-                c,
-                fonts,
-                ms,
-                396,
+            let pause_bottom: &[(&str, bool, bool, UiAction)] = if cfg!(target_arch = "wasm32") {
+                &[
+                    ("Controls", true, true, UiAction::OpenControls),
+                    ("Settings", true, true, UiAction::OpenSettings),
+                    (
+                        if gs.set.music { "Turn music off" } else { "Turn music on" },
+                        true,
+                        true,
+                        UiAction::ToggleMusic,
+                    ),
+                    ("Title", true, true, UiAction::ToTitle),
+                ]
+            } else {
                 &[
                     ("Controls", true, true, UiAction::OpenControls),
                     ("Settings", true, true, UiAction::OpenSettings),
@@ -492,8 +504,9 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     ),
                     ("Title", true, true, UiAction::ToTitle),
                     ("Quit", true, true, UiAction::Quit),
-                ],
-            );
+                ]
+            };
+            layout_button_row(c, fonts, ms, 396, pause_bottom);
         }
         GameMode::Settings => {
             draw_title_claws(c, fonts, "Settings", "", 54.0);

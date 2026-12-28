@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--headless-smoke") {
@@ -16,3 +17,6 @@ fn main() {
         std::process::exit(1);
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}

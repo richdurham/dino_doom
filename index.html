@@ -425,7 +425,7 @@ body {
 
   <section class="intro">
     <h2>You are a T. rex with very short arms, and seven floors of the prehistoric world want you gone.</h2>
-    <p>Free to play right here. Click the game to start. It works with a mouse and keyboard or a touch screen.</p>
+    <p>Powered by the native <b>Rust + WebAssembly</b> engine. Click the game to start — keyboard, mouse, or controller.</p>
   </section>
 
   <section class="game-section">
@@ -433,8 +433,8 @@ body {
       <iframe
         id="gameFrame"
         class="game-frame"
-        src="rex-rumble.html"
-        allow="autoplay; fullscreen; gamepad"
+        src="play.html"
+        allow="autoplay; fullscreen; gamepad; clipboard-read; clipboard-write"
         title="Rex Rumble"
       ></iframe>
       <button class="exit-full-btn" onclick="toggleFullWindow()">Exit full window</button>
@@ -447,13 +447,13 @@ body {
       <div class="toolbar-buttons">
         <button id="toolbarExpandBtn" class="btn btn-secondary" onclick="toggleFullWindow()">Full window</button>
         <button id="fullscreenBtn" class="btn btn-secondary" onclick="requestBrowserFullscreen()">Fullscreen</button>
-        <a href="rex-rumble.html" target="_blank" rel="noopener" class="btn btn-secondary">New tab</a>
+        <a href="play.html" target="_blank" rel="noopener" class="btn btn-secondary">New tab</a>
       </div>
     </div>
   </section>
 
-  <p class="lede">Rex Rumble is a retro first-person action game in the spirit of <i>Wolfenstein 3D</i> and <i>Doom</i>, except that you are the dinosaur. Claw, bite and roar your way through forests, swamps, lava caves and a golden throne room, find the eggs, scare off everything that hunts you, and reach the green footprint that leads down to the next floor.</p>
-  <p class="lede">Then build floors of your own in the level editor that comes with it. The whole game is one file: download <a href="rex-rumble.html" download style="color: var(--accent-gold)">rex-rumble.html</a> and it plays offline, too.</p>
+  <p class="lede">Rex Rumble is a retro first-person action game in the spirit of <i>Wolfenstein 3D</i> and <i>Doom</i>, except that you are the dinosaur. Claw, bite and roar your way through forests, swamps, lava caves and a golden throne room, earn per-level scores and ranks, toggle between first- and third-person view with <kbd style="background:#1e3122;border:1px solid #36553b;border-radius:4px;padding:1px 6px;font-size:0.8rem">V</kbd>, and reach the green footprint that leads down to the next floor.</p>
+  <p class="lede">This page runs the same pixel-retro <b>Rust</b> engine as the desktop builds, compiled straight to WebAssembly. Prefer native speed? Grab macOS, Windows, or Linux builds from <a href="https://github.com/richdurham/dino_doom/actions" target="_blank" rel="noopener" style="color: var(--accent-gold)">GitHub</a> (or try the legacy single-file <a href="rex-rumble.html" download style="color: var(--accent-gold)">rex-rumble.html</a>).</p>
 
   <h2 class="section-title">How to play</h2>
   <p class="lede">Every dino flashes <b>red</b> while it winds up an attack. Step out of its line, then punish it.</p>
@@ -490,8 +490,10 @@ body {
           <tr><td>Claw</td><td>Left click or <kbd>F</kbd></td></tr>
           <tr><td>Bite</td><td>Right click or <kbd>Space</kbd></td></tr>
           <tr><td>Roar</td><td><kbd>R</kbd> or <kbd>Shift</kbd></td></tr>
+          <tr><td>Toggle 1st / 3rd person</td><td><kbd>V</kbd></td></tr>
           <tr><td>Pause and level editor</td><td><kbd>Esc</kbd> or <kbd>P</kbd></td></tr>
           <tr><td>Music on and off</td><td><kbd>M</kbd></td></tr>
+          <tr><td>Remap any key</td><td>Settings → Controls</td></tr>
         </tbody>
       </table>
     </div>
@@ -514,17 +516,17 @@ body {
     </div>
 
     <div class="card">
-      <h3>Phone and tablet</h3>
+      <h3>Editor &amp; view</h3>
       <table class="controls-table">
         <thead>
-          <tr><th>Action</th><th>Touch</th></tr>
+          <tr><th>Action</th><th>Key / input</th></tr>
         </thead>
         <tbody>
-          <tr><td>Walk</td><td>Drag anywhere on the left half. A stick appears under your thumb.</td></tr>
-          <tr><td>Look around</td><td>Drag on the right half, up and down too</td></tr>
-          <tr><td>Claw, bite, roar</td><td>The buttons at the bottom right</td></tr>
-          <tr><td>Pause and level editor</td><td>The <kbd>II</kbd> button, top left</td></tr>
-          <tr><td>Best view</td><td>Turn sideways, and tap <b>Full window</b> above</td></tr>
+          <tr><td>Switch grid / toolbar</td><td><kbd>Tab</kbd> (or <kbd>Y</kbd> on pad)</td></tr>
+          <tr><td>Paint / erase cell</td><td><kbd>Space</kbd> / <kbd>X</kbd> or mouse</td></tr>
+          <tr><td>Cycle brush</td><td><kbd>[</kbd> / <kbd>]</kbd> or <kbd>Q</kbd> / <kbd>E</kbd></td></tr>
+          <tr><td>Playtest floor</td><td><kbd>F5</kbd> (or <kbd>Start</kbd>)</td></tr>
+          <tr><td>Fullscreen</td><td><kbd>F11</kbd> or Settings</td></tr>
         </tbody>
       </table>
     </div>
@@ -595,7 +597,7 @@ body {
     <div class="card shot-card">
       <img src="media/biomes/biome-glassmere-lake.jpg" alt="A mosasaurus swimming straight at you across Glassmere Lake, seen from the surface of the water" loading="lazy">
       <div class="body"><h3>Glassmere Lake</h3>
-      <p>A ring of pines, grass that winds between the water, and mosasaurs circling in the deep. You can wade to the exit, but one egg sits out where only a swim will reach it.</p></div>
+      <p>Wide waters, circling mosasaurs, and a bone-locked exit gate. The horned Carnotaurus lurks along the far shore guarding the key.</p></div>
     </div>
     <div class="card shot-card">
       <img src="media/biomes/biome-bubbling-basalt.jpg" alt="A triceratops in the lava caves of Bubbling Basalt" loading="lazy">
@@ -622,6 +624,7 @@ body {
         <tr><th>Track</th><th>Mood</th><th>Plays on</th></tr>
       </thead>
       <tbody>
+        <tr><td>Apex Stomp</td><td>Title screen: upright bass, acoustic dobro, drums and horn melody</td><td>Startup &amp; menus</td></tr>
         <tr><td>Jungle Drums</td><td>Congas, clave and a marimba under the canopy, a wooden flute, birds overhead</td><td>Verdant Canopy</td></tr>
         <tr><td>Misty Ferns</td><td>Ambient: slow pads, a kalimba wandering in the echo, wind, crickets, something huge calling far off</td><td>Fernback Ruins and Glassmere Lake</td></tr>
         <tr><td>Bayou Haze</td><td>A slow swampy shuffle: upright bass, a dobro on the blues scale, bullfrogs and cicadas</td><td>Murky Bayou</td></tr>
@@ -647,7 +650,7 @@ body {
   </ul>
 
   <footer class="footer">
-    <p><strong>Rex Rumble</strong>: one HTML file, HTML5 Canvas and Web Audio.</p>
+    <p><strong>Rex Rumble</strong>: native Rust compiled to WebAssembly, HTML5 Canvas and Web Audio.</p>
     <p style="margin-top: 6px;">Open source on <a href="https://github.com/richdurham/dino_doom" target="_blank" rel="noopener">GitHub</a> under the MIT License. Roar adapted from <a href="https://freesound.org/people/BESTROFLMAN/sounds/212433/" target="_blank" rel="noopener">BESTROFLMAN on FreeSound</a> (CC BY 3.0). Fredoka font under the SIL Open Font License.</p>
   </footer>
 
@@ -679,15 +682,19 @@ function toggleFullWindow() {
   }
 }
 
-// The game posts this when its level editor opens or closes (see tellHostEditor()).
+// The game posts this when its level editor opens/closes or toggles fullscreen.
 window.addEventListener('message', function (e) {
   const d = e.data;
-  if (!d || d.rexRumble !== 'editor') return;
+  if (!d) return;
   const frame = document.getElementById('gameFrame');
   const container = document.getElementById('gameContainer');
   if (!frame || !container || e.source !== frame.contentWindow) return;   // only our own game frame
-  container.classList.toggle('editor-open', !!d.open);
-  try { frame.contentWindow.dispatchEvent(new Event('resize')); } catch (err) {}
+  if (d.rexRumble === 'editor') {
+    container.classList.toggle('editor-open', !!d.open);
+    try { frame.contentWindow.dispatchEvent(new Event('resize')); } catch (err) {}
+  } else if (d.rexRumble === 'fullscreen') {
+    requestBrowserFullscreen();
+  }
 });
 
 function requestBrowserFullscreen() {
@@ -705,14 +712,8 @@ function requestBrowserFullscreen() {
   }
 }
 
-// Touch devices: show touch instructions, and hide the Fullscreen button where the browser can't do element
-// fullscreen (iPhone). "Full Window" always works.
+// Hide the Fullscreen button where the browser can't do element fullscreen (iPhone).
 (function () {
-  const coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches;
-  if (coarse) {
-    document.getElementById('gameHint').innerHTML =
-      '<span>Drag the left side to walk, the right side to look. Tap <b>Full window</b> for the biggest view, and turn sideways.</span>';
-  }
   const c = document.getElementById('gameContainer');
   if (!c.requestFullscreen && !c.webkitRequestFullscreen) document.getElementById('fullscreenBtn').style.display = 'none';
 })();

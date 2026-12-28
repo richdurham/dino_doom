@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rex Rumble</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #070f0b;
+  color: #e2e8f0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#wrap {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+#game {
+  width: 100vw;
+  height: 56.25vw;
+  max-height: 100vh;
+  max-width: 177.7778vh;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  display: block;
+  background: #070f0b;
+  outline: none;
+  cursor: default;
+}
+#loading {
+  position: fixed;
+  inset: 0;
+  background: #070f0b;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  z-index: 10;
+  transition: opacity 0.2s ease;
+}
+#loading.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+#loading h1 {
+  font-size: 1.8rem;
+  color: #f4be38;
+  letter-spacing: 0.02em;
+}
+#loading p {
+  font-size: 0.95rem;
+  color: #94a3b8;
+}
+#err {
+  color: #f87171;
+  max-width: 480px;
+  text-align: center;
+  font-size: 0.9rem;
+}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="960" height="540" tabindex="0"></canvas>
+</div>
+<div id="loading">
+  <h1>Rex Rumble</h1>
+  <p id="status">Loading Rust / WebAssembly engine…</p>
+  <p id="err"></p>
+</div>
+<script>
+(() => {
+  'use strict';
+
+  const UW = 960;
+  const UH = 540;
+  const SETTINGS_KEY = 'rex_rumble_settings_v1';
+  const LEVELS_KEY = 'rex_rumble_custom_levels_v1';
+
+  const FLAG_WANT_LOCK = 1 << 0;
+  const FLAG_TOGGLE_FULLSCREEN = 1 << 1;
+  const FLAG_EXPORT_JSON = 1 << 2;
+  const FLAG_IMPORT_JSON = 1 << 3;
+  const FLAG_SETTINGS_DIRTY = 1 << 4;
+  const FLAG_LEVELS_DIRTY = 1 << 5;
+  const FLAG_RUMBLE = 1 << 6;
+  const FLAG_OPEN_URL = 1 << 7;
+  const FLAG_TEXT_INPUT = 1 << 8;
+
+  const CODE_MAP = {
+    Space: 'Space',
+    Enter: 'Return',
+    NumpadEnter: 'Return',
+    Escape: 'Escape',
+    Tab: 'Tab',
+    Backspace: 'Backspace',
+    Delete: 'Delete',
+    Insert: 'Insert',
+    Home: 'Home',
+    End: 'End',
+    PageUp: 'PageUp',
+    PageDown: 'PageDown',
+    ArrowUp: 'Up',
+    ArrowDown: 'Down',
+    ArrowLeft: 'Left',
+    ArrowRight: 'Right',
+    ShiftLeft: 'LShift',
+    ShiftRight: 'RShift',
+    ControlLeft: 'LCtrl',
+    ControlRight: 'RCtrl',
+    AltLeft: 'LAlt',
+    AltRight: 'RAlt',
+    Minus: 'Minus',
+    Equal: 'Equals',
+    BracketLeft: 'LeftBracket',
+    BracketRight: 'RightBracket',
+    Backslash: 'Backslash',
+    Semicolon: 'Semicolon',
+    Quote: 'Quote',
+    Comma: 'Comma',
+    Period: 'Period',
+    Slash: 'Slash',
+    Backquote: 'Backquote',
+  };
+
+  function mapKeyCode(code) {
+    if (code.startsWith('Key') && code.length === 4) return code[3];
+    if (code.startsWith('Digit') && code.length === 6) return code[5];
+    if (code.startsWith('F') && /^F([1-9]|1[0-2])$/.test(code)) return code;
+    return CODE_MAP[code] || '';
+  }
+
+  function shouldPreventDefault(keyName) {
+    return (
+      keyName === 'Space' ||
+      keyName === 'Tab' ||
+      keyName === 'Up' ||
+      keyName === 'Down' ||
+      keyName === 'Left' ||
+      keyName === 'Right' ||
+      keyName === 'PageUp' ||
+      keyName === 'PageDown' ||
+      keyName === 'Home' ||
+      keyName === 'End' ||
+      keyName === 'Backspace' ||
+      keyName === 'F5' ||
+      keyName === 'F11'
+    );
+  }
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const loadingEl = document.getElementById('loading');
+  const statusEl = document.getElementById('status');
+  const errEl = document.getElementById('err');
+
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+
+  let wasm = null;
+  let imgData = ctx.createImageData(UW, UH);
+  let lastFrameBuf = null;
+  let textInputActive = false;
+  let wantsLock = false;
+  let hadPointerLock = false;
+  let lastT = performance.now();
+
+  // Audio state
+  let audioCtx = null;
+  let audioNode = null;
+  let audioInitStarted = false;
+  let workletReady = false;
+  let workletBuffered = 0;
+
+  // Gamepad state
+  let padSeen = false;
+
+  function withString(str, fn) {
+    const bytes = encoder.encode(str || '');
+    if (bytes.length === 0) {
+      fn(0, 0);
+      return;
+    }
+    const ptr = wasm.rex_alloc(bytes.length);
+    new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
+    try {
+      fn(ptr, bytes.length);
+    } finally {
+      wasm.rex_dealloc(ptr, bytes.length);
+    }
+  }
+
+  function readWasmString(ptr, len) {
+    if (!ptr || len === 0) return '';
+    return decoder.decode(new Uint8Array(wasm.memory.buffer, ptr, len));
+  }
+
+  function toUiCoords(clientX, clientY) {
+    const r = canvas.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return [0, 0];
+    const ux = Math.floor(((clientX - r.left) / r.width) * UW);
+    const uy = Math.floor(((clientY - r.top) / r.height) * UH);
+    return [ux, uy];
+  }
+
+  function isLocked() {
+    return document.pointerLockElement === canvas;
+  }
+
+  function tryRequestPointerLock() {
+    if (isLocked() || !canvas.requestPointerLock) return;
+    try {
+      const p = canvas.requestPointerLock();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (_) {}
+  }
+
+  function releasePointerLock() {
+    if (isLocked() && document.exitPointerLock) {
+      try { document.exitPointerLock(); } catch (_) {}
+    }
+  }
+
+  function syncFullscreen() {
+    const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    if (wasm) wasm.rex_set_fullscreen(fs ? 1 : 0);
+  }
+
+  function toggleFullscreen() {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ rexRumble: 'fullscreen' }, '*');
+      return;
+    }
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+      const req = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
+      if (req) req.call(document.documentElement);
+    } else {
+      const ex = document.exitFullscreen || document.webkitExitFullscreen;
+      if (ex) ex.call(document);
+    }
+  }
+
+  function pumpAudioChunks(targetFrames) {
+    if (!wasm || !workletReady || !audioNode || !audioCtx || audioCtx.state !== 'running') return;
+    while (workletBuffered < targetFrames) {
+      const chunkFrames = 1024;
+      const samples = wasm.rex_render_audio(chunkFrames);
+      if (samples === 0) break;
+      const ptr = wasm.rex_audio_ptr();
+      const copy = new Float32Array(samples);
+      copy.set(new Float32Array(wasm.memory.buffer, ptr, samples));
+      audioNode.port.postMessage({ pcm: copy.buffer }, [copy.buffer]);
+      workletBuffered += chunkFrames;
+    }
+  }
+
+  function initAudio() {
+    if (!wasm) return;
+    if (audioCtx) {
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      return;
+    }
+    if (audioInitStarted) return;
+    audioInitStarted = true;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+
+    try {
+      audioCtx = new AC({ sampleRate: 44100 });
+    } catch (_) {
+      try {
+        audioCtx = new AC();
+      } catch (__) {
+        return;
+      }
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+
+    if (audioCtx.audioWorklet && audioCtx.audioWorklet.addModule) {
+      audioCtx.audioWorklet.addModule('audio-worklet.js').then(() => {
+        const node = new AudioWorkletNode(audioCtx, 'rex-audio-processor', {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [2],
+        });
+        node.port.onmessage = (ev) => {
+          if (ev.data && typeof ev.data.buffered === 'number') {
+            workletBuffered = ev.data.buffered;
+            pumpAudioChunks(4096);
+          }
+        };
+        node.connect(audioCtx.destination);
+        audioNode = node;
+        workletReady = true;
+        workletBuffered = 0;
+        pumpAudioChunks(4096);
+      }).catch(() => {
+        setupScriptProcessorFallback();
+      });
+    } else {
+      setupScriptProcessorFallback();
+    }
+  }
+
+  function setupScriptProcessorFallback() {
+    if (!audioCtx || !audioCtx.createScriptProcessor) return;
+    const bufSize = 1024;
+    const node = audioCtx.createScriptProcessor(bufSize, 0, 2);
+    node.onaudioprocess = (ev) => {
+      const outL = ev.outputBuffer.getChannelData(0);
+      const outR = ev.outputBuffer.getChannelData(1);
+      if (!wasm || document.hidden) {
+        outL.fill(0);
+        outR.fill(0);
+        return;
+      }
+      const frames = outL.length;
+      const samples = wasm.rex_render_audio(frames);
+      if (samples < frames * 2) {
+        outL.fill(0);
+        outR.fill(0);
+        return;
+      }
+      const ptr = wasm.rex_audio_ptr();
+      const src = new Float32Array(wasm.memory.buffer, ptr, frames * 2);
+      for (let i = 0; i < frames; i++) {
+        outL[i] = src[i * 2];
+        outR[i] = src[i * 2 + 1];
+      }
+    };
+    node.connect(audioCtx.destination);
+    audioNode = node;
+  }
+
+  function triggerDownload(filename, text) {
+    const blob = new Blob([text], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function handleExportJson() {
+    const json = readWasmString(wasm.rex_export_ptr(), wasm.rex_export_len());
+    if (!json) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(json);
+      }
+    } catch (_) {}
+    let safeName = 'rex_floor';
+    try {
+      const parsed = JSON.parse(json);
+      if (parsed && parsed.name) {
+        safeName = String(parsed.name).replace(/[^a-zA-Z0-9_-]+/g, '_');
+      }
+    } catch (_) {}
+    triggerDownload(safeName + '.json', json);
+  }
+
+  async function handleImportJson() {
+    let raw = '';
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        raw = await navigator.clipboard.readText();
+      }
+    } catch (_) {}
+    if (!raw || !raw.trim()) {
+      raw = window.prompt('Paste level JSON (or 24x24 grid):') || '';
+    }
+    if (raw.trim()) {
+      withString(raw, (p, n) => wasm.rex_import_editor(p, n));
+    }
+  }
+
+  function pollGamepad() {
+    if (!wasm || !navigator.getGamepads) return;
+    const pads = navigator.getGamepads();
+    let pad = null;
+    for (let i = 0; i < pads.length; i++) {
+      if (pads[i] && pads[i].connected) { pad = pads[i]; break; }
+    }
+    if (!pad) {
+      if (padSeen) {
+        padSeen = false;
+        wasm.rex_on_gamepad(0, 0, 0, 0, 0, 0, 0, 0);
+      }
+      return;
+    }
+    padSeen = true;
+    const ax = pad.axes || [];
+    const btn = pad.buttons || [];
+    let mask = 0;
+    for (let i = 0; i < Math.min(16, btn.length); i++) {
+      if (btn[i] && (btn[i].pressed || btn[i].value > 0.5)) {
+        mask |= (1 << i);
+      }
+    }
+    if (mask !== 0) initAudio();
+    const lt = btn[6] ? btn[6].value : 0;
+    const rt = btn[7] ? btn[7].value : 0;
+    wasm.rex_on_gamepad(
+      1,
+      ax[0] || 0, ax[1] || 0,
+      ax[2] || 0, ax[3] || 0,
+      lt, rt,
+      mask >>> 0
+    );
+  }
+
+  function rumbleGamepad(weak, strong, ms) {
+    if (!navigator.getGamepads) return;
+    const pads = navigator.getGamepads();
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i];
+      if (p && p.connected && p.vibrationActuator && p.vibrationActuator.playEffect) {
+        p.vibrationActuator.playEffect('dual-rumble', {
+          startDelay: 0,
+          duration: ms,
+          weakMagnitude: Math.max(0, Math.min(1, weak)),
+          strongMagnitude: Math.max(0, Math.min(1, strong)),
+        }).catch(() => {});
+        break;
+      }
+    }
+  }
+
+  function handleFlags(flags) {
+    wantsLock = (flags & FLAG_WANT_LOCK) !== 0;
+    textInputActive = (flags & FLAG_TEXT_INPUT) !== 0;
+    if (!wantsLock && isLocked()) {
+      releasePointerLock();
+    }
+    if (flags & FLAG_TOGGLE_FULLSCREEN) {
+      toggleFullscreen();
+    }
+    if (flags & FLAG_EXPORT_JSON) {
+      handleExportJson();
+    }
+    if (flags & FLAG_IMPORT_JSON) {
+      handleImportJson();
+    }
+    if (flags & FLAG_SETTINGS_DIRTY) {
+      const s = readWasmString(wasm.rex_settings_ptr(), wasm.rex_settings_len());
+      try { localStorage.setItem(SETTINGS_KEY, s); } catch (_) {}
+    }
+    if (flags & FLAG_LEVELS_DIRTY) {
+      const l = readWasmString(wasm.rex_custom_levels_ptr(), wasm.rex_custom_levels_len());
+      try {
+        if (l) localStorage.setItem(LEVELS_KEY, l);
+        else localStorage.removeItem(LEVELS_KEY);
+      } catch (_) {}
+    }
+    if (flags & FLAG_RUMBLE) {
+      rumbleGamepad(wasm.rex_rumble_weak(), wasm.rex_rumble_strong(), wasm.rex_rumble_ms());
+    }
+    if (flags & FLAG_OPEN_URL) {
+      const url = readWasmString(wasm.rex_open_url_ptr(), wasm.rex_open_url_len());
+      if (url && /^https?:\/\//.test(url)) {
+        window.open(url, '_blank', 'noopener');
+      }
+    }
+  }
+
+  function blitFrame() {
+    const ptr = wasm.rex_frame_ptr();
+    const len = wasm.rex_frame_len();
+    if (!ptr || len !== UW * UH * 4) return;
+    if (lastFrameBuf !== wasm.memory.buffer || imgData.data.length !== len) {
+      lastFrameBuf = wasm.memory.buffer;
+      imgData = ctx.createImageData(UW, UH);
+    }
+    imgData.data.set(new Uint8Array(wasm.memory.buffer, ptr, len));
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.05, Math.max(0, (now - lastT) / 1000));
+    lastT = now;
+    if (wasm && !document.hidden) {
+      pollGamepad();
+      const flags = wasm.rex_tick(dt);
+      handleFlags(flags);
+      blitFrame();
+      pumpAudioChunks(3072);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // Event wiring
+  window.addEventListener('keydown', (e) => {
+    if (!wasm) return;
+    initAudio();
+    const keyName = mapKeyCode(e.code);
+    if (keyName && shouldPreventDefault(keyName)) {
+      if (!(textInputActive && keyName === 'Space')) {
+        e.preventDefault();
+      }
+    }
+    if (textInputActive && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
+      withString(e.key, (p, n) => wasm.rex_on_text(p, n));
+      return;
+    }
+    if (keyName) {
+      withString(keyName, (p, n) => wasm.rex_on_key(p, n, 1, e.shiftKey ? 1 : 0, e.repeat ? 1 : 0));
+    }
+    if (wasm.rex_wants_lock()) {
+      tryRequestPointerLock();
+    }
+  }, { passive: false });
+
+  window.addEventListener('keyup', (e) => {
+    if (!wasm) return;
+    const keyName = mapKeyCode(e.code);
+    if (keyName) {
+      withString(keyName, (p, n) => wasm.rex_on_key(p, n, 0, e.shiftKey ? 1 : 0, 0));
+    }
+  });
+
+  canvas.addEventListener('mousedown', (e) => {
+    if (!wasm) return;
+    e.preventDefault();
+    canvas.focus();
+    initAudio();
+    const [ux, uy] = toUiCoords(e.clientX, e.clientY);
+    const wasWantLock = wasm.rex_wants_lock() !== 0;
+    wasm.rex_on_mouse_button(e.button, 1, ux, uy);
+    if (wasWantLock || wasm.rex_wants_lock() !== 0) {
+      tryRequestPointerLock();
+    }
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (!wasm) return;
+    const [ux, uy] = toUiCoords(e.clientX, e.clientY);
+    wasm.rex_on_mouse_button(e.button, 0, ux, uy);
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!wasm) return;
+    const [ux, uy] = toUiCoords(e.clientX, e.clientY);
+    wasm.rex_on_mouse_move(ux, uy, e.movementX || 0, e.movementY || 0, isLocked() ? 1 : 0);
+  });
+
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  document.addEventListener('pointerlockchange', () => {
+    if (!wasm) return;
+    if (isLocked()) {
+      hadPointerLock = true;
+    } else if (hadPointerLock) {
+      hadPointerLock = false;
+      wasm.rex_on_pointer_lock_lost();
+    }
+  });
+
+  window.addEventListener('blur', () => {
+    if (wasm) wasm.rex_on_blur();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (wasm) wasm.rex_on_blur();
+      if (audioCtx && audioCtx.state === 'running') {
+        audioCtx.suspend().catch(() => {});
+      }
+    } else if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+  });
+
+  document.addEventListener('fullscreenchange', syncFullscreen);
+  document.addEventListener('webkitfullscreenchange', syncFullscreen);
+
+  async function boot() {
+    try {
+      let mod;
+      if (WebAssembly.instantiateStreaming) {
+        try {
+          mod = await WebAssembly.instantiateStreaming(fetch('rex_rumble.wasm'), {});
+        } catch (_) {
+          const resp = await fetch('rex_rumble.wasm');
+          const buf = await resp.arrayBuffer();
+          mod = await WebAssembly.instantiate(buf, {});
+        }
+      } else {
+        const resp = await fetch('rex_rumble.wasm');
+        const buf = await resp.arrayBuffer();
+        mod = await WebAssembly.instantiate(buf, {});
+      }
+      wasm = mod.instance.exports;
+      if (!wasm.rex_init()) {
+        throw new Error('rex_init() returned 0');
+      }
+      try {
+        const savedSet = localStorage.getItem(SETTINGS_KEY);
+        if (savedSet) withString(savedSet, (p, n) => wasm.rex_load_settings(p, n));
+        const savedLvl = localStorage.getItem(LEVELS_KEY);
+        if (savedLvl) withString(savedLvl, (p, n) => wasm.rex_load_custom_levels(p, n));
+      } catch (_) {}
+
+      const flags = wasm.rex_tick(0);
+      handleFlags(flags);
+      blitFrame();
+      loadingEl.classList.add('hidden');
+      setTimeout(() => loadingEl.remove(), 250);
+      lastT = performance.now();
+      requestAnimationFrame(frame);
+    } catch (e) {
+      statusEl.textContent = 'Failed to start Rex Rumble';
+      errEl.textContent = String(e && e.message ? e.message : e);
+      console.error(e);
+    }
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>

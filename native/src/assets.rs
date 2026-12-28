@@ -8,8 +8,6 @@ use crate::constants::{rgba, SHADES};
 include!(concat!(env!("OUT_DIR"), "/embedded_assets.rs"));
 
 pub const EMBEDDED_FONT_WOFF2: &[u8] = include_bytes!("../../fonts/Fredoka.woff2");
-pub const EMBEDDED_ROAR_MP3: &[u8] =
-    include_bytes!("../../sounds/212433__bestroflman__large-dinosaur-roar.mp3");
 pub const EMBEDDED_APP_ICON_PNG: &[u8] = include_bytes!("../packaging/icon.png");
 
 #[derive(Debug, Clone)]
@@ -311,30 +309,15 @@ pub fn load_fredoka_font() -> Result<fontdue::Font, String> {
         .map_err(|e| format!("fontdue parse failed: {e}"))
 }
 
-/// Decode the embedded roar MP3 into interleaved mono/stereo f32 PCM samples + sample rate.
+/// Return the pre-decoded roar PCM (mono f32 samples + sample rate) baked at build time.
 pub fn decode_roar_mp3() -> Result<(Vec<f32>, u32), String> {
-    let mut decoder = rmp3::Decoder::new(EMBEDDED_ROAR_MP3);
-    let mut out = Vec::new();
-    let mut sr = 44100u32;
-    while let Some(frame) = decoder.next() {
-        if let rmp3::Frame::Audio(audio) = frame {
-            sr = audio.sample_rate();
-            let ch = audio.channels() as usize;
-            let samples = audio.samples();
-            if ch == 1 {
-                for &s in samples {
-                    out.push(s as f32 / 32768.0);
-                }
-            } else {
-                for chunk in samples.chunks_exact(ch) {
-                    let sum: f32 = chunk.iter().map(|&s| s as f32 / 32768.0).sum();
-                    out.push(sum / ch as f32);
-                }
-            }
-        }
+    let mut out = Vec::with_capacity(EMBEDDED_ROAR_PCM_I16_LE.len() / 2);
+    for chunk in EMBEDDED_ROAR_PCM_I16_LE.chunks_exact(2) {
+        let s = i16::from_le_bytes([chunk[0], chunk[1]]);
+        out.push(s as f32 / 32768.0);
     }
     if out.is_empty() {
-        return Err("roar MP3 decoded to 0 samples".to_string());
+        return Err("roar PCM decoded to 0 samples".to_string());
     }
-    Ok((out, sr))
+    Ok((out, EMBEDDED_ROAR_SR))
 }

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT_DIR"
+
+cargo rustc --release --target wasm32-unknown-unknown --lib --manifest-path native/Cargo.toml --crate-type=cdylib
+
+rm -rf _site
+mkdir -p _site
+cp index.html _site/
+cp web/play.html web/audio-worklet.js _site/
+cp native/target/wasm32-unknown-unknown/release/rex_rumble.wasm _site/
+cp -R media _site/
+
+echo "Built _site/"
+ls -lh _site/rex_rumble.wasm
