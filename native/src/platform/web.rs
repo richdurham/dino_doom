@@ -582,6 +582,11 @@ impl WebApp {
                 self.open_url_buf = url.to_string();
                 self.pending_flags |= FLAG_OPEN_URL;
             }
+            UiAction::OpenUpdate
+            | UiAction::CheckUpdates
+            | UiAction::InstallUpdate
+            | UiAction::OpenReleasePage
+            | UiAction::ToggleCheckUpdates => {}
             UiAction::Quit => {}
         }
     }

@@ -305,6 +305,7 @@ fn menu_step_dir(
     ms: &mut MenuState,
     ed: &mut EditorState,
     window: &mut sdl2::video::Window,
+    updater: &crate::updater::UpdaterHandle,
     dir: i8,
 ) {
     match dir {
@@ -334,7 +335,7 @@ fn menu_step_dir(
                 None
             };
             if let Some(a) = adjusted {
-                apply_menu_action(gs, ms, ed, window, a);
+                apply_menu_action(gs, ms, ed, window, updater, a);
             } else {
                 let prev = ms.focus;
                 ms.focus = crate::ui::menus::spatial_menu_move(&ms.widgets, ms.focus, dir);
@@ -450,6 +451,7 @@ fn apply_menu_action(
     ms: &mut MenuState,
     ed: &mut EditorState,
     window: &mut sdl2::video::Window,
+    updater: &crate::updater::UpdaterHandle,
     action: UiAction,
 ) {
     match &action {
@@ -523,6 +525,34 @@ fn apply_menu_action(
             ms.rebinding = None;
             gs.mode = GameMode::Credits;
             ms.focus = 0;
+        }
+        UiAction::OpenUpdate => {
+            ms.back_stack.push(gs.mode);
+            ms.rebinding = None;
+            gs.mode = GameMode::Update;
+            ms.focus = 0;
+            if matches!(gs.update_status, crate::updater::UpdateStatus::Idle) {
+                updater.check(false);
+            }
+        }
+        UiAction::CheckUpdates => {
+            updater.check(false);
+        }
+        UiAction::InstallUpdate => {
+            if let crate::updater::UpdateStatus::Available(info) = gs.update_status.clone() {
+                updater.install(info);
+            }
+        }
+        UiAction::OpenReleasePage => {
+            let url = match &gs.update_status {
+                crate::updater::UpdateStatus::Available(info) => info.html_url.as_str(),
+                _ => crate::updater::RELEASES_PAGE_URL,
+            };
+            open_url(url);
+        }
+        UiAction::ToggleCheckUpdates => {
+            gs.set.check_updates = !gs.set.check_updates;
+            gs.save_set();
         }
         UiAction::Back => {
             gs.save_set();
@@ -723,6 +753,12 @@ pub fn run_app() -> Result<(), String> {
     let mut ed_dir: i8 = 0;
     let mut ed_repeat: f32 = 0.0;
 
+    crate::updater::cleanup_old_artifacts();
+    let updater = crate::updater::UpdaterHandle::new();
+    if gs.set.check_updates {
+        updater.check(true);
+    }
+
     video.text_input().stop();
     sdl.mouse().set_relative_mouse_mode(false);
     sdl.mouse().show_cursor(true);
@@ -801,7 +837,7 @@ pub fn run_app() -> Result<(), String> {
                     gs.pad_on = true;
                     gs.pad_seen = true;
                     match gs.mode {
-                        GameMode::Press => apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), UiAction::PressStart),
+                        GameMode::Press => apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, UiAction::PressStart),
                         GameMode::Play => match button {
                             Button::A | Button::LeftShoulder => crate::combat::attack(&mut gs, AttackKind::Bite),
                             Button::X | Button::RightShoulder => crate::combat::attack(&mut gs, AttackKind::Claw),
@@ -891,28 +927,36 @@ pub fn run_app() -> Result<(), String> {
                             }
                         }
                         _ => match button {
-                            Button::DPadUp => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), 1),
-                            Button::DPadDown => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), 2),
-                            Button::DPadLeft => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), 3),
-                            Button::DPadRight => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), 4),
+                            Button::DPadUp => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, 1),
+                            Button::DPadDown => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, 2),
+                            Button::DPadLeft => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, 3),
+                            Button::DPadRight => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, 4),
                             Button::A | Button::Start => {
                                 if !dismiss_blocked {
                                     if gs.mode == GameMode::Clear && !gs.clear_tally.done {
                                         gs.skip_clear_tally();
                                     } else if let Some(w) = ms.widgets.get(ms.focus).cloned() {
                                         if !w.is_slider {
-                                            apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), w.action);
+                                            apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, w.action);
                                         }
                                     }
                                 }
                             }
                             Button::B => {
+                                let update_busy = gs.mode == GameMode::Update
+                                    && matches!(
+                                        gs.update_status,
+                                        crate::updater::UpdateStatus::Downloading { .. }
+                                            | crate::updater::UpdateStatus::ReadyToRestart { .. }
+                                    );
                                 if gs.mode == GameMode::Controls && ms.rebinding.is_some() {
                                     ms.rebinding = None;
-                                } else if matches!(gs.mode, GameMode::Settings | GameMode::Controls | GameMode::Credits) {
-                                    apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), UiAction::Back);
+                                } else if !update_busy
+                                    && matches!(gs.mode, GameMode::Settings | GameMode::Controls | GameMode::Credits | GameMode::Update)
+                                {
+                                    apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, UiAction::Back);
                                 } else if gs.mode == GameMode::Paused {
-                                    apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), UiAction::Resume);
+                                    apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, UiAction::Resume);
                                 }
                             }
                             Button::Back => gs.toggle_music(),
@@ -945,7 +989,7 @@ pub fn run_app() -> Result<(), String> {
                         break 'running;
                     }
                     if !repeat && (kc == Keycode::F11 || (alt && kc == Keycode::Return) || (cmd && ctrl && kc == Keycode::F)) {
-                        apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), UiAction::ToggleFullscreen);
+                        apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, UiAction::ToggleFullscreen);
                         continue;
                     }
 
@@ -978,7 +1022,7 @@ pub fn run_app() -> Result<(), String> {
 
                     if gs.mode == GameMode::Press {
                         if !repeat {
-                            apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), UiAction::PressStart);
+                            apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, UiAction::PressStart);
                         }
                         continue;
                     }
@@ -1001,8 +1045,16 @@ pub fn run_app() -> Result<(), String> {
                                 gs.push_sfx(crate::events::SfxKind::UiBack);
                                 ed.close(&mut gs);
                             }
-                        } else if matches!(gs.mode, GameMode::Settings | GameMode::Controls | GameMode::Credits) {
-                            apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), UiAction::Back);
+                        } else if matches!(gs.mode, GameMode::Settings | GameMode::Controls | GameMode::Credits | GameMode::Update) {
+                            let update_busy = gs.mode == GameMode::Update
+                                && matches!(
+                                    gs.update_status,
+                                    crate::updater::UpdateStatus::Downloading { .. }
+                                        | crate::updater::UpdateStatus::ReadyToRestart { .. }
+                                );
+                            if !update_busy {
+                                apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, UiAction::Back);
+                            }
                         } else if gs.mode == GameMode::Play {
                             gs.mode = GameMode::Paused;
                             ms.focus = 0;
@@ -1108,8 +1160,16 @@ pub fn run_app() -> Result<(), String> {
                         }
                     } else if gs.mode != GameMode::Editor {
                         if key_matches(&gs, BindAction::Pause, kc) {
-                            if matches!(gs.mode, GameMode::Settings | GameMode::Controls | GameMode::Credits) {
-                                apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), UiAction::Back);
+                            if matches!(gs.mode, GameMode::Settings | GameMode::Controls | GameMode::Credits | GameMode::Update) {
+                                let update_busy = gs.mode == GameMode::Update
+                                    && matches!(
+                                        gs.update_status,
+                                        crate::updater::UpdateStatus::Downloading { .. }
+                                            | crate::updater::UpdateStatus::ReadyToRestart { .. }
+                                    );
+                                if !update_busy {
+                                    apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, UiAction::Back);
+                                }
                             } else if gs.mode == GameMode::Paused {
                                 gs.mode = GameMode::Play;
                             }
@@ -1117,8 +1177,8 @@ pub fn run_app() -> Result<(), String> {
                             gs.toggle_music();
                         } else {
                             match kc {
-                                Keycode::Up | Keycode::W => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), 1),
-                                Keycode::Down | Keycode::S => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), 2),
+                                Keycode::Up | Keycode::W => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, 1),
+                                Keycode::Down | Keycode::S => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, 2),
                                 Keycode::Tab => {
                                     if !ms.widgets.is_empty() {
                                         let len = ms.widgets.len();
@@ -1134,15 +1194,15 @@ pub fn run_app() -> Result<(), String> {
                                         }
                                     }
                                 }
-                                Keycode::Left | Keycode::A => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), 3),
-                                Keycode::Right | Keycode::D => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), 4),
+                                Keycode::Left | Keycode::A => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, 3),
+                                Keycode::Right | Keycode::D => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, 4),
                                 Keycode::Return | Keycode::Space => {
                                     if !dismiss_blocked {
                                         if gs.mode == GameMode::Clear && !gs.clear_tally.done {
                                             gs.skip_clear_tally();
                                         } else if let Some(w) = ms.widgets.get(ms.focus).cloned() {
                                             if !w.is_slider {
-                                                apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), w.action);
+                                                apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, w.action);
                                             }
                                         }
                                     }
@@ -1257,7 +1317,7 @@ pub fn run_app() -> Result<(), String> {
                                         if !matches!(w.action, UiAction::StartRebind(_)) {
                                             ms.rebinding = None;
                                         }
-                                        apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), w.action);
+                                        apply_menu_action(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, w.action);
                                     }
                                 } else {
                                     ms.rebinding = None;
@@ -1446,13 +1506,13 @@ pub fn run_app() -> Result<(), String> {
                 pad_menu_dir = stick_menu_dir;
                 pad_menu_repeat = 0.40;
                 if pad_menu_dir != 0 {
-                    menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), pad_menu_dir);
+                    menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, pad_menu_dir);
                 }
             } else if pad_menu_dir != 0 {
                 pad_menu_repeat -= dt;
                 if pad_menu_repeat <= 0.0 {
                     pad_menu_repeat = 0.12;
-                    menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), pad_menu_dir);
+                    menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), &updater, pad_menu_dir);
                 }
             }
         } else {
@@ -1463,6 +1523,11 @@ pub fn run_app() -> Result<(), String> {
         if gs.mode != last_mode {
             frozen = false;
             last_mode = gs.mode;
+        }
+
+        gs.update_status = updater.status();
+        if matches!(gs.update_status, crate::updater::UpdateStatus::ReadyToRestart { .. }) {
+            gs.should_quit = true;
         }
 
         if gs.mode == GameMode::Play {
@@ -1523,6 +1588,7 @@ pub fn run_app() -> Result<(), String> {
                     | GameMode::Settings
                     | GameMode::Controls
                     | GameMode::Credits
+                    | GameMode::Update
                     | GameMode::ConfirmNew
             ) {
                 title_bg.update(dt);

@@ -10,5 +10,6 @@ pub mod platform;
 pub mod render;
 pub mod storage;
 pub mod ui;
+pub mod updater;
 pub mod validation;
 pub mod world;

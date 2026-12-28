@@ -119,8 +119,29 @@ jobs:
           name: rex-rumble-${{ matrix.target_name }}
           path: native/rex-rumble-${{ matrix.target_name }}.${{ matrix.archive }}
 
-      - name: Attach to Release (on tags)
-        if: startsWith(github.ref, 'refs/tags/v')
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-and-test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        run: |
+          ls -la
+          sha256sum rex-rumble-*.tar.gz rex-rumble-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
-          files: native/rex-rumble-${{ matrix.target_name }}.${{ matrix.archive }}
+          files: release-assets/*
+          generate_release_notes: true

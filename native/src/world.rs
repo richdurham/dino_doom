@@ -22,6 +22,7 @@ pub enum GameMode {
     Settings,
     Controls,
     Credits,
+    Update,
     Clear,
     Dead,
     Editor,
@@ -1259,6 +1260,7 @@ pub struct GameState {
     pub should_quit: bool,
     pub pending_mode: Option<GameMode>,
     pub music_hush_req: bool,
+    pub update_status: crate::updater::UpdateStatus,
 }
 
 impl GameState {
@@ -1302,6 +1304,7 @@ impl GameState {
             should_quit: false,
             pending_mode: None,
             music_hush_req: false,
+            update_status: crate::updater::UpdateStatus::Idle,
         }
     }
 

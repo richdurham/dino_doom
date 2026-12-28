@@ -33,6 +33,10 @@ pub enum UiAction {
     StartRebind(BindAction),
     ResetBindings,
     OpenCredits,
+    OpenUpdate,
+    CheckUpdates,
+    InstallUpdate,
+    OpenReleasePage,
     Back,
     Resume,
     RestartFloor,
@@ -41,6 +45,7 @@ pub enum UiAction {
     ToggleInvert,
     ToggleRumble,
     ToggleFullscreen,
+    ToggleCheckUpdates,
     AdjustLook(f32),
     AdjustStick(f32),
     AdjustMusicVol(f32),
@@ -370,7 +375,35 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 96.0,
             );
 
-            if gs.set.best > 0 {
+            let update_avail = if cfg!(not(target_arch = "wasm32")) {
+                match gs.update_status {
+                    crate::updater::UpdateStatus::Available(ref info) => Some(info.tag.clone()),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(tag) = update_avail {
+                let upd_lbl = format!("Update {tag} available!");
+                let uw = (fonts.measure(&upd_lbl, 16).ceil() as i32 + 36).max(220);
+                if gs.set.best > 0 {
+                    let best_txt = format!("BEST: {}", gs.set.best);
+                    let bw = fonts.measure(&best_txt, 16).ceil() as i32 + 28;
+                    let total = bw + 12 + uw;
+                    let bx = (UW as i32 - total) / 2;
+                    c.fill_pixel_bevel_rect(bx, 254, bw, 30, rgba(16, 36, 27, 224), STONE_HI, STONE_LO, BONE_TRIM);
+                    c.draw_text(fonts, &best_txt, (bx + bw / 2) as f32, 269.0, 16, EGG, TextAlign::Center, 1.0);
+                    let ur = Rect::new(bx + bw + 12, 250, uw, 36);
+                    let idx = ms.widgets.len();
+                    draw_button(c, fonts, ur, &upd_lbl, false, true, ms.focus == idx, ms.time);
+                    ms.widgets.push(UiWidget { rect: ur, action: UiAction::OpenUpdate, is_slider: false });
+                } else {
+                    let ur = Rect::new((UW as i32 - uw) / 2, 250, uw, 36);
+                    let idx = ms.widgets.len();
+                    draw_button(c, fonts, ur, &upd_lbl, false, true, ms.focus == idx, ms.time);
+                    ms.widgets.push(UiWidget { rect: ur, action: UiAction::OpenUpdate, is_slider: false });
+                }
+            } else if gs.set.best > 0 {
                 let best_txt = format!("BEST SCORE: {}", gs.set.best);
                 let bw = fonts.measure(&best_txt, 16).ceil() as i32 + 32;
                 let bx = (UW as i32 - bw) / 2;
@@ -445,6 +478,19 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 ]
             };
             layout_button_row(c, fonts, ms, 434, secondary);
+            #[cfg(not(target_arch = "wasm32"))]
+            c.draw_text_outlined(
+                fonts,
+                &format!("v{}", crate::updater::current_version()),
+                944.0,
+                520.0,
+                13,
+                MUTED,
+                INK,
+                1,
+                TextAlign::Right,
+                0.9,
+            );
             draw_nav_footer(c, fonts, gs, None);
         }
         GameMode::ConfirmNew => {
@@ -553,36 +599,45 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
             draw_title_claws(c, fonts, "Settings", "", 50.0);
             c.fill_pixel_panel(160, 92, 640, 338, STONE_BG, STONE_HI, STONE_LO, BONE_TRIM);
             let time = ms.time;
-            let mut y = 104;
+            let desktop = !cfg!(target_arch = "wasm32");
+            let mut y = if desktop { 100 } else { 104 };
+            let step_s = if desktop { 33 } else { 38 };
+            let step_t = if desktop { 33 } else { 36 };
             let look_x = gs.set.sens / SENS;
             let r = draw_slider_row(c, fonts, y, "Look speed", &format!("{look_x:.1}x"), (look_x - 0.3) / 3.1, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::AdjustLook(0.0), is_slider: true });
-            y += 38;
+            y += step_s;
 
             let r = draw_slider_row(c, fonts, y, "Stick speed", &format!("{:.1}x", gs.set.pad_sens), (gs.set.pad_sens - 0.3) / 2.2, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::AdjustStick(0.0), is_slider: true });
-            y += 38;
+            y += step_s;
 
             let r = draw_toggle_row(c, fonts, y, "Rumble", gs.set.rumble, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleRumble, is_slider: false });
-            y += 36;
+            y += step_t;
 
             let r = draw_toggle_row(c, fonts, y, "See from behind", gs.set.behind, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleBehind, is_slider: false });
-            y += 36;
+            y += step_t;
 
             let r = draw_toggle_row(c, fonts, y, "Flip up / down", gs.set.invert, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleInvert, is_slider: false });
-            y += 36;
+            y += step_t;
 
             let r = draw_toggle_row(c, fonts, y, "Fullscreen (F11)", gs.set.fullscreen, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleFullscreen, is_slider: false });
-            y += 38;
+            y += step_t;
+
+            if desktop {
+                let r = draw_toggle_row(c, fonts, y, "Check updates", gs.set.check_updates, ms.focus == ms.widgets.len(), time);
+                ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleCheckUpdates, is_slider: false });
+                y += step_t;
+            }
 
             let mus_txt = if gs.set.music { format!("{}%", (gs.set.music_vol * 100.0).round() as i32) } else { "Off".to_string() };
             let r = draw_slider_row(c, fonts, y, "Music", &mus_txt, gs.set.music_vol, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::AdjustMusicVol(0.0), is_slider: true });
-            y += 38;
+            y += step_s;
 
             let sfx_txt = format!("{}%", (gs.set.sfx_vol * 100.0).round() as i32);
             let r = draw_slider_row(c, fonts, y, "Sound effects", &sfx_txt, gs.set.sfx_vol, ms.focus == ms.widgets.len(), time);
@@ -598,16 +653,19 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 TextAlign::Center,
                 1.0,
             );
-            layout_button_row(
-                c,
-                fonts,
-                ms,
-                444,
+            let btns: &[(&str, bool, bool, UiAction)] = if desktop {
+                &[
+                    ("Controls & Keybinds", true, false, UiAction::OpenControls),
+                    ("Updates", true, false, UiAction::OpenUpdate),
+                    ("Done", false, false, UiAction::Back),
+                ]
+            } else {
                 &[
                     ("Controls & Keybinds", true, false, UiAction::OpenControls),
                     ("Done", false, false, UiAction::Back),
-                ],
-            );
+                ]
+            };
+            layout_button_row(c, fonts, ms, 444, btns);
             draw_nav_footer(c, fonts, gs, None);
         }
         GameMode::Controls => {
@@ -826,6 +884,162 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 });
             }
             layout_button_row(c, fonts, ms, 444, &[("Back", false, false, UiAction::Back)]);
+            draw_nav_footer(c, fonts, gs, None);
+        }
+        GameMode::Update => {
+            draw_title_claws(c, fonts, "Updates", "", 54.0);
+            c.fill_pixel_panel(110, 108, 740, 316, STONE_BG, STONE_HI, STONE_LO, BONE_TRIM);
+            c.draw_text(
+                fonts,
+                &format!("Installed version: v{}", crate::updater::current_version()),
+                480.0,
+                142.0,
+                16,
+                MUTED,
+                TextAlign::Center,
+                1.0,
+            );
+            c.fill_rect(144, 162, 672, 2, rgba(216, 204, 176, 56));
+
+            let draw_bar = |c: &mut Canvas, time: f32| {
+                let bx = 260i32;
+                let by = 248i32;
+                let bw = 440i32;
+                let bh = 20i32;
+                c.fill_pixel_bevel_rect(bx, by, bw, bh, rgba(8, 18, 13, 240), STONE_HI, STONE_LO, BONE_TRIM);
+                let seg_w = 120i32;
+                let travel = bw - 8 - seg_w;
+                let t = 0.5 + 0.5 * (time * 3.2).sin();
+                let sx = bx + 4 + (travel as f32 * t) as i32;
+                c.fill_rect(sx, by + 4, seg_w, 3, EGG_HI);
+                c.fill_rect(sx, by + 7, seg_w, bh - 14, EGG);
+                c.fill_rect(sx, by + bh - 7, seg_w, 3, EGG_LO);
+            };
+
+            match gs.update_status.clone() {
+                crate::updater::UpdateStatus::Idle => {
+                    c.draw_text(fonts, "Check GitHub Releases for a newer desktop build.", 480.0, 248.0, 16, BODY, TextAlign::Center, 1.0);
+                    c.draw_text(fonts, "Updates are SHA-256 verified before replacing the app.", 480.0, 286.0, 13, MUTED, TextAlign::Center, 1.0);
+                    layout_button_row(c, fonts, ms, 444, &[("Check now", false, false, UiAction::CheckUpdates), ("Back", true, false, UiAction::Back)]);
+                }
+                crate::updater::UpdateStatus::UpToDate => {
+                    c.draw_text(fonts, "You are on the latest release!", 480.0, 248.0, 20, LIME, TextAlign::Center, 1.0);
+                    c.draw_text(fonts, "No newer desktop build was found on GitHub.", 480.0, 286.0, 14, BODY, TextAlign::Center, 1.0);
+                    layout_button_row(c, fonts, ms, 444, &[("Check again", true, false, UiAction::CheckUpdates), ("Back", false, false, UiAction::Back)]);
+                }
+                crate::updater::UpdateStatus::Checking => {
+                    c.draw_text(fonts, "Checking GitHub Releases...", 480.0, 212.0, 18, EGG, TextAlign::Center, 1.0);
+                    draw_bar(c, ms.time);
+                    layout_button_row(c, fonts, ms, 444, &[("Back", true, false, UiAction::Back)]);
+                }
+                crate::updater::UpdateStatus::Available(info) => {
+                    c.draw_text_arcade(
+                        fonts,
+                        &format!("New version {} available!", info.tag),
+                        480.0,
+                        198.0,
+                        22,
+                        EGG_HI,
+                        EGG,
+                        EGG_LO,
+                        INK,
+                        TextAlign::Center,
+                        1.0,
+                    );
+                    if info.notes.is_empty() {
+                        c.draw_text(fonts, "Includes the latest fixes and improvements.", 480.0, 260.0, 16, BODY, TextAlign::Center, 1.0);
+                    } else {
+                        for (i, line) in info.notes.iter().take(4).enumerate() {
+                            c.draw_text(fonts, line, 480.0, 246.0 + i as f32 * 28.0, 14, BODY, TextAlign::Center, 1.0);
+                        }
+                    }
+                    if info.asset_size > 0 {
+                        let mb = info.asset_size as f32 / (1024.0 * 1024.0);
+                        c.draw_text(
+                            fonts,
+                            &format!("Package size: {mb:.1} MB  •  SHA-256 verified"),
+                            480.0,
+                            392.0,
+                            13,
+                            MUTED,
+                            TextAlign::Center,
+                            1.0,
+                        );
+                    }
+                    if info.asset_url.is_some() && info.checksums_url.is_some() {
+                        layout_button_row(
+                            c,
+                            fonts,
+                            ms,
+                            444,
+                            &[
+                                ("Download & Update", false, false, UiAction::InstallUpdate),
+                                ("Release page", true, false, UiAction::OpenReleasePage),
+                                ("Back", true, false, UiAction::Back),
+                            ],
+                        );
+                    } else {
+                        layout_button_row(
+                            c,
+                            fonts,
+                            ms,
+                            444,
+                            &[
+                                ("Open release page", false, false, UiAction::OpenReleasePage),
+                                ("Back", true, false, UiAction::Back),
+                            ],
+                        );
+                    }
+                }
+                crate::updater::UpdateStatus::Downloading { tag, step } => {
+                    c.draw_text(fonts, &format!("Updating to {tag}..."), 480.0, 212.0, 18, EGG, TextAlign::Center, 1.0);
+                    draw_bar(c, ms.time);
+                    c.draw_text(fonts, &step, 480.0, 294.0, 16, BODY, TextAlign::Center, 1.0);
+                    c.draw_text(fonts, "Please keep Rex Rumble open until relaunch.", 480.0, 386.0, 13, MUTED, TextAlign::Center, 1.0);
+                }
+                crate::updater::UpdateStatus::ReadyToRestart { tag } => {
+                    c.draw_text(fonts, &format!("Update {tag} installed!"), 480.0, 244.0, 22, LIME, TextAlign::Center, 1.0);
+                    c.draw_text(fonts, "Restarting into the new version...", 480.0, 286.0, 16, BODY, TextAlign::Center, 1.0);
+                }
+                crate::updater::UpdateStatus::DownloadedToFolder { tag, path } => {
+                    c.draw_text(fonts, &format!("Verified {tag} saved to Downloads!"), 480.0, 232.0, 18, LIME, TextAlign::Center, 1.0);
+                    let mut shown = path;
+                    while fonts.measure(&shown, 13) > 660.0 && shown.len() > 16 {
+                        shown.remove(0);
+                    }
+                    c.draw_text(fonts, &shown, 480.0, 274.0, 13, BODY, TextAlign::Center, 1.0);
+                    c.draw_text(fonts, "Replace your app manually (install folder is read-only).", 480.0, 314.0, 13, MUTED, TextAlign::Center, 1.0);
+                    layout_button_row(
+                        c,
+                        fonts,
+                        ms,
+                        444,
+                        &[
+                            ("Open release page", true, false, UiAction::OpenReleasePage),
+                            ("Back", false, false, UiAction::Back),
+                        ],
+                    );
+                }
+                crate::updater::UpdateStatus::Error(msg) => {
+                    c.draw_text(fonts, "Update failed", 480.0, 222.0, 20, rgba(0xff, 0x6b, 0x6b, 255), TextAlign::Center, 1.0);
+                    let mut shown = msg;
+                    while fonts.measure(&shown, 14) > 660.0 && shown.len() > 12 {
+                        shown.pop();
+                    }
+                    c.draw_text(fonts, &shown, 480.0, 266.0, 14, BODY, TextAlign::Center, 1.0);
+                    layout_button_row(
+                        c,
+                        fonts,
+                        ms,
+                        444,
+                        &[
+                            ("Try again", false, false, UiAction::CheckUpdates),
+                            ("Release page", true, false, UiAction::OpenReleasePage),
+                            ("Back", true, false, UiAction::Back),
+                        ],
+                    );
+                }
+            }
             draw_nav_footer(c, fonts, gs, None);
         }
         GameMode::Clear => {

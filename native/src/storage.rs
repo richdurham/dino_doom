@@ -240,6 +240,8 @@ pub struct Settings {
     pub rumble: bool,
     pub behind: bool,
     pub fullscreen: bool,
+    #[serde(rename = "checkUpdates")]
+    pub check_updates: bool,
     pub keys: KeyBindings,
     #[serde(default, rename = "floorBest")]
     pub floor_best: Vec<FloorBest>,
@@ -261,6 +263,7 @@ impl Default for Settings {
             rumble: true,
             behind: false,
             fullscreen: false,
+            check_updates: true,
             keys: KeyBindings::default(),
             floor_best: Vec::new(),
             run: None,
