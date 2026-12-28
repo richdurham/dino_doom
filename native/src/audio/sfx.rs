@@ -323,6 +323,14 @@ pub fn play_sfx(
             noise_fx(spawn, bus, 0.095, 0.002, 0.22, 320.0, 110.0, 0.9, FilterType::Lowpass, 0.0, 0.0, r());
             tone_fx(spawn, bus, Wave::Sine, 96.0 * j, 42.0, 0.085, 0.001, 0.24, 0.0, 0.0, 0.0, 0.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
         }
+        // Crisp dry shell/horn deflect clank (armored Trike front & Borealosuchus scales)
+        SfxKind::Armor => {
+            let j = jitter(r(), 0.06);
+            noise_fx(spawn, bus, 0.032, 0.001, 0.28, 2400.0 * j, 1400.0, 4.2, FilterType::Bandpass, 0.0, -0.1, r());
+            noise_fx(spawn, bus, 0.044, 0.001, 0.24, 1350.0 * j, 760.0, 3.8, FilterType::Bandpass, 0.004, 0.1, r());
+            tone_fx(spawn, bus, Wave::Sine, 420.0 * j, 280.0, 0.052, 0.001, 0.22, 0.0, 0.0, 0.0, 0.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
+            tone_fx(spawn, bus, Wave::Triangle, 860.0 * j, 620.0, 0.042, 0.001, 0.10, 0.002, 1800.0, 900.0, 1.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
+        }
         // Organic breathy animal warning rasp
         SfxKind::Tell(v) => {
             let j = jitter(r(), 0.06);

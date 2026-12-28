@@ -1,7 +1,7 @@
 use std::f32::consts::TAU;
 
 use crate::assets::ArtBank;
-use crate::constants::{rgba, DEEP, INK, MH, MW, SHALLOW};
+use crate::constants::{rgba, DinoType, DEEP, INK, SHALLOW};
 use crate::math::{clamp, lerp};
 use crate::storage::KeyBindings;
 use crate::ui::{Canvas, FontCache, TextAlign, UH};
@@ -145,31 +145,34 @@ fn draw_minimap(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState) {
     let Some(ref w) = gs.world else {
         return;
     };
-    let cs = 5.8f32;
-    let size = (MW as f32 * cs) as i32;
-    let ox = c.w as i32 - size - 18;
+    let gw = w.width;
+    let gh = w.height;
+    let cs = (140.0 / gw.max(gh).max(1) as f32).clamp(3.5, 6.0);
+    let size_w = (gw as f32 * cs).round() as i32;
+    let size_h = (gh as f32 * cs).round() as i32;
+    let ox = c.w as i32 - size_w - 18;
     let oy = 16i32;
 
     c.fill_pixel_panel(
         ox - 8,
         oy - 8,
-        size + 16,
-        size + 16,
+        size_w + 16,
+        size_h + 16,
         rgba(13, 31, 24, 210),
         rgba(59, 99, 74, 220),
         rgba(8, 20, 14, 240),
         INK,
     );
     // Subtle inner rim
-    c.stroke_rect(ox - 2, oy - 2, size + 4, size + 4, 1, rgba(216, 204, 176, 95));
+    c.stroke_rect(ox - 2, oy - 2, size_w + 4, size_h + 4, 1, rgba(216, 204, 176, 95));
 
-    for y in 0..MH {
-        for x in 0..MW {
-            if w.seen[y * MW + x] == 0 {
+    for y in 0..gh {
+        for x in 0..gw {
+            if w.seen[y * gw + x] == 0 {
                 continue;
             }
-            let t = w.tiles[y * MW + x];
-            let wet = if w.mixed_floor { w.depth[y * MW + x] } else { 0 };
+            let t = w.tiles[y * gw + x];
+            let wet = if w.mixed_floor { w.depth[y * gw + x] } else { 0 };
             let col = if t == 0 {
                 if wet == DEEP {
                     rgba(0x2f, 0x5f, 0xa8, 255)
@@ -199,7 +202,7 @@ fn draw_minimap(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState) {
         }
         let tx = t.x as usize;
         let ty = t.y as usize;
-        if tx >= MW || ty >= MH || w.seen[ty * MW + tx] == 0 {
+        if tx >= gw || ty >= gh || w.seen[ty * gw + tx] == 0 {
             continue;
         }
         let col = if t.kind == ThingKind::Dino && t.state != DinoState::Poof {
@@ -239,7 +242,7 @@ fn draw_minimap(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState) {
     c.draw_text_outlined(
         fonts,
         "N",
-        ox as f32 + size as f32 * 0.5,
+        ox as f32 + size_w as f32 * 0.5,
         (oy - 6) as f32,
         11,
         rgba(0xff, 0xd2, 0x3f, 220),
@@ -366,6 +369,20 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
             let a = if i < gs.player.roars { 1.0 } else { 0.24 };
             c.blit_icon(star, sx0 + i * 30, sy0, 28, 28, a);
         }
+        // Combat-charged roar meter progress bar beneath the next empty star segment.
+        if gs.player.roars < gs.player.max_roars && gs.player.roar_meter > 0.01 {
+            let bx = sx0 + gs.player.roars * 30;
+            let by = sy0 + 29;
+            let bw = 28i32;
+            let bh = 5i32;
+            c.fill_rect(bx - 1, by - 1, bw + 2, bh + 2, INK);
+            c.fill_rect(bx, by, bw, bh, rgba(0x16, 0x26, 0x1e, 220));
+            let fw = ((bw as f32) * gs.player.roar_meter.clamp(0.0, 1.0)).round() as i32;
+            if fw > 0 {
+                c.fill_rect(bx, by, fw, bh, rgba(0xff, 0xd2, 0x3f, 255));
+                c.fill_rect(bx, by, fw, 2, rgba(0xff, 0xf5, 0xb8, 255));
+            }
+        }
     }
 
     // Desktop bottom control hint (centered, gently fades out after 8.5s of play)
@@ -465,7 +482,11 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         }
         if let Some(def) = boss.dino_def() {
             let plate_txt = if boss.overheat {
-                format!("{} • OVERHEAT!", def.name)
+                if boss.dino_type == Some(DinoType::King) {
+                    format!("{} • ENRAGED!", def.name)
+                } else {
+                    format!("{} • OVERHEAT!", def.name)
+                }
             } else {
                 def.name.to_string()
             };
@@ -579,6 +600,16 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
             148,
             (gs.heal_fx * 115.0).clamp(0.0, 255.0) as u8,
             (gs.heal_fx * 20.0).clamp(0.0, 255.0) as u8,
+        );
+    }
+    if gs.impact_fx > 0.0 {
+        draw_edge_vignette(
+            c,
+            255,
+            210,
+            63,
+            (gs.impact_fx * 115.0).clamp(0.0, 255.0) as u8,
+            (gs.impact_fx * 18.0).clamp(0.0, 255.0) as u8,
         );
     }
     if gs.roar_fx > 0.0 {

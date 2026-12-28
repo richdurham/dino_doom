@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 
 use crate::assets::{ArtBank, Texture};
 use crate::constants::{
-    rgba, DinoType, BEHIND_BACK, BEHIND_EYE, BEHIND_SWIM_EYE, BEHIND_TILT, FOV, MAX_RW, MH, MW,
+    rgba, DinoType, BEHIND_BACK, BEHIND_EYE, BEHIND_SWIM_EYE, BEHIND_TILT, FOV, MAX_RW,
     REX_BITE, REX_CLAW, REX_HURT, REX_ROAR, REX_SCALE, REX_SNAP, REX_SWIM_SINK, RH, RW, SHADES,
 };
 use crate::levels::LevelDef;
@@ -403,6 +403,10 @@ pub fn rex_thing(p: &Player, roar_fx: f32) -> Thing {
         is_boss: false,
         tell: 0.0,
         int_cd: 0.0,
+        parry_t: 0.0,
+        stomp_t: 0.0,
+        stomp_cd: 0.0,
+        spawn_tile: None,
         side: 0.0,
         flank: 0.0,
         orbit: 0.0,
@@ -579,8 +583,8 @@ pub fn render_world_sized(
             for x in 0..rw {
                 let wx = fx + wobble[((fy * 8.0) as i32 & 63) as usize];
                 let wy = fy + wobble[((fx * 8.0) as i32 & 63) as usize];
-                let k = if wx >= 0.0 && wy >= 0.0 && wx < MW as f32 && wy < MH as f32 {
-                    w.depth[(wy as usize) * MW + (wx as usize)] as usize
+                let k = if wx >= 0.0 && wy >= 0.0 && wx < w.width as f32 && wy < w.height as f32 {
+                    w.depth[(wy as usize) * w.width + (wx as usize)] as usize
                 } else {
                     0
                 };
@@ -780,7 +784,7 @@ pub fn render_world_sized(
             let mut was = w.tile_for(map_x, map_y);
             start_tile = was;
             let mut next = sd_x.min(sd_y);
-            while next < near && guard < 64 {
+            while next < near && guard < 96 {
                 guard += 1;
                 if sd_x < sd_y {
                     sd_x += dd_x;
@@ -797,14 +801,14 @@ pub fn render_world_sized(
                         let d_open = if (was == 6 || was == 7)
                             && map_x >= 0
                             && map_y >= 0
-                            && map_x < MW as isize
-                            && map_y < MH as isize
+                            && map_x < w.width as isize
+                            && map_y < w.height as isize
                         {
                             // Note: was is the previous cell before this step
                             let px_cell = if side == 0 { map_x - step_x } else { map_x };
                             let py_cell = if side == 1 { map_y - step_y } else { map_y };
-                            if px_cell >= 0 && py_cell >= 0 && px_cell < MW as isize && py_cell < MH as isize {
-                                w.doors.get(&(py_cell as usize * MW + px_cell as usize)).map(|d| d.open)
+                            if px_cell >= 0 && py_cell >= 0 && px_cell < w.width as isize && py_cell < w.height as isize {
+                                w.doors.get(&(py_cell as usize * w.width + px_cell as usize)).map(|d| d.open)
                             } else {
                                 None
                             }
@@ -821,10 +825,10 @@ pub fn render_world_sized(
                         let d_open = if (t == 6 || t == 7)
                             && map_x >= 0
                             && map_y >= 0
-                            && map_x < MW as isize
-                            && map_y < MH as isize
+                            && map_x < w.width as isize
+                            && map_y < w.height as isize
                         {
-                            w.doors.get(&(map_y as usize * MW + map_x as usize)).map(|d| d.open)
+                            w.doors.get(&(map_y as usize * w.width + map_x as usize)).map(|d| d.open)
                         } else {
                             None
                         };
@@ -839,10 +843,10 @@ pub fn render_world_sized(
                             let d_open = if (t == 6 || t == 7)
                                 && map_x >= 0
                                 && map_y >= 0
-                                && map_x < MW as isize
-                                && map_y < MH as isize
+                                && map_x < w.width as isize
+                                && map_y < w.height as isize
                             {
-                                w.doors.get(&(map_y as usize * MW + map_x as usize)).map(|d| d.open)
+                                w.doors.get(&(map_y as usize * w.width + map_x as usize)).map(|d| d.open)
                             } else {
                                 None
                             };
@@ -890,11 +894,11 @@ pub fn render_world_sized(
                     let mut out_side = side;
                     let mut out_tile = was;
                     while t != 0
-                        && guard < 64
+                        && guard < 96
                         && map_x >= -3
                         && map_y >= -3
-                        && map_x < MW as isize + 3
-                        && map_y < MH as isize + 3
+                        && map_x < w.width as isize + 3
+                        && map_y < w.height as isize + 3
                     {
                         guard += 1;
                         out_tile = t;
@@ -979,8 +983,8 @@ pub fn render_world_sized(
                 }
                 if dist >= 0.0 && tile == 0 {
                     tile = was;
-                    if (was == 6 || was == 7) && map_x >= 0 && map_y >= 0 && map_x < MW as isize && map_y < MH as isize {
-                        let di = map_y as usize * MW + map_x as usize;
+                    if (was == 6 || was == 7) && map_x >= 0 && map_y >= 0 && map_x < w.width as isize && map_y < w.height as isize {
+                        let di = map_y as usize * w.width + map_x as usize;
                         door_open = w.doors.get(&di).map(|d| d.open);
                     }
                 }
@@ -1076,7 +1080,7 @@ pub fn render_world_sized(
             }
         }
 
-        while dist < 0.0 && guard < 64 {
+        while dist < 0.0 && guard < 96 {
             guard += 1;
             if sd_x < sd_y {
                 sd_x += dd_x;
@@ -1087,11 +1091,11 @@ pub fn render_world_sized(
                 map_y += step_y;
                 side = 1;
             }
-            if map_x < 0 || map_y < 0 || map_x >= MW as isize || map_y >= MH as isize {
+            if map_x < 0 || map_y < 0 || map_x >= w.width as isize || map_y >= w.height as isize {
                 tile = 1;
                 break;
             }
-            let di = map_y as usize * MW + map_x as usize;
+            let di = map_y as usize * w.width + map_x as usize;
             let t = w.tiles[di];
             if t == 0 {
                 continue;

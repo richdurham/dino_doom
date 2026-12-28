@@ -1,5 +1,5 @@
 use crate::audio::dsp::{BusTarget, Biquad, FilterType, VoiceParams, VoiceSource, Wave, SR};
-use crate::constants::{AMB_RANGE, DRY, MH, MW};
+use crate::constants::{AMB_RANGE, DRY};
 use crate::math::{clamp, Rng};
 use crate::world::{Player, ThingKind, World};
 
@@ -80,10 +80,10 @@ pub struct AmbSource {
 
 pub fn amb_start(w: &World) -> Vec<AmbSource> {
     let open = |x: isize, y: isize| -> bool {
-        if x < 0 || y < 0 || x >= MW as isize || y >= MH as isize {
+        if x < 0 || y < 0 || x >= w.width as isize || y >= w.height as isize {
             return false;
         }
-        let t = w.tiles[y as usize * MW + x as usize];
+        let t = w.tiles[y as usize * w.width + x as usize];
         t == 0 || t == 6 || t == 7
     };
 
@@ -99,9 +99,9 @@ pub fn amb_start(w: &World) -> Vec<AmbSource> {
                 continue;
             }
             let mut wet = Vec::new();
-            for y in 0..MH {
-                for x in 0..MW {
-                    if w.depth[y * MW + x] != DRY && w.tiles[y * MW + x] == 0 {
+            for y in 0..w.height {
+                for x in 0..w.width {
+                    if w.depth[y * w.width + x] != DRY && w.tiles[y * w.width + x] == 0 {
                         wet.push(AmbPoint { x: x as f32 + 0.5, y: y as f32 + 0.5, h: 0.5 });
                     }
                 }
@@ -125,9 +125,9 @@ pub fn amb_start(w: &World) -> Vec<AmbSource> {
             AmbKind::Water => unreachable!(),
         };
         let mut pts = Vec::new();
-        for y in 0..MH {
-            for x in 0..MW {
-                if w.tiles[y * MW + x] != target_tile {
+        for y in 0..w.height {
+            for x in 0..w.width {
+                if w.tiles[y * w.width + x] != target_tile {
                     continue;
                 }
                 let ix = x as isize;

@@ -165,9 +165,9 @@ fn tile_ambience_spatial_and_pause() {
             gs.player.ang = -PI / 2.0;
             gs.player.update_basis();
             let w = gs.world.as_ref().unwrap();
-            for y in 1..23 {
-                for x in 1..23 {
-                    if w.tiles[y * 24 + x] != 0 {
+            for y in 1..(w.height - 1) {
+                for x in 1..(w.width - 1) {
+                    if w.tiles[y * w.width + x] != 0 {
                         continue;
                     }
                     let mut d = 99.0f32;
@@ -269,6 +269,7 @@ fn all_sfx_variants_render_finite_and_balanced() {
         SfxKind::Chomp(false),
         SfxKind::Chomp(true),
         SfxKind::Hit,
+        SfxKind::Armor,
         SfxKind::Tell(0),
         SfxKind::Tell(2),
         SfxKind::Pounce,

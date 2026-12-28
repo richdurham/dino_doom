@@ -1,8 +1,105 @@
 use serde::{Deserialize, Serialize};
 
 use crate::assets::FACTORY_LEVELS_JSON;
-use crate::constants::{is_boss_tile, CEIL_TEXS, FLOOR_TEXS, MH, MW, TRACK_IDS};
+use crate::constants::{is_boss_tile, CEIL_TEXS, FLOOR_TEXS, MAX_MAP, MIN_MAP, MW, TRACK_IDS};
 use crate::math::clamp;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TriggerCond {
+    #[default]
+    ClearDinos,
+    KillEnemy,
+    AfterTrigger,
+}
+
+impl TriggerCond {
+    pub const ALL: [TriggerCond; 3] = [
+        TriggerCond::ClearDinos,
+        TriggerCond::KillEnemy,
+        TriggerCond::AfterTrigger,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            TriggerCond::ClearDinos => "Clear dinos",
+            TriggerCond::KillEnemy => "Kill enemy",
+            TriggerCond::AfterTrigger => "After trigger",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SpawnAt {
+    #[default]
+    Tile,
+    OnEnemy,
+    NearPlayer,
+}
+
+impl SpawnAt {
+    pub const ALL: [SpawnAt; 3] = [SpawnAt::Tile, SpawnAt::OnEnemy, SpawnAt::NearPlayer];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            SpawnAt::Tile => "At tile",
+            SpawnAt::OnEnemy => "On enemy",
+            SpawnAt::NearPlayer => "Near player",
+        }
+    }
+}
+
+fn default_one() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpawnTrigger {
+    pub id: u32,
+    pub cond: TriggerCond,
+    #[serde(default)]
+    pub target_x: usize,
+    #[serde(default)]
+    pub target_y: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_ch: Option<char>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_id: Option<u32>,
+    #[serde(default)]
+    pub delay: f32,
+    pub spawn_ch: char,
+    #[serde(default = "default_one")]
+    pub count: u32,
+    #[serde(default)]
+    pub at: SpawnAt,
+    #[serde(default)]
+    pub spawn_x: usize,
+    #[serde(default)]
+    pub spawn_y: usize,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub msg: String,
+}
+
+impl SpawnTrigger {
+    pub fn default_new(id: u32, x: usize, y: usize) -> Self {
+        Self {
+            id,
+            cond: TriggerCond::ClearDinos,
+            target_x: x,
+            target_y: y,
+            target_ch: None,
+            after_id: None,
+            delay: 0.5,
+            spawn_ch: 'r',
+            count: 1,
+            at: SpawnAt::Tile,
+            spawn_x: x,
+            spawn_y: y,
+            msg: String::new(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -71,6 +168,8 @@ pub struct LevelDef {
     #[serde(rename = "bossKey", default)]
     pub boss_key: bool,
     pub music: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<SpawnTrigger>,
     pub grid: Vec<String>,
 }
 
@@ -79,9 +178,14 @@ impl LevelDef {
         goal_of(self)
     }
 
+    pub fn dims(&self) -> (usize, usize) {
+        grid_dims(&self.grid)
+    }
+
     pub fn level_key(&self) -> String {
+        let tr_json = serde_json::to_string(&self.triggers).unwrap_or_default();
         format!(
-            "{}~{}~{}~{}~{}~{}~{}~{}~{}",
+            "{}~{}~{}~{}~{}~{}~{}~{}~{}~{}",
             self.name,
             self.ceil_h,
             self.sub,
@@ -90,6 +194,7 @@ impl LevelDef {
             self.goal_enum().as_str(),
             self.boss_key,
             self.music,
+            tr_json,
             self.grid.join("|")
         )
     }
@@ -110,7 +215,8 @@ pub fn goal_of(lvl: &LevelDef) -> ExitGoal {
         }
     }
     let has_boss = lvl.boss == Some(true)
-        || lvl.grid.iter().any(|r| r.chars().any(is_boss_tile));
+        || lvl.grid.iter().any(|r| r.chars().any(is_boss_tile))
+        || lvl.triggers.iter().any(|tr| is_boss_tile(tr.spawn_ch));
     if has_boss {
         ExitGoal::Boss
     } else {
@@ -118,12 +224,21 @@ pub fn goal_of(lvl: &LevelDef) -> ExitGoal {
     }
 }
 
-pub fn pad_grid(grid: &[String]) -> Vec<String> {
-    let mut rows = Vec::with_capacity(MH);
-    for y in 0..MH {
+pub fn grid_dims(grid: &[String]) -> (usize, usize) {
+    let h = grid.len().clamp(MIN_MAP, MAX_MAP);
+    let max_w = grid.iter().map(|r| r.chars().count()).max().unwrap_or(MW);
+    let w = max_w.clamp(MIN_MAP, MAX_MAP);
+    (w, h)
+}
+
+pub fn pad_grid_to(grid: &[String], w: usize, h: usize) -> Vec<String> {
+    let w = w.clamp(MIN_MAP, MAX_MAP);
+    let h = h.clamp(MIN_MAP, MAX_MAP);
+    let mut rows = Vec::with_capacity(h);
+    for y in 0..h {
         let src = grid.get(y).map(|s| s.as_str()).unwrap_or("");
-        let mut chars: Vec<char> = src.chars().take(MW).collect();
-        while chars.len() < MW {
+        let mut chars: Vec<char> = src.chars().take(w).collect();
+        while chars.len() < w {
             chars.push('.');
         }
         rows.push(chars.into_iter().collect());
@@ -131,11 +246,51 @@ pub fn pad_grid(grid: &[String]) -> Vec<String> {
     rows
 }
 
+pub fn pad_grid(grid: &[String]) -> Vec<String> {
+    let (w, h) = grid_dims(grid);
+    pad_grid_to(grid, w, h)
+}
+
+fn sanitize_triggers(val: Option<&serde_json::Value>, w: usize, h: usize) -> Vec<SpawnTrigger> {
+    let Some(arr) = val.and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut used_ids = std::collections::HashSet::new();
+    for item in arr.iter().take(16) {
+        if let Ok(mut tr) = serde_json::from_value::<SpawnTrigger>(item.clone()) {
+            if tr.id == 0 || !used_ids.insert(tr.id) {
+                let mut next = 1u32;
+                while used_ids.contains(&next) {
+                    next += 1;
+                }
+                tr.id = next;
+                used_ids.insert(next);
+            }
+            tr.target_x = tr.target_x.min(w.saturating_sub(1));
+            tr.target_y = tr.target_y.min(h.saturating_sub(1));
+            tr.spawn_x = tr.spawn_x.min(w.saturating_sub(1));
+            tr.spawn_y = tr.spawn_y.min(h.saturating_sub(1));
+            tr.delay = if tr.delay.is_finite() { clamp(tr.delay, 0.0, 15.0) } else { 0.5 };
+            tr.count = tr.count.clamp(1, 8);
+            tr.msg = tr.msg.chars().take(80).collect();
+            if !matches!(
+                tr.spawn_ch,
+                'r' | 't' | 'p' | 'c' | 'b' | 'v' | 'C' | 'X' | 'S' | '$' | 'm' | 'k' | 's'
+            ) {
+                tr.spawn_ch = 'r';
+            }
+            out.push(tr);
+        }
+    }
+    out
+}
+
 /// A safe copy of a level definition (fields from `base` fill any gaps), or None if unusable.
 pub fn clean_level(raw: &serde_json::Value, base: &LevelDef) -> Option<LevelDef> {
     let obj = raw.as_object()?;
     let grid_arr = obj.get("grid")?.as_array()?;
-    if grid_arr.len() != MH {
+    if grid_arr.len() < MIN_MAP || grid_arr.len() > MAX_MAP {
         return None;
     }
     let grid_raw: Vec<String> = grid_arr
@@ -146,6 +301,8 @@ pub fn clean_level(raw: &serde_json::Value, base: &LevelDef) -> Option<LevelDef>
         })
         .collect();
     let grid = pad_grid(&grid_raw);
+    let (gw, gh) = grid_dims(&grid);
+    let triggers = sanitize_triggers(obj.get("triggers"), gw, gh);
 
     let name = match obj.get("name").and_then(|v| v.as_str()) {
         Some(s) if !s.is_empty() => s.chars().take(40).collect(),
@@ -190,6 +347,7 @@ pub fn clean_level(raw: &serde_json::Value, base: &LevelDef) -> Option<LevelDef>
                 boss: legacy_boss,
                 boss_key: false,
                 music: String::new(),
+                triggers: triggers.clone(),
                 grid: grid.clone(),
             };
             goal_of(&tmp)
@@ -215,6 +373,7 @@ pub fn clean_level(raw: &serde_json::Value, base: &LevelDef) -> Option<LevelDef>
         boss: None,
         boss_key,
         music,
+        triggers,
         grid,
     })
 }

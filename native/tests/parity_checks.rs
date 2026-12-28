@@ -5,7 +5,7 @@ use rex_rumble::ai::{swim_on, update_dino};
 use rex_rumble::assets::ArtBank;
 use rex_rumble::combat::{hurt_dino, pickup, scare_off};
 use rex_rumble::constants::{
-    DEEP, DRY, DinoType, ItemType, MH, MOSA_OVERSHOOT, MOSA_R, MOSA_RANGE_MAX, MOSA_SPIN,
+    DEEP, DRY, DinoType, ItemType, MOSA_OVERSHOOT, MOSA_R, MOSA_RANGE_MAX, MOSA_SPIN,
     MOSA_STRIKE, MOSA_TELL, MOSA_TURN, MW, RH, RW, SHALLOW,
 };
 use rex_rumble::events::{AudioEvent, SfxKind};
@@ -99,7 +99,7 @@ fn level_goals_and_boss_key() {
     let bk_idx = gs
         .levels
         .iter()
-        .position(|l| l.boss_key)
+        .rposition(|l| l.boss_key)
         .expect("a shipped floor must use bossKey");
     let lvl = gs.levels[bk_idx].clone();
     assert!(!get_editor_validation(&lvl.grid, lvl.goal_enum(), false, false).valid);
@@ -142,10 +142,10 @@ fn level_goals_and_boss_key() {
     assert_eq!(gs.player.keys, 1);
 
     // Gate adjacent to exit opens
-    let (ex, ey) = {
+    let (ex, ey, gw) = {
         let w = gs.world.as_ref().unwrap();
         let ei = w.exit_idx.unwrap();
-        (w.things[ei].x, w.things[ei].y)
+        (w.things[ei].x, w.things[ei].y, w.width)
     };
     let gate_cell = gs
         .world
@@ -155,19 +155,19 @@ fn level_goals_and_boss_key() {
         .iter()
         .find(|(&idx, d)| {
             d.locked
-                && ((idx % MW) as f32 + 0.5 - ex).abs() + ((idx / MW) as f32 + 0.5 - ey).abs()
+                && ((idx % gw) as f32 + 0.5 - ex).abs() + ((idx / gw) as f32 + 0.5 - ey).abs()
                     <= 1.01
         })
         .map(|(&idx, _)| idx)
         .expect("locked gate next to exit");
-    gs.player.x = (gate_cell % MW) as f32 + 0.5;
-    gs.player.y = (gate_cell / MW) as f32 + 1.5;
+    gs.player.x = (gate_cell % gw) as f32 + 0.5;
+    gs.player.y = (gate_cell / gw) as f32 + 1.5;
     for _ in 0..90 {
         gs.update(1.0 / 60.0);
     }
     let w = gs.world.as_ref().unwrap();
     assert!(w.doors.get(&gate_cell).unwrap().open >= 1.0);
-    assert!(!w.solid_at((gate_cell % MW) as f32 + 0.5, (gate_cell / MW) as f32 + 0.5));
+    assert!(!w.solid_at((gate_cell % gw) as f32 + 0.5, (gate_cell / gw) as f32 + 0.5));
 }
 
 #[test]
@@ -211,8 +211,12 @@ fn smoke_all_seven_floors_and_render() {
                 gs.player.x.is_finite() && gs.player.y.is_finite() && gs.player.ang.is_finite(),
                 "floor {i} frame {f} player NaN"
             );
+            let (gw, gh) = {
+                let w = gs.world.as_ref().unwrap();
+                (w.width as f32, w.height as f32)
+            };
             assert!(
-                gs.player.x > 0.2 && gs.player.x < 23.8 && gs.player.y > 0.2 && gs.player.y < 23.8,
+                gs.player.x > 0.2 && gs.player.x < gw - 0.2 && gs.player.y > 0.2 && gs.player.y < gh - 0.2,
                 "floor {i} frame {f} player out of bounds"
             );
             assert!(
@@ -228,7 +232,7 @@ fn smoke_all_seven_floors_and_render() {
                     "floor {i} frame {f} dino NaN"
                 );
                 assert!(
-                    t.x > 0.2 && t.x < 23.8 && t.y > 0.2 && t.y < 23.8,
+                    t.x > 0.2 && t.x < gw - 0.2 && t.y > 0.2 && t.y < gh - 0.2,
                     "floor {i} frame {f} dino out of bounds"
                 );
             }
@@ -266,9 +270,9 @@ fn croc_armor_and_recovery() {
         w.things.clear();
         w.solid_indices.clear();
         w.doors.clear();
-        for y in 1..(MH - 1) {
-            for x in 1..(MW - 1) {
-                w.tiles[y * MW + x] = 0;
+        for y in 1..(w.height - 1) {
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
             }
         }
         t.x = 12.0;
@@ -369,10 +373,10 @@ fn water_bands_behavior() {
         w.things.clear();
         w.solid_indices.clear();
         w.doors.clear();
-        for i in 0..(MW * MH) {
-            let x = i % MW;
-            let y = i / MW;
-            w.tiles[i] = if x == 0 || y == 0 || x == MW - 1 || y == MH - 1 { 2 } else { 0 };
+        for i in 0..(w.width * w.height) {
+            let x = i % w.width;
+            let y = i / w.width;
+            w.tiles[i] = if x == 0 || y == 0 || x == w.width - 1 || y == w.height - 1 { 2 } else { 0 };
             w.depth[i] = if y < 8 { DRY } else if y < 16 { SHALLOW } else { DEEP };
         }
     }
@@ -440,10 +444,10 @@ fn mosasaurus_mechanics_and_shapes() {
         w.things.clear();
         w.solid_indices.clear();
         w.doors.clear();
-        for i in 0..(MW * MH) {
-            let x = i % MW;
-            let y = i / MW;
-            w.tiles[i] = if x == 0 || y == 0 || x == MW - 1 || y == MH - 1 { 2 } else { 0 };
+        for i in 0..(w.width * w.height) {
+            let x = i % w.width;
+            let y = i / w.width;
+            w.tiles[i] = if x == 0 || y == 0 || x == w.width - 1 || y == w.height - 1 { 2 } else { 0 };
             w.depth[i] = DEEP;
         }
         w.spawn_dino(DinoType::Mosasaurus, 4.5, 12.5, false, &mut gs.rng);
@@ -646,12 +650,14 @@ fn save_continue_and_settings_roundtrip() {
     assert!(gs.set.run.is_none());
 
     gs.total_score = 420;
+    gs.player.max_roars = 2;
     gs.player.roars = 2;
     gs.load_level(2, false);
     let saved = gs.set.run.clone().expect("reaching floor 2 saves run");
     assert_eq!(saved.floor, 2);
     assert_eq!(saved.score, 420);
     assert_eq!(saved.roars, 2);
+    assert_eq!(saved.max_roars, 2);
 
     // Playtesting leaves saved run alone
     gs.playtesting = true;
@@ -1038,11 +1044,11 @@ fn third_person_wall_cutaway_has_no_false_corner_jump() {
     gs.player.view = 1.0;
 
     let cases: &[(f32, f32, f32, Option<std::ops::Range<usize>>, &str)] = &[
-        (5.5, 21.5, -0.55, Some(300..(RW - 1)), "fernback south wall NE"),
-        (5.5, 21.2, -0.55, Some(300..(RW - 1)), "fernback south wall inner NE"),
-        (4.5, 21.4, -0.55, Some(300..(RW - 1)), "fernback south-west NE"),
-        (6.5, 21.4, -2.5, Some(0..120), "fernback south-east NW"),
-        (1.5, 10.5, 0.0, None, "fernback corridor E"),
+        (5.5, 23.5, -0.55, Some(300..(RW - 1)), "fernback south wall NE"),
+        (5.5, 23.2, -0.55, Some(300..(RW - 1)), "fernback south wall inner NE"),
+        (4.5, 23.4, -0.55, Some(300..(RW - 1)), "fernback south-west NE"),
+        (6.5, 23.4, -2.5, Some(0..120), "fernback south-east NW"),
+        (2.5, 12.5, 0.0, None, "fernback corridor E"),
     ];
     let mut buf = vec![0u32; RW * RH];
     let mut zbuf = [0.0f32; RW];
@@ -1463,9 +1469,9 @@ fn glassmere_lake_water_boss_gate_and_hidden_carno() {
         "Carnotaurus should remain asleep while player is far away"
     );
 
-    // Approaching its SE alcove wakes it up
-    gs.player.x = 20.5;
-    gs.player.y = 21.5;
+    // Approaching its SE peninsula wakes it up
+    gs.player.x = 26.0;
+    gs.player.y = 26.5;
     gs.player.inv_t = 1e9;
     for _ in 0..10 {
         update_dino(&mut gs, carno_idx, 1.0 / 60.0);
@@ -1473,7 +1479,7 @@ fn glassmere_lake_water_boss_gate_and_hidden_carno() {
     assert_ne!(
         gs.world.as_ref().unwrap().things[carno_idx].state,
         DinoState::Sleep,
-        "Carnotaurus should wake once player approaches SE alcove entrance"
+        "Carnotaurus should wake once player approaches SE peninsula"
     );
 }
 
@@ -1486,9 +1492,9 @@ fn trees_render_multi_angle_and_animate_sway() {
     // Pick a tree and clear surrounding cells so our orbit view is unobstructed
     let (tx, ty) = {
         let w = gs.world.as_mut().unwrap();
-        for y in 1..(MH - 1) {
-            for x in 1..(MW - 1) {
-                w.tiles[y * MW + x] = 0;
+        for y in 1..(w.height - 1) {
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
             }
         }
         w.doors.clear();
@@ -1545,23 +1551,22 @@ fn third_person_wall_obscures_enemies_and_renders_full_cutaway_curtain() {
     //    must render ZERO differing pixels (strict Rex-LOS culling).
     gs.load_level(4, false);
     gs.player.view = 1.0;
-    gs.player.x = 11.2;
-    gs.player.y = 7.6;
-    gs.player.ang = PI * 0.92;
+    gs.player.x = 5.5;
+    gs.player.y = 5.5;
+    gs.player.ang = PI * 0.25;
     gs.player.update_basis();
 
     let (hidden_raptor_idx, hidden_egg_idx) = {
         let w = gs.world.as_mut().unwrap();
         w.things.clear();
         w.solid_indices.clear();
-        // Place a raptor and an egg inside the walled room north-east/west behind row 8 lava wall
-        // Confirm walls_clear(hidden, you) is false!
-        let rx = 7.5f32;
+        // Place a raptor and an egg behind the lava wall block at (11,8) from spawn room!
+        let rx = 11.5f32;
         let ry = 10.5f32;
         assert!(!w.walls_clear(rx, ry, gs.player.x, gs.player.y), "test raptor must be hidden");
         w.spawn_dino(DinoType::Raptor, rx, ry, false, &mut gs.rng);
-        w.spawn_item(ItemType::Egg, 8.5, 10.5, &mut gs.rng);
-        assert!(!w.walls_clear(8.5, 10.5, gs.player.x, gs.player.y), "test egg must be hidden");
+        w.spawn_item(ItemType::Egg, 12.5, 10.5, &mut gs.rng);
+        assert!(!w.walls_clear(12.5, 10.5, gs.player.x, gs.player.y), "test egg must be hidden");
         (0usize, 1usize)
     };
 
@@ -1592,9 +1597,9 @@ fn third_person_wall_obscures_enemies_and_renders_full_cutaway_curtain() {
     gs.player.view = 1.0;
     {
         let w = gs.world.as_mut().unwrap();
-        for y in 1..(MH - 1) {
-            for x in 1..(MW - 1) {
-                w.tiles[y * MW + x] = 0;
+        for y in 1..(w.height - 1) {
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
             }
         }
         w.doors.clear();
@@ -1602,7 +1607,8 @@ fn third_person_wall_obscures_enemies_and_renders_full_cutaway_curtain() {
         w.solid_indices.clear();
         // Solid stone block immediately between camera (x=8.1) and Rex (x=10.0) on y=10..11,
         // shifted slightly south so camera center ray (y=10.5) JUST clears while Rex's right half is occluded!
-        w.tiles[11 * MW + 9] = 1;
+        let gw = w.width;
+        w.tiles[11 * gw + 9] = 1;
         // Hidden enemy right behind that stone block from Rex (should be culled)
         w.spawn_dino(DinoType::Raptor, 8.5, 11.5, false, &mut gs.rng);
     }
@@ -1633,10 +1639,11 @@ fn third_person_wall_obscures_enemies_and_renders_full_cutaway_curtain() {
         &mut zbuf_wall,
     );
     // Render without the block so we know pure Rex pixels
-    let saved_tile = gs.world.as_ref().unwrap().tiles[11 * MW + 9];
-    gs.world.as_mut().unwrap().tiles[11 * MW + 9] = 0;
+    let gw = gs.world.as_ref().unwrap().width;
+    let saved_tile = gs.world.as_ref().unwrap().tiles[11 * gw + 9];
+    gs.world.as_mut().unwrap().tiles[11 * gw + 9] = 0;
     let (buf_rex_open, _) = render(&gs);
-    gs.world.as_mut().unwrap().tiles[11 * MW + 9] = saved_tile;
+    gs.world.as_mut().unwrap().tiles[11 * gw + 9] = saved_tile;
 
     // On occluded columns (zbuf < cam.back - 0.05), pixels that changed must be blended (neither pure wall nor pure Rex)
     let mut blended_count = 0usize;
@@ -1667,9 +1674,9 @@ fn third_person_wall_obscures_enemies_and_renders_full_cutaway_curtain() {
     gs.player.view = 1.0;
     {
         let w = gs.world.as_mut().unwrap();
-        for y in 1..(MH - 1) {
-            for x in 1..(MW - 1) {
-                w.tiles[y * MW + x] = 0;
+        for y in 1..(w.height - 1) {
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
             }
         }
         w.doors.clear();
@@ -1677,11 +1684,12 @@ fn third_person_wall_obscures_enemies_and_renders_full_cutaway_curtain() {
         w.solid_indices.clear();
         // Wall at x=2 separating player's room (x>=3) from an adjacent room (x=1) with a partition
         // at y=9 so the camera sits inside the wall at x=2 looking east at Rex (x=3.4, y=10.5).
-        for y in 1..(MH - 1) {
-            w.tiles[y * MW + 2] = 1;
+        let gw = w.width;
+        for y in 1..(w.height - 1) {
+            w.tiles[y * gw + 2] = 1;
         }
-        w.tiles[9 * MW + 3] = 1;
-        w.tiles[9 * MW + 4] = 1;
+        w.tiles[9 * gw + 3] = 1;
+        w.tiles[9 * gw + 4] = 1;
         w.spawn_dino(DinoType::Raptor, 3.6, 8.2, false, &mut gs.rng);
     }
     gs.player.x = 3.4;
@@ -1717,8 +1725,9 @@ fn third_person_wall_obscures_enemies_and_renders_full_cutaway_curtain() {
     );
     {
         let w = gs.world.as_mut().unwrap();
-        for y in 1..(MH - 1) {
-            w.tiles[y * MW + 2] = 0;
+        let gw = w.width;
+        for y in 1..(w.height - 1) {
+            w.tiles[y * gw + 2] = 0;
         }
     }
     let mut buf_open = vec![0u32; RW * RH];
@@ -1771,9 +1780,9 @@ fn third_person_rex_casts_animated_floor_and_wall_shadow() {
     gs.player.view = 1.0;
     {
         let w = gs.world.as_mut().unwrap();
-        for y in 1..(MH - 1) {
-            for x in 1..(MW - 1) {
-                w.tiles[y * MW + x] = 0;
+        for y in 1..(w.height - 1) {
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
             }
         }
         w.doors.clear();
@@ -1860,7 +1869,8 @@ fn third_person_rex_casts_animated_floor_and_wall_shadow() {
 
     // 4. Wall directly in front of Rex catches the upper shadow (climbing vertically).
     // Camera is at x=8.7, wall face at x=11.0 (wd=2.3); wall_base_y ~= 232, so scan 140..230.
-    gs.world.as_mut().unwrap().tiles[10 * MW + 11] = 1;
+    let gw = gs.world.as_ref().unwrap().width;
+    gs.world.as_mut().unwrap().tiles[10 * gw + 11] = 1;
     gs.player.x = 10.6;
     let (wall_with, wall_bg) = render_pair(&gs);
     let mut wall_shadow = 0usize;
@@ -1878,7 +1888,7 @@ fn third_person_rex_casts_animated_floor_and_wall_shadow() {
     );
 
     // 5. Shadow maintains a fixed global world orientation as Rex turns.
-    gs.world.as_mut().unwrap().tiles[10 * MW + 11] = 0;
+    gs.world.as_mut().unwrap().tiles[10 * gw + 11] = 0;
     gs.player.x = 10.0;
     gs.player.y = 10.5;
     let count_sides = |gs: &GameState| -> (usize, usize) {
@@ -1913,5 +1923,364 @@ fn third_person_rex_casts_animated_floor_and_wall_shadow() {
     assert!(
         south_l > south_r,
         "facing South should cast shadow predominantly left (left={south_l}, right={south_r})"
+    );
+}
+
+#[test]
+fn combat_triangle_parry_punish_lunge_and_buffer() {
+    let mut gs = make_game();
+    gs.load_level(0, false);
+    gs.mode = GameMode::Play;
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..(w.height - 1) {
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
+            }
+        }
+        w.doors.clear();
+        w.things.clear();
+        w.solid_indices.clear();
+        w.spawn_dino(DinoType::Raptor, 10.0, 10.5, false, &mut gs.rng);
+        w.things[0].hp = 200.0;
+        w.things[0].max_hp = 200.0;
+        w.things[0].state = DinoState::Wind;
+        w.things[0].tell = 0.35;
+    }
+    gs.player.x = 8.9;
+    gs.player.y = 10.5;
+    gs.player.ang = 0.0;
+    gs.player.update_basis();
+
+    // 1. Claw parry sets parry_t, hitstop, and impact_fx
+    hurt_dino(&mut gs, 0, 22.0, AttackKind::Claw, false);
+    assert!(gs.world.as_ref().unwrap().things[0].parry_t > 0.5);
+    assert!(gs.hitstop > 0.02);
+    assert!(gs.impact_fx > 0.5);
+    assert!(rex_rumble::ai::dino_committed(&gs.world.as_ref().unwrap().things[0]));
+
+    // 2. Bite punish during parry_t deals 2x damage (96)
+    gs.hitstop = 0.0;
+    let hp_before = gs.world.as_ref().unwrap().things[0].hp;
+    let atk = rex_rumble::world::AttackState {
+        kind: AttackKind::Bite,
+        t: 0.24,
+        done: true,
+        dur: 0.64,
+        at: 0.24,
+        reach: 2.05,
+        arc: 0.74,
+        dmg: 48.0,
+        max_targets: 2,
+    };
+    rex_rumble::combat::resolve_attack(&mut gs, atk);
+    assert_eq!(hp_before - gs.world.as_ref().unwrap().things[0].hp, 96.0);
+
+    // 3. Empty-air swing does NOT emit Bonk
+    gs.hitstop = 0.0;
+    gs.audio_events.clear();
+    gs.player.ang = PI;
+    gs.player.update_basis();
+    rex_rumble::combat::resolve_attack(&mut gs, atk);
+    assert!(
+        !gs.audio_events
+            .iter()
+            .any(|e| matches!(e, AudioEvent::Sfx(SfxKind::Bonk))),
+        "empty whiff must not emit Bonk"
+    );
+
+    // 4. Armor clank SFX on Trike front hit
+    let trike_idx = {
+        let w = gs.world.as_mut().unwrap();
+        w.spawn_dino(DinoType::Trike, 6.0, 10.5, false, &mut gs.rng);
+        let idx = w.things.len() - 1;
+        w.things[idx].angle = 0.0;
+        idx
+    };
+    gs.audio_events.clear();
+    hurt_dino(&mut gs, trike_idx, 22.0, AttackKind::Claw, false);
+    assert!(
+        gs.audio_events
+            .iter()
+            .any(|e| matches!(e, AudioEvent::Sfx(SfxKind::Armor))),
+        "front Trike hit must emit SfxKind::Armor"
+    );
+
+    // 5. Bite forward lunge & 140ms attack input buffer
+    gs.player.atk = None;
+    gs.player.atk_buf = None;
+    gs.player.ang = 0.0;
+    gs.player.update_basis();
+    let x0 = gs.player.x;
+    rex_rumble::combat::attack(&mut gs, AttackKind::Bite);
+    // Queue a Claw immediately while Bite is active
+    rex_rumble::combat::attack(&mut gs, AttackKind::Claw);
+    assert!(matches!(gs.player.atk_buf, Some((AttackKind::Claw, _))));
+    gs.update(0.1);
+    assert!(gs.player.x > x0 + 0.1, "Bite should lunge player forward slightly");
+    for _ in 0..45 {
+        gs.update(1.0 / 60.0);
+    }
+    // Buffered claw should have fired or cleared cleanly after Bite ended
+    assert!(gs.player.atk_buf.is_none());
+}
+
+#[test]
+fn roar_meter_and_star_expansion() {
+    let mut gs = make_game();
+    gs.start_game(false);
+    assert_eq!(gs.player.max_roars, 1);
+    assert_eq!(gs.player.roars, 1);
+    assert_eq!(gs.player.roar_meter, 0.0);
+
+    // Spend roar -> combat meter refills it
+    rex_rumble::combat::do_roar(&mut gs);
+    assert_eq!(gs.player.roars, 0);
+    rex_rumble::combat::charge_roar(&mut gs, 0.6);
+    assert_eq!(gs.player.roars, 0);
+    assert!((gs.player.roar_meter - 0.6).abs() < 1e-4);
+    rex_rumble::combat::charge_roar(&mut gs, 0.5);
+    assert_eq!(gs.player.roars, 1);
+    assert_eq!(gs.player.roar_meter, 0.0);
+
+    // Star pickups expand max_roars 1 -> 2 -> 3 with filled charge
+    let star_pos = (gs.player.x, gs.player.y);
+    gs.world
+        .as_mut()
+        .unwrap()
+        .spawn_item(ItemType::Star, star_pos.0, star_pos.1, &mut gs.rng);
+    let idx1 = gs.world.as_ref().unwrap().things.len() - 1;
+    pickup(&mut gs, idx1);
+    assert_eq!(gs.player.max_roars, 2);
+    assert_eq!(gs.player.roars, 2);
+
+    gs.world
+        .as_mut()
+        .unwrap()
+        .spawn_item(ItemType::Star, star_pos.0, star_pos.1, &mut gs.rng);
+    let idx2 = gs.world.as_ref().unwrap().things.len() - 1;
+    pickup(&mut gs, idx2);
+    assert_eq!(gs.player.max_roars, 3);
+    assert_eq!(gs.player.roars, 3);
+
+    // Extra star at full 3/3 awards bonus points
+    let s0 = gs.total_score;
+    gs.world
+        .as_mut()
+        .unwrap()
+        .spawn_item(ItemType::Star, star_pos.0, star_pos.1, &mut gs.rng);
+    let idx3 = gs.world.as_ref().unwrap().things.len() - 1;
+    pickup(&mut gs, idx3);
+    assert_eq!(gs.player.max_roars, 3);
+    assert_eq!(gs.total_score, s0 + 50);
+}
+
+#[test]
+fn bone_king_boss_attacks() {
+    let mut gs = make_game();
+    gs.load_level(5, false);
+    gs.mode = GameMode::Play;
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..(w.height - 1) {
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
+            }
+        }
+        w.doors.clear();
+        w.things.clear();
+        w.solid_indices.clear();
+        w.spawn_dino(DinoType::King, 12.0, 12.0, true, &mut gs.rng);
+        w.things[0].state = DinoState::Chase;
+        w.things[0].angle = 0.0;
+    }
+    gs.player.x = 14.5;
+    gs.player.y = 12.0;
+    gs.player.hp = gs.player.max_hp;
+    gs.player.inv_t = 0.0;
+
+    // 1. Enrage triggers below 60% HP
+    gs.world.as_mut().unwrap().things[0].hp = gs.world.as_ref().unwrap().things[0].max_hp * 0.55;
+    update_dino(&mut gs, 0, 1.0 / 60.0);
+    assert!(gs.world.as_ref().unwrap().things[0].overheat);
+
+    // 2. Royal Stomp shockwave hurts nearby player and opens recover window
+    gs.world.as_mut().unwrap().things[0].stomp_t = 0.01;
+    gs.world.as_mut().unwrap().things[0].rearing = 0.0;
+    gs.world.as_mut().unwrap().things[0].charging = 0.0;
+    let hp0 = gs.player.hp;
+    update_dino(&mut gs, 0, 1.0 / 60.0);
+    assert!(gs.player.hp < hp0, "Royal Stomp should damage nearby player");
+    assert!(gs.world.as_ref().unwrap().things[0].recover > 0.0);
+
+    // 3. Crown Charge wall-bonk stuns the Bone King
+    {
+        let w = gs.world.as_mut().unwrap();
+        let gw = w.width;
+        w.tiles[12 * gw + 13] = 1;
+        let t = &mut w.things[0];
+        t.x = 12.6;
+        t.y = 12.5;
+        t.state = DinoState::Chase;
+        t.stomp_t = 0.0;
+        t.charging = 0.8;
+        t.charge_x = 1.0;
+        t.charge_y = 0.0;
+    }
+    update_dino(&mut gs, 0, 1.0 / 60.0);
+    assert_eq!(gs.world.as_ref().unwrap().things[0].state, DinoState::Stun);
+}
+
+#[test]
+fn variable_grid_sizes_and_spawn_triggers() {
+    use rex_rumble::levels::{SpawnAt, SpawnTrigger, TriggerCond};
+    use rex_rumble::validation::get_editor_validation_with_triggers;
+
+    let mut gs = make_game();
+    // All 7 shipped floors pass validation with 0 errors and 0 warnings!
+    for (i, lvl) in gs.levels.iter().enumerate() {
+        let res = get_editor_validation_with_triggers(
+            &lvl.grid,
+            lvl.goal_enum(),
+            lvl.boss_key,
+            lvl.floor == "water",
+            &lvl.triggers,
+        );
+        assert!(
+            res.valid && res.errors.is_empty() && res.warnings.is_empty(),
+            "floor {i} '{}' failed audit: errors={:?}, warnings={:?}",
+            lvl.name,
+            res.errors,
+            res.warnings
+        );
+    }
+
+    // Chained KillEnemy -> AfterTrigger test on a 28x28 map
+    let mut lvl = gs.levels[1].clone();
+    lvl.goal = Some("boss".to_string());
+    lvl.triggers = vec![
+        SpawnTrigger {
+            id: 1,
+            cond: TriggerCond::KillEnemy,
+            target_x: 18,
+            target_y: 20,
+            target_ch: None,
+            after_id: None,
+            delay: 0.0,
+            spawn_ch: 'r',
+            count: 1,
+            at: SpawnAt::Tile,
+            spawn_x: 18,
+            spawn_y: 19,
+            msg: "Backup!".to_string(),
+        },
+        SpawnTrigger {
+            id: 2,
+            cond: TriggerCond::AfterTrigger,
+            target_x: 0,
+            target_y: 0,
+            target_ch: None,
+            after_id: Some(1),
+            delay: 0.0,
+            spawn_ch: 'C',
+            count: 1,
+            at: SpawnAt::NearPlayer,
+            spawn_x: 0,
+            spawn_y: 0,
+            msg: "Boss arrives!".to_string(),
+        },
+    ];
+    gs.levels[1] = lvl;
+    gs.load_level(1, false);
+    assert!(!gs.world.as_ref().unwrap().goal_met, "exit waits for triggered boss");
+
+    let trike_i = gs
+        .world
+        .as_ref()
+        .unwrap()
+        .things
+        .iter()
+        .position(|t| t.spawn_tile == Some((18, 20)))
+        .expect("trike spawn tile");
+    scare_off(&mut gs, trike_i);
+    rex_rumble::combat::tick_triggers(&mut gs, 0.05); // fires T1, arms T2
+    rex_rumble::combat::tick_triggers(&mut gs, 0.05); // fires T2 (boss)
+    let boss_i = gs
+        .world
+        .as_ref()
+        .unwrap()
+        .things
+        .iter()
+        .position(|t| t.is_boss && t.alive)
+        .expect("chained boss should have spawned");
+    scare_off(&mut gs, boss_i);
+    assert!(gs.world.as_ref().unwrap().goal_met, "exit opens after chained boss dies");
+}
+
+#[test]
+fn easier_mode_score_scaling_and_rank_calibration() {
+    let run_full_clear = |easy: bool| -> rex_rumble::world::FloorScoreReport {
+        let mut gs = make_game();
+        gs.start_game(easy);
+        let eggs: Vec<usize> = gs
+            .world
+            .as_ref()
+            .unwrap()
+            .things
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.kind == ThingKind::Item && t.item_type == Some(ItemType::Egg))
+            .map(|(i, _)| i)
+            .collect();
+        for ei in eggs {
+            pickup(&mut gs, ei);
+        }
+        let dinos: Vec<usize> = gs
+            .world
+            .as_ref()
+            .unwrap()
+            .things
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.kind == ThingKind::Dino)
+            .map(|(i, _)| i)
+            .collect();
+        let total_hp: f32 = {
+            let w = gs.world.as_ref().unwrap();
+            dinos.iter().map(|&i| w.things[i].max_hp).sum()
+        };
+        for di in dinos {
+            scare_off(&mut gs, di);
+        }
+        let w = gs.world.as_mut().unwrap();
+        w.dmg_dealt = total_hp;
+        w.interrupts = 4;
+        w.punish_bites = 4;
+        w.roar_stuns = 6;
+        w.time = 20.0;
+        gs.level_clear();
+        gs.last_report.clone().unwrap()
+    };
+
+    let normal = run_full_clear(false);
+    let easy = run_full_clear(true);
+    assert_eq!(normal.rank, "S");
+    assert!(!normal.easy);
+    assert!(easy.easy);
+    assert!(
+        easy.floor_total < normal.floor_total,
+        "easy score ({}) must be below normal ({})",
+        easy.floor_total,
+        normal.floor_total
+    );
+    let ratio = easy.floor_total as f32 / normal.floor_total as f32;
+    assert!(
+        (0.58..=0.62).contains(&ratio),
+        "easy score should be ~0.6x of normal, got {ratio:.3}"
+    );
+    assert!(
+        !matches!(easy.rank, "S" | "A"),
+        "easy mode must cap below A/S, got {}",
+        easy.rank
     );
 }

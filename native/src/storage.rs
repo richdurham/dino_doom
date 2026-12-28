@@ -238,11 +238,17 @@ pub struct FloorBest {
     pub rank: String,
 }
 
+fn default_saved_max_roars() -> i32 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedRun {
     pub floor: usize,
     pub score: u32,
     pub roars: i32,
+    #[serde(default = "default_saved_max_roars")]
+    pub max_roars: i32,
     pub easy: bool,
 }
 
@@ -311,7 +317,8 @@ impl Settings {
             if g.floor == 0 || g.floor >= level_count {
                 self.run = None;
             } else {
-                g.roars = g.roars.clamp(0, max_roars);
+                g.max_roars = g.max_roars.clamp(1, max_roars);
+                g.roars = g.roars.clamp(0, g.max_roars);
             }
         }
     }

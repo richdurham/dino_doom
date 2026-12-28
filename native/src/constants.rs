@@ -2,6 +2,9 @@ use std::f32::consts::{PI, TAU};
 
 pub const MW: usize = 24;
 pub const MH: usize = 24;
+pub const MIN_MAP: usize = 16;
+pub const MAX_MAP: usize = 32;
+pub const EDITOR_SIZES: [usize; 3] = [24, 28, 32];
 pub const RW: usize = 480;
 pub const MAX_RW: usize = 768;
 pub const RH: usize = 270;

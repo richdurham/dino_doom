@@ -7,6 +7,7 @@ pub enum SfxKind {
     Bite,
     Chomp(bool),    // true = punished double damage
     Hit,
+    Armor,          // deflected off armored scales/horns
     Tell(usize),    // voice id 0..=3
     Pounce,
     Parry,

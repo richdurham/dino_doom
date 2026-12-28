@@ -1,21 +1,27 @@
 use crate::audio::music::TRACKS;
 use crate::constants::{
-    ed_tile_info, hex_color, rgba, CEIL_TEXS, ED_PALETTE, EdPattern, EdTileInfo, FLOOR_TEXS, INK,
-    MH, MW,
+    ed_tile_info, hex_color, rgba, CEIL_TEXS, ED_PALETTE, EDITOR_SIZES, EdPattern, EdTileInfo,
+    FLOOR_TEXS, INK, MAX_MAP, MH, MIN_MAP, MW,
 };
-use crate::levels::{clean_level, goal_of, pad_grid, ExitGoal, LevelDef};
+use crate::levels::{
+    clean_level, goal_of, grid_dims, pad_grid, pad_grid_to, ExitGoal, LevelDef, SpawnAt,
+    SpawnTrigger, TriggerCond,
+};
 use crate::math::clamp;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::storage::exports_dir;
 use crate::storage::save_custom_levels;
 use crate::ui::{Canvas, FontCache, Rect, TextAlign, UH, UW};
-use crate::validation::get_editor_validation;
+use crate::validation::get_editor_validation_with_triggers;
 use crate::world::{GameMode, GameState};
 
 const GRID_X: i32 = 16;
 const GRID_Y: i32 = 44;
-const GRID_SIDE: i32 = 456; // 19 px * 24 cells
-const CELL: f32 = GRID_SIDE as f32 / MW as f32;
+const GRID_SIDE: i32 = 456;
+
+const TRIGGER_SPAWN_CHARS: [char; 13] = [
+    'r', 't', 'p', 'c', 'b', 'v', 'C', 'X', 'S', '$', 'm', 'k', 's',
+];
 
 #[derive(Debug, Clone)]
 pub enum EditorAction {
@@ -24,12 +30,25 @@ pub enum EditorAction {
     Paint { x: usize, y: usize, erase: bool },
     CycleFloorTex,
     CycleCeilTex,
+    CycleSize,
     CycleGoal,
     ToggleBossKey,
     CycleMusic,
     ToggleListen,
     AdjustCeilH(f32),
     FocusName,
+    SetPanel(EditorPanel),
+    AddTrigger,
+    SelectTrigger(usize),
+    DeleteTrigger,
+    TrCycleCond,
+    TrCycleSpawn,
+    TrCycleCount,
+    TrCycleAt,
+    TrCycleDelay,
+    TrCycleAfter,
+    TrPickTarget,
+    TrPickSpawn,
     Playtest,
     ConfirmPlaytest,
     ExportJson,
@@ -59,12 +78,28 @@ pub enum EditorFocus {
     Ui,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorPanel {
+    Palette,
+    Triggers,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GridPickMode {
+    None,
+    TriggerTarget,
+    TriggerSpawn,
+}
+
 pub struct EditorState {
     pub floor_idx: usize,
     pub active_char: char,
     pub grid: Vec<String>,
     pub cursor: (usize, usize),
     pub focus: EditorFocus,
+    pub panel: EditorPanel,
+    pub selected_trigger: usize,
+    pub pick_mode: GridPickMode,
     pub ui_focus: usize,
     pub confirm_yes: bool,
     pub hover: Option<(usize, usize)>,
@@ -87,6 +122,9 @@ impl Default for EditorState {
             grid: vec![".".repeat(MW); MH],
             cursor: (1, 1),
             focus: EditorFocus::Grid,
+            panel: EditorPanel::Palette,
+            selected_trigger: 0,
+            pick_mode: GridPickMode::None,
             ui_focus: 0,
             confirm_yes: true,
             hover: None,
@@ -104,6 +142,15 @@ impl Default for EditorState {
 }
 
 impl EditorState {
+    pub fn dims(&self) -> (usize, usize) {
+        grid_dims(&self.grid)
+    }
+
+    fn cell_size(&self) -> f32 {
+        let (gw, gh) = self.dims();
+        GRID_SIDE as f32 / gw.max(gh).max(1) as f32
+    }
+
     pub fn open(&mut self, gs: &mut GameState, floor_idx: usize) {
         let idx = floor_idx.min(gs.levels.len().saturating_sub(1));
         gs.ed_prev_mode = gs.mode;
@@ -114,6 +161,7 @@ impl EditorState {
         self.confirm = EditorConfirm::None;
         self.confirm_yes = true;
         self.focus = EditorFocus::Grid;
+        self.pick_mode = GridPickMode::None;
         self.editing_name = false;
         self.drawing = false;
         self.last_cell = None;
@@ -125,6 +173,8 @@ impl EditorState {
         self.floor_idx = idx;
         let lvl = &gs.levels[idx];
         self.grid = pad_grid(&lvl.grid);
+        self.selected_trigger = 0;
+        self.pick_mode = GridPickMode::None;
         self.cursor = (1, 1);
         'find_p: for (y, row) in self.grid.iter().enumerate() {
             for (x, ch) in row.chars().enumerate() {
@@ -140,12 +190,52 @@ impl EditorState {
         self.note = format!("Editing Floor {}: {}", idx + 1, lvl.name);
     }
 
+    pub fn resize_floor(&mut self, gs: &mut GameState, new_w: usize, new_h: usize) {
+        let new_w = new_w.clamp(MIN_MAP, MAX_MAP);
+        let new_h = new_h.clamp(MIN_MAP, MAX_MAP);
+        let (old_w, old_h) = self.dims();
+        let border_ch = self
+            .grid
+            .first()
+            .and_then(|r| r.chars().next())
+            .filter(|c| *c != '.')
+            .unwrap_or('#');
+
+        let mut next: Vec<Vec<char>> = vec![vec!['.'; new_w]; new_h];
+        for y in 0..new_h {
+            for x in 0..new_w {
+                if x == 0 || y == 0 || x == new_w - 1 || y == new_h - 1 {
+                    next[y][x] = border_ch;
+                } else if y < old_h.saturating_sub(1) && x < old_w.saturating_sub(1) {
+                    if let Some(ch) = self.grid[y].chars().nth(x) {
+                        next[y][x] = ch;
+                    }
+                }
+            }
+        }
+        self.grid = next
+            .into_iter()
+            .map(|r| r.into_iter().collect::<String>())
+            .collect();
+        self.cursor.0 = self.cursor.0.min(new_w - 1);
+        self.cursor.1 = self.cursor.1.min(new_h - 1);
+        for tr in &mut gs.levels[self.floor_idx].triggers {
+            tr.target_x = tr.target_x.min(new_w - 1);
+            tr.target_y = tr.target_y.min(new_h - 1);
+            tr.spawn_x = tr.spawn_x.min(new_w - 1);
+            tr.spawn_y = tr.spawn_y.min(new_h - 1);
+        }
+        self.save_current(gs);
+        self.note = format!("Resized floor to {new_w}x{new_h}");
+    }
+
     pub fn move_cursor(&mut self, dir: i8) {
+        let (gw, gh) = self.dims();
         match dir {
             1 => self.cursor.1 = self.cursor.1.saturating_sub(1),
-            2 => self.cursor.1 = (self.cursor.1 + 1).min(MH - 1),
+            2 => self.cursor.1 = (self.cursor.1 + 1).min(gh - 1),
             3 => self.cursor.0 = self.cursor.0.saturating_sub(1),
-            4 => self.cursor.0 = (self.cursor.0 + 1).min(MW - 1),
+            4 => self.cursor.0 = (self.cursor.0 + 1).min(gw - 1),
             _ => {}
         }
     }
@@ -244,7 +334,8 @@ impl EditorState {
     }
 
     pub fn save_current(&self, gs: &mut GameState) {
-        if self.grid.len() != MH || self.floor_idx >= gs.levels.len() {
+        let (_, gh) = self.dims();
+        if self.grid.len() != gh || self.floor_idx >= gs.levels.len() {
             return;
         }
         gs.levels[self.floor_idx].grid = self.grid.clone();
@@ -256,6 +347,7 @@ impl EditorState {
     pub fn close(&mut self, gs: &mut GameState) {
         self.listen_track = None;
         self.editing_name = false;
+        self.pick_mode = GridPickMode::None;
         self.confirm = EditorConfirm::None;
         self.save_current(gs);
         if gs.ed_prev_mode == GameMode::Play || gs.ed_prev_mode == GameMode::Paused {
@@ -266,18 +358,52 @@ impl EditorState {
         }
     }
 
+    pub fn handle_grid_pick(&mut self, gs: &mut GameState, gx: usize, gy: usize) -> bool {
+        if self.pick_mode == GridPickMode::None {
+            return false;
+        }
+        if let Some(tr) = gs.levels[self.floor_idx]
+            .triggers
+            .get_mut(self.selected_trigger)
+        {
+            match self.pick_mode {
+                GridPickMode::TriggerTarget => {
+                    tr.target_x = gx;
+                    tr.target_y = gy;
+                    tr.target_ch = None;
+                    self.note = format!("Trigger #{} target set to ({gx},{gy})", tr.id);
+                }
+                GridPickMode::TriggerSpawn => {
+                    tr.spawn_x = gx;
+                    tr.spawn_y = gy;
+                    tr.at = SpawnAt::Tile;
+                    self.note = format!("Trigger #{} spawn set to ({gx},{gy})", tr.id);
+                }
+                GridPickMode::None => {}
+            }
+        }
+        self.pick_mode = GridPickMode::None;
+        self.drawing = false;
+        self.last_cell = None;
+        self.save_current(gs);
+        true
+    }
+
     pub fn paint_cell(&mut self, gs: &mut GameState, gx: usize, gy: usize, ch: char) {
-        if gx >= MW || gy >= MH {
+        let (gw, gh) = self.dims();
+        if gx >= gw || gy >= gh {
+            return;
+        }
+        if self.handle_grid_pick(gs, gx, gy) {
             return;
         }
         let mut row: Vec<char> = self.grid[gy].chars().collect();
-        while row.len() < MW {
+        while row.len() < gw {
             row.push('.');
         }
         if row[gx] == ch {
             return;
         }
-        // Unique player / exit placement
         if ch == 'P' || ch == 'E' {
             for r_str in &mut self.grid {
                 let mut rc: Vec<char> = r_str.chars().collect();
@@ -297,6 +423,9 @@ impl EditorState {
     }
 
     pub fn paint_line(&mut self, gs: &mut GameState, x0: usize, y0: usize, x1: usize, y1: usize, ch: char) {
+        if self.pick_mode != GridPickMode::None {
+            return;
+        }
         let dx = x1 as isize - x0 as isize;
         let dy = y1 as isize - y0 as isize;
         let n = dx.abs().max(dy.abs());
@@ -334,6 +463,7 @@ impl EditorState {
             "goal": goal_of(lvl).as_str(),
             "bossKey": lvl.boss_key,
             "music": lvl.music,
+            "triggers": lvl.triggers,
             "grid": self.grid,
         });
         serde_json::to_string_pretty(&payload).unwrap_or_default()
@@ -373,13 +503,14 @@ impl EditorState {
             return Err("Clipboard is empty.");
         }
         let imported: Option<LevelDef> = match serde_json::from_str::<serde_json::Value>(trimmed) {
-            Ok(serde_json::Value::Array(arr)) if arr.len() == MH => {
+            Ok(serde_json::Value::Array(arr)) if (MIN_MAP..=MAX_MAP).contains(&arr.len()) => {
                 let mut lvl = gs.levels[self.floor_idx].clone();
                 let grid_raw: Vec<String> = arr
                     .iter()
                     .map(|v| v.as_str().unwrap_or("").to_string())
                     .collect();
-                lvl.grid = pad_grid(&grid_raw);
+                let (gw, gh) = grid_dims(&grid_raw);
+                lvl.grid = pad_grid_to(&grid_raw, gw, gh);
                 Some(lvl)
             }
             Ok(val) => clean_level(&val, &gs.levels[self.floor_idx]),
@@ -389,7 +520,7 @@ impl EditorState {
                     .map(|l| l.trim().trim_matches(|c| c == '"' || c == '\'' || c == ',').to_string())
                     .filter(|l| !l.is_empty())
                     .collect();
-                if lines.len() == MH {
+                if (MIN_MAP..=MAX_MAP).contains(&lines.len()) {
                     let mut lvl = gs.levels[self.floor_idx].clone();
                     lvl.grid = pad_grid(&lines);
                     Some(lvl)
@@ -400,10 +531,11 @@ impl EditorState {
         };
 
         let Some(new_lvl) = imported else {
-            return Err("Import needs 24x24 grid or valid level JSON.");
+            return Err("Import needs 16..32 grid or valid level JSON.");
         };
         gs.levels[self.floor_idx] = new_lvl;
         self.grid = gs.levels[self.floor_idx].grid.clone();
+        self.selected_trigger = 0;
         if self.listen_track.is_some() {
             self.listen_track = TRACKS
                 .iter()
@@ -426,12 +558,20 @@ impl EditorState {
     }
 
     pub fn cell_from_point(&self, px: i32, py: i32) -> Option<(usize, usize)> {
-        if px < GRID_X || py < GRID_Y || px >= GRID_X + GRID_SIDE || py >= GRID_Y + GRID_SIDE {
+        let (gw, gh) = self.dims();
+        let cell = self.cell_size();
+        let map_w = gw as f32 * cell;
+        let map_h = gh as f32 * cell;
+        if (px as f32) < GRID_X as f32
+            || (py as f32) < GRID_Y as f32
+            || (px as f32) >= GRID_X as f32 + map_w
+            || (py as f32) >= GRID_Y as f32 + map_h
+        {
             return None;
         }
-        let gx = ((px - GRID_X) as f32 / CELL) as usize;
-        let gy = ((py - GRID_Y) as f32 / CELL) as usize;
-        Some((gx.min(MW - 1), gy.min(MH - 1)))
+        let gx = ((px - GRID_X) as f32 / cell) as usize;
+        let gy = ((py - GRID_Y) as f32 / cell) as usize;
+        Some((gx.min(gw - 1), gy.min(gh - 1)))
     }
 
     pub fn apply_action(&mut self, gs: &mut GameState, action: EditorAction) {
@@ -442,6 +582,7 @@ impl EditorState {
             }
             EditorAction::SelectTile(ch) => {
                 self.active_char = ch;
+                self.pick_mode = GridPickMode::None;
                 self.editing_name = false;
             }
             EditorAction::Paint { x, y, erase } => {
@@ -459,6 +600,17 @@ impl EditorState {
                 let idx = CEIL_TEXS.iter().position(|&f| f == cur.as_str()).unwrap_or(0);
                 gs.levels[self.floor_idx].ceil = CEIL_TEXS[(idx + 1) % CEIL_TEXS.len()].to_string();
                 self.save_current(gs);
+            }
+            EditorAction::CycleSize => {
+                let (gw, gh) = self.dims();
+                let cur = gw.max(gh);
+                let next_idx = EDITOR_SIZES
+                    .iter()
+                    .position(|&s| s == cur)
+                    .map(|i| (i + 1) % EDITOR_SIZES.len())
+                    .unwrap_or(0);
+                let ns = EDITOR_SIZES[next_idx];
+                self.resize_floor(gs, ns, ns);
             }
             EditorAction::CycleGoal => {
                 let cur = goal_of(&gs.levels[self.floor_idx]);
@@ -506,9 +658,119 @@ impl EditorState {
             EditorAction::FocusName => {
                 self.editing_name = !self.editing_name;
             }
+            EditorAction::SetPanel(p) => {
+                self.panel = p;
+                self.pick_mode = GridPickMode::None;
+                self.editing_name = false;
+            }
+            EditorAction::AddTrigger => {
+                let triggers = &mut gs.levels[self.floor_idx].triggers;
+                if triggers.len() < 16 {
+                    let next_id = triggers.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+                    let (cx, cy) = self.cursor;
+                    triggers.push(SpawnTrigger::default_new(next_id, cx, cy));
+                    self.selected_trigger = triggers.len() - 1;
+                    self.note = format!("Added trigger #{next_id}");
+                    self.save_current(gs);
+                }
+            }
+            EditorAction::SelectTrigger(i) => {
+                self.selected_trigger = i;
+                self.pick_mode = GridPickMode::None;
+            }
+            EditorAction::DeleteTrigger => {
+                let triggers = &mut gs.levels[self.floor_idx].triggers;
+                if self.selected_trigger < triggers.len() {
+                    let removed = triggers.remove(self.selected_trigger);
+                    if self.selected_trigger >= triggers.len() && !triggers.is_empty() {
+                        self.selected_trigger = triggers.len() - 1;
+                    }
+                    self.pick_mode = GridPickMode::None;
+                    self.note = format!("Deleted trigger #{}", removed.id);
+                    self.save_current(gs);
+                }
+            }
+            EditorAction::TrCycleCond => {
+                if let Some(tr) = gs.levels[self.floor_idx].triggers.get_mut(self.selected_trigger) {
+                    let i = TriggerCond::ALL.iter().position(|&c| c == tr.cond).unwrap_or(0);
+                    tr.cond = TriggerCond::ALL[(i + 1) % TriggerCond::ALL.len()];
+                    self.save_current(gs);
+                }
+            }
+            EditorAction::TrCycleSpawn => {
+                if let Some(tr) = gs.levels[self.floor_idx].triggers.get_mut(self.selected_trigger) {
+                    let i = TRIGGER_SPAWN_CHARS.iter().position(|&c| c == tr.spawn_ch).unwrap_or(0);
+                    tr.spawn_ch = TRIGGER_SPAWN_CHARS[(i + 1) % TRIGGER_SPAWN_CHARS.len()];
+                    self.save_current(gs);
+                }
+            }
+            EditorAction::TrCycleCount => {
+                if let Some(tr) = gs.levels[self.floor_idx].triggers.get_mut(self.selected_trigger) {
+                    tr.count = if tr.count >= 4 { 1 } else { tr.count + 1 };
+                    self.save_current(gs);
+                }
+            }
+            EditorAction::TrCycleAt => {
+                if let Some(tr) = gs.levels[self.floor_idx].triggers.get_mut(self.selected_trigger) {
+                    let i = SpawnAt::ALL.iter().position(|&a| a == tr.at).unwrap_or(0);
+                    tr.at = SpawnAt::ALL[(i + 1) % SpawnAt::ALL.len()];
+                    self.save_current(gs);
+                }
+            }
+            EditorAction::TrCycleDelay => {
+                if let Some(tr) = gs.levels[self.floor_idx].triggers.get_mut(self.selected_trigger) {
+                    const DELAYS: [f32; 5] = [0.0, 0.5, 1.0, 2.0, 3.5];
+                    let i = DELAYS.iter().position(|&d| (d - tr.delay).abs() < 0.2).unwrap_or(0);
+                    tr.delay = DELAYS[(i + 1) % DELAYS.len()];
+                    self.save_current(gs);
+                }
+            }
+            EditorAction::TrCycleAfter => {
+                let ids: Vec<u32> = gs.levels[self.floor_idx]
+                    .triggers
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != self.selected_trigger)
+                    .map(|(_, t)| t.id)
+                    .collect();
+                if let Some(tr) = gs.levels[self.floor_idx].triggers.get_mut(self.selected_trigger) {
+                    if ids.is_empty() {
+                        tr.after_id = None;
+                    } else {
+                        let next = match tr.after_id {
+                            None => Some(ids[0]),
+                            Some(cur) => {
+                                let pos = ids.iter().position(|&id| id == cur);
+                                match pos {
+                                    Some(p) if p + 1 < ids.len() => Some(ids[p + 1]),
+                                    _ => None,
+                                }
+                            }
+                        };
+                        tr.after_id = next;
+                    }
+                    self.save_current(gs);
+                }
+            }
+            EditorAction::TrPickTarget => {
+                self.pick_mode = GridPickMode::TriggerTarget;
+                self.focus = EditorFocus::Grid;
+                self.note = "Click or press Space on target enemy tile".to_string();
+            }
+            EditorAction::TrPickSpawn => {
+                self.pick_mode = GridPickMode::TriggerSpawn;
+                self.focus = EditorFocus::Grid;
+                self.note = "Click or press Space on spawn tile".to_string();
+            }
             EditorAction::Playtest => {
                 let lvl = &gs.levels[self.floor_idx];
-                let val = get_editor_validation(&self.grid, goal_of(lvl), lvl.boss_key, lvl.floor == "water");
+                let val = get_editor_validation_with_triggers(
+                    &self.grid,
+                    goal_of(lvl),
+                    lvl.boss_key,
+                    lvl.floor == "water",
+                    &lvl.triggers,
+                );
                 if !val.valid {
                     self.confirm = EditorConfirm::PlaytestWithErrors;
                     self.confirm_yes = true;
@@ -523,7 +785,9 @@ impl EditorState {
                 gs.playtesting = true;
                 gs.total_score = 0;
                 gs.player.eggs = 0;
+                gs.player.max_roars = 1;
                 gs.player.roars = 1;
+                gs.player.roar_meter = 0.0;
                 gs.load_level(self.floor_idx, false);
             }
             EditorAction::ExportJson | EditorAction::ImportJson => {}
@@ -562,7 +826,9 @@ fn draw_tile_pattern(c: &mut Canvas, px: i32, py: i32, w: i32, h: i32, info: &Ed
         }
         EdPattern::Grain => {
             c.fill_rect(px + 4, py, 1, h, acc);
-            c.fill_rect(px + 11, py, 1, h, acc);
+            if w > 12 {
+                c.fill_rect(px + 11, py, 1, h, acc);
+            }
         }
         EdPattern::Crack => {
             c.draw_thick_line(px as f32 + 2.0, py as f32 + 2.0, px as f32 + w as f32 * 0.5, py as f32 + h as f32 * 0.5, 1.5, acc, 1.0);
@@ -570,7 +836,7 @@ fn draw_tile_pattern(c: &mut Canvas, px: i32, py: i32, w: i32, h: i32, info: &Ed
         }
         EdPattern::Speckle => {
             for (ox, oy) in [(3, 4), (11, 6), (6, 12), (14, 14)] {
-                c.fill_rect(px + ox.min(w - 2), py + oy.min(h - 2), 2, 2, acc);
+                c.fill_rect(px + ox.min((w - 2).max(1)), py + oy.min((h - 2).max(1)), 2, 2, acc);
             }
         }
         EdPattern::Shimmer => {
@@ -592,6 +858,7 @@ fn category_accent(ch: char) -> u32 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ed_btn(
     c: &mut Canvas,
     fonts: &mut FontCache,
@@ -618,7 +885,7 @@ fn ed_btn(
         label,
         x as f32 + w as f32 * 0.5,
         y as f32 + h as f32 * 0.5,
-        13,
+        12,
         fg,
         TextAlign::Center,
         1.0,
@@ -636,14 +903,21 @@ pub fn draw_editor(
     c.clear(rgba(0x0c, 0x1a, 0x13, 255));
 
     let lvl = &gs.levels[ed.floor_idx];
-    let val = get_editor_validation(&ed.grid, goal_of(lvl), lvl.boss_key, lvl.floor == "water");
+    let (gw, gh) = ed.dims();
+    let cell = ed.cell_size();
+    let val = get_editor_validation_with_triggers(
+        &ed.grid,
+        goal_of(lvl),
+        lvl.boss_key,
+        lvl.floor == "water",
+        &lvl.triggers,
+    );
 
     // Top bar
     c.fill_rect(0, 0, UW as i32, 36, rgba(0x13, 0x2b, 0x1f, 255));
     c.fill_rect(0, 34, UW as i32, 2, rgba(59, 99, 74, 220));
     c.draw_text_outlined(fonts, "Editor", 14.0, 18.0, 18, rgba(0xff, 0xd2, 0x3f, 255), INK, 1, TextAlign::Left, 1.0);
 
-    // Floor buttons 1..7 (1-indexed to match Level Clear screen)
     for i in 0..gs.levels.len() {
         let bx = 108 + i as i32 * 28;
         let sel = i == ed.floor_idx;
@@ -667,8 +941,9 @@ pub fn draw_editor(
     ed_btn(c, fonts, &mut ed.hitboxes, 484, 6, 74, 24, "Import", rgba(0x20, 0x42, 0x31, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::ImportJson);
     ed_btn(c, fonts, &mut ed.hitboxes, 564, 6, 66, 24, "Reset", rgba(0x5a, 0x26, 0x26, 255), rgba(0xff, 0xc8, 0xc8, 255), EditorAction::ResetFloor);
 
-    // Explicit focus mode pill so keyboard/gamepad users always know where Tab/Y puts them
-    let (mode_lbl, mode_bg, mode_fg) = if ed.focus == EditorFocus::Grid {
+    let (mode_lbl, mode_bg, mode_fg) = if ed.pick_mode != GridPickMode::None {
+        ("PICK TILE", rgba(0x4a, 0x30, 0x10, 255), rgba(0x6e, 0xe0, 0xf5, 255))
+    } else if ed.focus == EditorFocus::Grid {
         ("FOCUS: GRID", rgba(0x24, 0x4a, 0x2e, 255), rgba(0xa8, 0xdd, 0x6a, 255))
     } else {
         ("FOCUS: PANEL", rgba(0x4a, 0x3b, 0x16, 255), rgba(0xff, 0xd2, 0x3f, 255))
@@ -678,16 +953,19 @@ pub fn draw_editor(
 
     ed_btn(c, fonts, &mut ed.hitboxes, 852, 6, 94, 24, "Done (Esc)", rgba(0xff, 0xd2, 0x3f, 255), INK, EditorAction::Close);
 
-    // 24x24 grid
-    c.stroke_rect(GRID_X - 2, GRID_Y - 2, GRID_SIDE + 4, GRID_SIDE + 4, 2, rgba(0x4f, 0xa6, 0x57, 180));
-    for y in 0..MH {
+    // Variable grid
+    let map_w_px = (gw as f32 * cell).round() as i32;
+    let map_h_px = (gh as f32 * cell).round() as i32;
+    c.stroke_rect(GRID_X - 2, GRID_Y - 2, map_w_px + 4, map_h_px + 4, 2, rgba(0x4f, 0xa6, 0x57, 180));
+    let glyph_sz = if gw.max(gh) > 28 { 9 } else if gw.max(gh) > 24 { 10 } else { 12 };
+    for y in 0..gh {
         let row_chars: Vec<char> = ed.grid[y].chars().collect();
-        for x in 0..MW {
+        for x in 0..gw {
             let ch = *row_chars.get(x).unwrap_or(&'.');
-            let px = GRID_X + (x as f32 * CELL) as i32;
-            let py = GRID_Y + (y as f32 * CELL) as i32;
-            let cw = CELL.round() as i32;
-            let issue = val.tree_issues.contains_key(&(y * MW + x));
+            let px = GRID_X + (x as f32 * cell) as i32;
+            let py = GRID_Y + (y as f32 * cell) as i32;
+            let cw = cell.ceil() as i32;
+            let issue = val.tree_issues.contains_key(&(y * gw + x));
 
             if issue {
                 c.fill_rect(px, py, cw, cw, rgba(0x66, 0x14, 0x14, 255));
@@ -702,7 +980,7 @@ pub fn draw_editor(
                 c.fill_rect(px, py, cw, cw, rgba(0x22, 0x22, 0x22, 255));
             }
 
-            c.stroke_rect(px, py, cw, cw, 1, rgba(255, 255, 255, 20));
+            c.stroke_rect(px, py, cw, cw, 1, rgba(255, 255, 255, 18));
             if ch != '.' {
                 let mut s_buf = [0u8; 4];
                 let ch_s = ch.encode_utf8(&mut s_buf);
@@ -711,7 +989,7 @@ pub fn draw_editor(
                     ch_s,
                     px as f32 + cw as f32 * 0.5,
                     py as f32 + cw as f32 * 0.5,
-                    12,
+                    glyph_sz,
                     rgba(255, 255, 255, 255),
                     rgba(0, 0, 0, 180),
                     1,
@@ -722,14 +1000,35 @@ pub fn draw_editor(
         }
     }
 
-    // Keyboard/gamepad grid cursor (always shown)
+    // Trigger markers overlaid on the grid
+    for (i, tr) in lvl.triggers.iter().enumerate() {
+        let sel = i == ed.selected_trigger && ed.panel == EditorPanel::Triggers;
+        if tr.at == SpawnAt::Tile && tr.spawn_x < gw && tr.spawn_y < gh {
+            let px = GRID_X + (tr.spawn_x as f32 * cell) as i32;
+            let py = GRID_Y + (tr.spawn_y as f32 * cell) as i32;
+            let cw = cell.ceil() as i32;
+            let col = if sel { rgba(0x6e, 0xe0, 0xf5, 255) } else { rgba(0x6e, 0xe0, 0xf5, 180) };
+            c.stroke_rect(px + 1, py + 1, (cw - 2).max(2), (cw - 2).max(2), if sel { 2 } else { 1 }, col);
+            c.draw_text_outlined(fonts, &format!("T{}", tr.id), px as f32 + cw as f32 * 0.5, py as f32 + cw as f32 * 0.5, 9, col, INK, 1, TextAlign::Center, 1.0);
+        }
+        if tr.cond == TriggerCond::KillEnemy && tr.target_ch.is_none() && tr.target_x < gw && tr.target_y < gh {
+            let px = GRID_X + (tr.target_x as f32 * cell) as i32;
+            let py = GRID_Y + (tr.target_y as f32 * cell) as i32;
+            let cw = cell.ceil() as i32;
+            let col = if sel { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(0xff, 0xd2, 0x3f, 170) };
+            c.stroke_rect(px + 1, py + 1, (cw - 2).max(2), (cw - 2).max(2), if sel { 2 } else { 1 }, col);
+        }
+    }
+
+    // Cursor
     {
         let (cx, cy) = ed.cursor;
-        let px = GRID_X + (cx as f32 * CELL) as i32;
-        let py = GRID_Y + (cy as f32 * CELL) as i32;
-        let cw = CELL.round() as i32;
+        let px = GRID_X + (cx as f32 * cell) as i32;
+        let py = GRID_Y + (cy as f32 * cell) as i32;
+        let cw = cell.ceil() as i32;
         if ed.focus == EditorFocus::Grid {
-            c.stroke_rect(px, py, cw, cw, 2, rgba(0xa8, 0xdd, 0x6a, 255));
+            let col = if ed.pick_mode != GridPickMode::None { rgba(0x6e, 0xe0, 0xf5, 255) } else { rgba(0xa8, 0xdd, 0x6a, 255) };
+            c.stroke_rect(px, py, cw, cw, 2, col);
             c.stroke_rect(px - 1, py - 1, cw + 2, cw + 2, 1, rgba(0x10, 0x1c, 0x15, 220));
         } else {
             c.stroke_rect(px, py, cw, cw, 1, rgba(255, 255, 255, 130));
@@ -737,13 +1036,13 @@ pub fn draw_editor(
     }
     if let Some((hx, hy)) = ed.hover {
         if ed.hover != Some(ed.cursor) || ed.focus != EditorFocus::Grid {
-            let px = GRID_X + (hx as f32 * CELL) as i32;
-            let py = GRID_Y + (hy as f32 * CELL) as i32;
-            c.stroke_rect(px, py, CELL.round() as i32, CELL.round() as i32, 2, rgba(0xfb, 0xe4, 0x58, 255));
+            let px = GRID_X + (hx as f32 * cell) as i32;
+            let py = GRID_Y + (hy as f32 * cell) as i32;
+            c.stroke_rect(px, py, cell.ceil() as i32, cell.ceil() as i32, 2, rgba(0xfb, 0xe4, 0x58, 255));
         }
     }
 
-    // Bottom status bar under grid (truncated cleanly so it never collides with [x,y] readout)
+    // Bottom status bar under grid
     c.fill_pixel_panel(
         14,
         504,
@@ -760,14 +1059,16 @@ pub fn draw_editor(
         format!("i {}", val.warnings.join(" • "))
     } else {
         format!(
-            "OK: {} eggs, {} dinos, {} trees",
-            val.counts.eggs, val.counts.dinos, val.counts.trees
+            "OK {gw}x{gh}: {} eggs, {} dinos, {} trig",
+            val.counts.eggs,
+            val.counts.dinos,
+            lvl.triggers.len()
         )
     };
     let mut status_text = raw_status;
-    while fonts.measure(&status_text, 13) > 300.0 && status_text.len() > 6 {
+    while fonts.measure(&status_text, 12) > 300.0 && status_text.len() > 6 {
         status_text.pop();
-        if fonts.measure(&status_text, 13) <= 290.0 {
+        if fonts.measure(&status_text, 12) <= 290.0 {
             status_text.push_str("..");
             break;
         }
@@ -777,16 +1078,16 @@ pub fn draw_editor(
     } else {
         rgba(0xa8, 0xdd, 0x6a, 255)
     };
-    c.draw_text(fonts, &status_text, 22.0, 518.0, 13, status_col, TextAlign::Left, 1.0);
+    c.draw_text(fonts, &status_text, 22.0, 518.0, 12, status_col, TextAlign::Left, 1.0);
     if let Some((hx, hy)) = ed.hover.or(Some(ed.cursor)) {
-        if let Some(ch) = ed.grid[hy].chars().nth(hx) {
+        if let Some(ch) = ed.grid.get(hy).and_then(|r| r.chars().nth(hx)) {
             let lbl = ed_tile_info(ch).map(|i| i.label).unwrap_or("Empty");
             c.draw_text(
                 fonts,
                 &format!("[{hx},{hy}] {lbl} ({ch})"),
                 466.0,
                 518.0,
-                13,
+                12,
                 rgba(0xf7, 0xf0, 0xdd, 255),
                 TextAlign::Right,
                 1.0,
@@ -808,8 +1109,7 @@ pub fn draw_editor(
         rgba(180, 170, 145, 130),
     );
 
-    // Floor name input
-    let name_rect = Rect::new(sx + 10, 52, 230, 26);
+    let name_rect = Rect::new(sx + 10, 52, 162, 26);
     c.fill_rounded_rect(name_rect.x, name_rect.y, name_rect.w, name_rect.h, 5, rgba(0x0b, 0x15, 0x10, 255));
     c.stroke_rounded_rect(
         name_rect.x,
@@ -825,15 +1125,15 @@ pub fn draw_editor(
     } else {
         lvl.name.clone()
     };
-    c.draw_text(fonts, &shown_name, (name_rect.x + 8) as f32, (name_rect.y + 13) as f32, 13, rgba(0xf7, 0xf0, 0xdd, 255), TextAlign::Left, 1.0);
+    c.draw_text(fonts, &shown_name, (name_rect.x + 8) as f32, (name_rect.y + 13) as f32, 12, rgba(0xf7, 0xf0, 0xdd, 255), TextAlign::Left, 1.0);
     ed.hitboxes.push(EditorHitbox { rect: name_rect, action: EditorAction::FocusName });
 
-    ed_btn(c, fonts, &mut ed.hitboxes, sx + 248, 52, 96, 26, &format!("Floor: {}", lvl.floor), rgba(0x1d, 0x39, 0x2b, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::CycleFloorTex);
-    ed_btn(c, fonts, &mut ed.hitboxes, sx + 350, 52, 94, 26, &format!("Ceil: {}", lvl.ceil), rgba(0x1d, 0x39, 0x2b, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::CycleCeilTex);
+    ed_btn(c, fonts, &mut ed.hitboxes, sx + 178, 52, 74, 26, &format!("{gw}x{gh}"), rgba(0x28, 0x4d, 0x3a, 255), rgba(0xff, 0xd2, 0x3f, 255), EditorAction::CycleSize);
+    ed_btn(c, fonts, &mut ed.hitboxes, sx + 258, 52, 92, 26, &format!("Flr: {}", lvl.floor), rgba(0x1d, 0x39, 0x2b, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::CycleFloorTex);
+    ed_btn(c, fonts, &mut ed.hitboxes, sx + 356, 52, 88, 26, &format!("Ceil: {}", lvl.ceil), rgba(0x1d, 0x39, 0x2b, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::CycleCeilTex);
 
-    // Height slider
     let h_lbl = format!("Ceil H: {:.2}x", lvl.ceil_h);
-    c.draw_text(fonts, &h_lbl, (sx + 10) as f32, 99.0, 13, rgba(0xf7, 0xf0, 0xdd, 255), TextAlign::Left, 1.0);
+    c.draw_text(fonts, &h_lbl, (sx + 10) as f32, 99.0, 12, rgba(0xf7, 0xf0, 0xdd, 255), TextAlign::Left, 1.0);
     let ht = Rect::new(sx + 100, 93, 140, 12);
     c.fill_rounded_rect(ht.x, ht.y, ht.w, ht.h, 6, rgba(255, 255, 255, 45));
     let frac = ((lvl.ceil_h - 1.0) / 3.0).clamp(0.0, 1.0);
@@ -903,7 +1203,7 @@ pub fn draw_editor(
         EditorAction::ToggleListen,
     );
     let hint = if gs.pad_on {
-        "Stick/D-Pad move • A paint • X erase • LB/RB brush • Y panels • Start test"
+        "Stick move • A paint • X erase • LB/RB brush • Y panels • Start test"
     } else {
         "Arrows/WASD move • Space paint • Del erase • [/] brush • Tab panels • F5 test"
     };
@@ -918,61 +1218,139 @@ pub fn draw_editor(
         1.0,
     );
 
-    // Palette grid (30 tiles in 3 columns x 10 rows)
+    // Panel tab strip (Palette / Triggers)
+    ed_btn(
+        c,
+        fonts,
+        &mut ed.hitboxes,
+        sx,
+        196,
+        222,
+        26,
+        "Tiles & Entities",
+        if ed.panel == EditorPanel::Palette { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(0x1a, 0x34, 0x27, 255) },
+        if ed.panel == EditorPanel::Palette { INK } else { rgba(0xf7, 0xf0, 0xdd, 255) },
+        EditorAction::SetPanel(EditorPanel::Palette),
+    );
+    ed_btn(
+        c,
+        fonts,
+        &mut ed.hitboxes,
+        sx + 232,
+        196,
+        222,
+        26,
+        &format!("Triggers ({})", lvl.triggers.len()),
+        if ed.panel == EditorPanel::Triggers { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(0x1a, 0x34, 0x27, 255) },
+        if ed.panel == EditorPanel::Triggers { INK } else { rgba(0xf7, 0xf0, 0xdd, 255) },
+        EditorAction::SetPanel(EditorPanel::Triggers),
+    );
+
+    // Lower right panel
     c.fill_pixel_panel(
         sx,
-        200,
+        226,
         sw,
-        302,
+        306,
         rgba(0x13, 0x26, 0x1c, 255),
         rgba(59, 99, 74, 210),
         rgba(8, 18, 13, 245),
         rgba(180, 170, 145, 130),
     );
-    let cols = 3usize;
-    let chip_w = 140i32;
-    let chip_h = 25i32;
-    for (i, item) in ED_PALETTE.iter().enumerate() {
-        let col = i % cols;
-        let row = i / cols;
-        let cx = sx + 10 + col as i32 * (chip_w + 7);
-        let cy = 210 + row as i32 * (chip_h + 4);
-        let sel = item.ch == ed.active_char;
-        let rect = Rect::new(cx, cy, chip_w, chip_h);
-        c.fill_pixel_bevel_rect(
-            cx,
-            cy,
-            chip_w,
-            chip_h,
-            if sel { rgba(0x2e, 0x5c, 0x3d, 255) } else { rgba(0x0d, 0x1c, 0x15, 255) },
-            if sel { rgba(0x4b, 0x8a, 0x5c, 255) } else { rgba(0x1d, 0x38, 0x2b, 255) },
-            rgba(0x08, 0x12, 0x0d, 255),
-            if sel { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(120, 140, 126, 110) },
-        );
-        // Subtle 3px left category accent bar (Walls / Terrain / Dinos / Pickups)
-        c.fill_rect(cx + 2, cy + 4, 3, chip_h - 8, category_accent(item.ch));
-        c.fill_rect(cx + 8, cy + 5, 15, 15, hex_color(item.color));
-        draw_tile_pattern(c, cx + 8, cy + 5, 15, 15, item);
-        c.stroke_rect(cx + 8, cy + 5, 15, 15, 1, rgba(255, 255, 255, 90));
-        let mut s_buf = [0u8; 4];
-        let ch_s = item.ch.encode_utf8(&mut s_buf);
-        c.draw_text(
-            fonts,
-            &format!("{ch_s} {}", item.label),
-            (cx + 28) as f32,
-            (cy + 12) as f32,
-            13,
-            if sel { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(0xf7, 0xf0, 0xdd, 255) },
-            TextAlign::Left,
-            1.0,
-        );
-        ed.hitboxes.push(EditorHitbox {
-            rect,
-            action: EditorAction::SelectTile(item.ch),
-        });
+
+    if ed.panel == EditorPanel::Palette {
+        let cols = 3usize;
+        let chip_w = 140i32;
+        let chip_h = 25i32;
+        for (i, item) in ED_PALETTE.iter().enumerate() {
+            let col = i % cols;
+            let row = i / cols;
+            let cx = sx + 10 + col as i32 * (chip_w + 7);
+            let cy = 236 + row as i32 * (chip_h + 4);
+            let sel = item.ch == ed.active_char;
+            let rect = Rect::new(cx, cy, chip_w, chip_h);
+            c.fill_pixel_bevel_rect(
+                cx,
+                cy,
+                chip_w,
+                chip_h,
+                if sel { rgba(0x2e, 0x5c, 0x3d, 255) } else { rgba(0x0d, 0x1c, 0x15, 255) },
+                if sel { rgba(0x4b, 0x8a, 0x5c, 255) } else { rgba(0x1d, 0x38, 0x2b, 255) },
+                rgba(0x08, 0x12, 0x0d, 255),
+                if sel { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(120, 140, 126, 110) },
+            );
+            c.fill_rect(cx + 2, cy + 4, 3, chip_h - 8, category_accent(item.ch));
+            c.fill_rect(cx + 8, cy + 5, 15, 15, hex_color(info_col(item)));
+            draw_tile_pattern(c, cx + 8, cy + 5, 15, 15, item);
+            c.stroke_rect(cx + 8, cy + 5, 15, 15, 1, rgba(255, 255, 255, 90));
+            let mut s_buf = [0u8; 4];
+            let ch_s = item.ch.encode_utf8(&mut s_buf);
+            c.draw_text(
+                fonts,
+                &format!("{ch_s} {}", item.label),
+                (cx + 28) as f32,
+                (cy + 12) as f32,
+                13,
+                if sel { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(0xf7, 0xf0, 0xdd, 255) },
+                TextAlign::Left,
+                1.0,
+            );
+            ed.hitboxes.push(EditorHitbox {
+                rect,
+                action: EditorAction::SelectTile(item.ch),
+            });
+        }
+    } else {
+        // Triggers editor panel
+        ed_btn(c, fonts, &mut ed.hitboxes, sx + 12, 236, 98, 24, "+ Add Trigger", rgba(0x4f, 0xa6, 0x57, 255), rgba(255, 255, 255, 255), EditorAction::AddTrigger);
+        if !lvl.triggers.is_empty() {
+            ed_btn(c, fonts, &mut ed.hitboxes, sx + 344, 236, 98, 24, "Delete", rgba(0x5a, 0x26, 0x26, 255), rgba(0xff, 0xc8, 0xc8, 255), EditorAction::DeleteTrigger);
+        }
+        // Trigger pills row (max 6 visible at a time around selection)
+        let start = ed.selected_trigger.saturating_sub(2);
+        let end = (start + 6).min(lvl.triggers.len());
+        for (slot, ti) in (start..end).enumerate() {
+            let tr = &lvl.triggers[ti];
+            let sel = ti == ed.selected_trigger;
+            ed_btn(
+                c,
+                fonts,
+                &mut ed.hitboxes,
+                sx + 12 + slot as i32 * 72,
+                268,
+                66,
+                24,
+                &format!("T{} ({})", tr.id, tr.spawn_ch),
+                if sel { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(0x1a, 0x34, 0x27, 255) },
+                if sel { INK } else { rgba(0xf7, 0xf0, 0xdd, 255) },
+                EditorAction::SelectTrigger(ti),
+            );
+        }
+        if let Some(tr) = lvl.triggers.get(ed.selected_trigger) {
+            let sp_lbl = ed_tile_info(tr.spawn_ch).map(|i| i.label).unwrap_or("?");
+            ed_btn(c, fonts, &mut ed.hitboxes, sx + 12, 304, 210, 28, &format!("When: {}", tr.cond.label()), rgba(0x1d, 0x39, 0x2b, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::TrCycleCond);
+            ed_btn(c, fonts, &mut ed.hitboxes, sx + 232, 304, 210, 28, &format!("Spawn: {} ({})", sp_lbl, tr.spawn_ch), rgba(0x1d, 0x39, 0x2b, 255), rgba(0xff, 0xd2, 0x3f, 255), EditorAction::TrCycleSpawn);
+            ed_btn(c, fonts, &mut ed.hitboxes, sx + 12, 340, 134, 28, &format!("Count: {}", tr.count), rgba(0x1d, 0x39, 0x2b, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::TrCycleCount);
+            ed_btn(c, fonts, &mut ed.hitboxes, sx + 156, 340, 146, 28, &format!("At: {}", tr.at.label()), rgba(0x1d, 0x39, 0x2b, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::TrCycleAt);
+            ed_btn(c, fonts, &mut ed.hitboxes, sx + 312, 340, 130, 28, &format!("Delay: {:.1}s", tr.delay), rgba(0x1d, 0x39, 0x2b, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::TrCycleDelay);
+            let after_lbl = tr
+                .after_id
+                .map(|id| format!("After: T{id}"))
+                .unwrap_or_else(|| "After: none".to_string());
+            ed_btn(c, fonts, &mut ed.hitboxes, sx + 12, 376, 150, 28, &after_lbl, rgba(0x1d, 0x39, 0x2b, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::TrCycleAfter);
+            ed_btn(c, fonts, &mut ed.hitboxes, sx + 170, 376, 132, 28, &format!("Target ({},{})", tr.target_x, tr.target_y), rgba(0x28, 0x45, 0x36, 255), rgba(0xff, 0xd2, 0x3f, 255), EditorAction::TrPickTarget);
+            ed_btn(c, fonts, &mut ed.hitboxes, sx + 310, 376, 132, 28, &format!("Spawn ({},{})", tr.spawn_x, tr.spawn_y), rgba(0x28, 0x45, 0x36, 255), rgba(0x6e, 0xe0, 0xf5, 255), EditorAction::TrPickSpawn);
+            if !tr.msg.is_empty() {
+                c.draw_text(fonts, &format!("Msg: {}", tr.msg), (sx + 14) as f32, 424.0, 12, rgba(0xa9, 0xcb, 0xb4, 255), TextAlign::Left, 1.0);
+            }
+            c.draw_text(fonts, "Click Target/Spawn button then click a grid tile.", (sx + 14) as f32, 456.0, 12, rgba(0xc9, 0xd8, 0xcc, 255), TextAlign::Left, 1.0);
+            c.draw_text(fonts, "Triggered bosses/eggs are included in floor goals & rank.", (sx + 14) as f32, 478.0, 11, rgba(0xa9, 0xcb, 0xb4, 255), TextAlign::Left, 1.0);
+        } else {
+            c.draw_text(fonts, "No spawn triggers on this floor.", (sx + sw / 2) as f32, 340.0, 14, rgba(0xc9, 0xd8, 0xcc, 255), TextAlign::Center, 1.0);
+            c.draw_text(fonts, "Use '+ Add Trigger' to ambush or reward players.", (sx + sw / 2) as f32, 368.0, 12, rgba(0xa9, 0xcb, 0xb4, 255), TextAlign::Center, 1.0);
+        }
     }
 
-    // Highlight focused UI control when navigating toolbar/properties/palette
     if ed.confirm == EditorConfirm::None && ed.focus == EditorFocus::Ui && !ed.hitboxes.is_empty() {
         if ed.ui_focus >= ed.hitboxes.len() {
             ed.ui_focus = 0;
@@ -981,7 +1359,6 @@ pub fn draw_editor(
         c.draw_focus_brackets(r, rgba(0xa8, 0xdd, 0x6a, 255), 0.0);
     }
 
-    // Confirm overlay inside editor
     if ed.confirm != EditorConfirm::None {
         c.fill_rect(0, 0, UW as i32, UH as i32, rgba(0, 0, 0, 165));
         c.fill_pixel_panel(
@@ -1013,4 +1390,8 @@ pub fn draw_editor(
         let fx = if ed.confirm_yes { 310 } else { 500 };
         c.draw_focus_brackets(Rect::new(fx, 286, 150, 38), rgba(0xa8, 0xdd, 0x6a, 255), 0.0);
     }
+}
+
+fn info_col(item: &EdTileInfo) -> u32 {
+    item.color
 }

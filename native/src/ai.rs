@@ -4,7 +4,7 @@ use crate::constants::{
     CROC_JAWS, CROC_RECOVER, CROC_RECOVER_TURN, DEEP, DRY, FOV, MOSA_AFTER, MOSA_AFTER_TURN,
     MOSA_CLEAR, MOSA_FAN, MOSA_HOLD, MOSA_NOSE, MOSA_OVERSHOOT, MOSA_PATROL, MOSA_R,
     MOSA_RANGE_MAX, MOSA_RANGE_MIN, MOSA_SINK, MOSA_SPIN, MOSA_STRIKE, MOSA_TELL, MOSA_TELL_SPEED,
-    MOSA_TELL_TURN, MOSA_TURN, MOTES_MAX, MW, MH, PAD_PITCH, PAD_YAW, SPINO_JAW, SWIM_EYE,
+    MOSA_TELL_TURN, MOSA_TURN, MOTES_MAX, PAD_PITCH, PAD_YAW, SPINO_JAW, SWIM_EYE,
     SWIM_EYE_BOB, SWIM_SPEED, WADE_SINK, WADE_SPEED, DinoType, ItemType,
 };
 use crate::events::SfxKind;
@@ -17,6 +17,7 @@ pub fn dino_telegraphing(t: &Thing) -> bool {
         || t.crouch > 0.0
         || t.coil > 0.0
         || t.rearing > 0.0
+        || t.stomp_t > 0.0
         || t.inhale > 0.0
         || t.aim > 0.0
         || (t.dino_type == Some(DinoType::Ptero) && t.swoop > 0.65)
@@ -25,6 +26,8 @@ pub fn dino_telegraphing(t: &Thing) -> bool {
 pub fn dino_committed(t: &Thing) -> bool {
     dino_telegraphing(t)
         || t.state == DinoState::Stun
+        || t.parry_t > 0.0
+        || t.recover > 0.0
         || t.charging > 0.0
         || t.trike_charging > 0.0
         || t.lunging > 0.0
@@ -252,8 +255,9 @@ fn update_mosa(gs: &mut GameState, idx: usize, dt: f32, dist: f32, to_you: f32, 
                 );
             }
             let (nx, ny) = (w.things[idx].x, w.things[idx].y);
+            let post_dist = (gs.player.x - nx).hypot(gs.player.y - ny);
             let mut hit_now = false;
-            if !hit_done && dist <= d.reach && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
+            if !hit_done && post_dist <= d.reach && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
                 w.things[idx].hit_done = true;
                 hit_now = true;
             }
@@ -373,6 +377,9 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
         if t.int_cd > 0.0 {
             t.int_cd -= dt;
         }
+        if t.parry_t > 0.0 {
+            t.parry_t = (t.parry_t - dt).max(0.0);
+        }
         let Some(dt_kind) = t.dino_type else {
             return;
         };
@@ -415,6 +422,8 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
         t.coil = 0.0;
         t.recover = 0.0;
         t.rearing = 0.0;
+        t.charging = 0.0;
+        t.stomp_t = 0.0;
         t.inhale = 0.0;
         t.roar_t = 0.0;
         t.breath = 0.0;
@@ -603,13 +612,14 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     let t = &w.things[idx];
                     (t.x, t.y, t.charging)
                 };
+                let post_dist = (gs.player.x - nx).hypot(gs.player.y - ny);
                 if (nx - pre_x).hypot(ny - pre_y) < 0.0005 {
                     let t = &mut w.things[idx];
                     t.charging = 0.0;
                     t.stun = 0.8;
                     t.state = DinoState::Stun;
                     (true, false)
-                } else if dist <= d.reach + 0.3 && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
+                } else if post_dist <= d.reach + 0.3 && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
                     let t = &mut w.things[idx];
                     t.charging = 0.0;
                     t.state = DinoState::Rest;
@@ -629,6 +639,185 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
             } else if hit {
                 crate::combat::hurt_player(gs, d.dmg * 1.25);
             }
+            return;
+        }
+    }
+
+    // The Bone King boss: Royal Stomp shockwave + Crown Charge + Enrage (<60% HP)
+    if dtype == DinoType::King {
+        let (raged, just_raged) = {
+            let t = &mut gs.world.as_mut().unwrap().things[idx];
+            if t.stomp_cd > 0.0 {
+                t.stomp_cd = (t.stomp_cd - dt).max(0.0);
+            }
+            let raged = t.hp < t.max_hp * 0.60;
+            let just = raged && !t.overheat;
+            if just {
+                t.overheat = true;
+            }
+            (raged, just)
+        };
+        if just_raged {
+            gs.emit_dino_sfx(idx, SfxKind::SpinoRoar);
+            gs.shake = gs.shake.max(10.0);
+            gs.say("The Bone King is enraged!", true);
+        }
+        // Royal Stomp shockwave
+        if gs.world.as_ref().unwrap().things[idx].stomp_t > 0.0 {
+            telegraph(gs, idx, 0.2);
+            let slammed = {
+                let t = &mut gs.world.as_mut().unwrap().things[idx];
+                t.stomp_t -= dt;
+                t.frame = 2;
+                t.angle += da.signum() * da.abs().min(turn_rate * 0.5 * dt);
+                t.stomp_t <= 0.0
+            };
+            if slammed {
+                let (kx, ky, hit, push_dir) = {
+                    let w = gs.world.as_mut().unwrap();
+                    let (kx, ky) = {
+                        let t = &w.things[idx];
+                        (t.x, t.y)
+                    };
+                    let pdx = gs.player.x - kx;
+                    let pdy = gs.player.y - ky;
+                    let post_dist = pdx.hypot(pdy);
+                    let denom = if post_dist > 1e-4 { post_dist } else { 1.0 };
+                    let hit = post_dist <= 3.6 && w.los_clear(kx, ky, gs.player.x, gs.player.y);
+                    let t = &mut w.things[idx];
+                    t.stomp_t = 0.0;
+                    t.stomp_cd = if raged { 3.2 } else { 4.8 };
+                    t.recover = 0.80;
+                    t.state = DinoState::Rest;
+                    t.t = 0.0;
+                    (kx, ky, hit, (pdx / denom, pdy / denom))
+                };
+                gs.shake = gs.shake.max(12.0);
+                gs.emit_dino_sfx(idx, SfxKind::Cannon);
+                burst(gs, "spark", kx, ky, 0.2, 18, 0.16, 0.42, 3.8, 1.4, 3.2);
+                if hit {
+                    crate::combat::hurt_player(gs, if raged { 18.0 } else { 15.0 });
+                    if let Some(ref w) = gs.world {
+                        for _ in 0..3 {
+                            w.move_circle_xy(
+                                &mut gs.player.x,
+                                &mut gs.player.y,
+                                push_dir.0 * 0.23,
+                                push_dir.1 * 0.23,
+                                0.26,
+                                false,
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        // Crown Charge wind-up
+        if gs.world.as_ref().unwrap().things[idx].rearing > 0.0 {
+            telegraph(gs, idx, 0.2);
+            let t = &mut gs.world.as_mut().unwrap().things[idx];
+            t.rearing -= dt;
+            t.frame = 2;
+            t.angle += da.signum() * da.abs().min(turn_rate * 1.0 * dt);
+            if t.rearing <= 0.0 {
+                t.charging = 1.35;
+                t.charge_x = t.angle.cos();
+                t.charge_y = t.angle.sin();
+            }
+            return;
+        }
+        // Crown Charge dash
+        if gs.world.as_ref().unwrap().things[idx].charging > 0.0 {
+            let (bonk, hit, push_dir) = {
+                let w = gs.world.as_mut().unwrap();
+                let (cx, cy, pre_x, pre_y) = {
+                    let t = &mut w.things[idx];
+                    t.charging -= dt;
+                    t.angle = t.charge_y.atan2(t.charge_x);
+                    (t.charge_x, t.charge_y, t.x, t.y)
+                };
+                let cmul = if raged { 2.35 } else { 2.10 };
+                w.move_dino(idx, cx * spd * cmul * dt, cy * spd * cmul * dt, 0.35);
+                let (nx, ny, ch_left) = {
+                    let t = &w.things[idx];
+                    (t.x, t.y, t.charging)
+                };
+                let pdx = gs.player.x - nx;
+                let pdy = gs.player.y - ny;
+                let post_dist = pdx.hypot(pdy);
+                let denom = if post_dist > 1e-4 { post_dist } else { 1.0 };
+                if (nx - pre_x).hypot(ny - pre_y) < 0.0005 {
+                    let t = &mut w.things[idx];
+                    t.charging = 0.0;
+                    t.stun = 1.2;
+                    t.state = DinoState::Stun;
+                    (true, false, (0.0, 0.0))
+                } else if post_dist <= d.reach + 0.35 && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
+                    let t = &mut w.things[idx];
+                    t.charging = 0.0;
+                    t.state = DinoState::Rest;
+                    t.t = 0.0;
+                    (false, true, (pdx / denom, pdy / denom))
+                } else if ch_left <= 0.0 {
+                    let t = &mut w.things[idx];
+                    t.charging = 0.0;
+                    t.recover = 0.85;
+                    t.state = DinoState::Rest;
+                    t.t = 0.0;
+                    (false, false, (0.0, 0.0))
+                } else {
+                    (false, false, (0.0, 0.0))
+                }
+            };
+            if bonk {
+                gs.emit_dino_sfx(idx, SfxKind::Bonk);
+                gs.shake = gs.shake.max(10.0);
+            } else if hit {
+                crate::combat::hurt_player(gs, d.dmg * 1.25);
+                if let Some(ref w) = gs.world {
+                    for _ in 0..3 {
+                        w.move_circle_xy(
+                            &mut gs.player.x,
+                            &mut gs.player.y,
+                            push_dir.0 * 0.2,
+                            push_dir.1 * 0.2,
+                            0.26,
+                            false,
+                            None,
+                        );
+                    }
+                }
+            }
+            return;
+        }
+        // Trigger Royal Stomp or Crown Charge
+        let (start_stomp, start_charge) = {
+            let w = gs.world.as_ref().unwrap();
+            let t = &w.things[idx];
+            let clear = w.los_clear(t.x, t.y, gs.player.x, gs.player.y);
+            let stomp = !(t.stomp_cd > 0.0)
+                && dist <= 4.2
+                && clear
+                && gs.rng.next_f32() < dt * (if raged { 1.4 } else { 0.85 });
+            let charge = !stomp
+                && dist > 3.2
+                && dist < 11.5
+                && clear
+                && gs.rng.next_f32() < dt * (if raged { 1.9 } else { 1.25 });
+            (stomp, charge)
+        };
+        if start_stomp {
+            gs.world.as_mut().unwrap().things[idx].stomp_t = if raged { 0.58 } else { 0.68 };
+            gs.emit_dino_sfx(idx, SfxKind::Growl(3));
+            gs.tip("kingStomp", "Royal Stomp incoming — back off or claw it!");
+            return;
+        }
+        if start_charge {
+            gs.world.as_mut().unwrap().things[idx].rearing = if raged { 0.55 } else { 0.65 };
+            gs.emit_dino_sfx(idx, SfxKind::Growl(3));
+            gs.tip("kingCharge", "The Bone King lowers his crown — sidestep!");
             return;
         }
     }
@@ -839,12 +1028,13 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                 };
                 w.move_dino(idx, lx * spd * 2.4 * dt, ly * spd * 2.4 * dt, 0.3);
                 let t = &mut w.things[idx];
+                let post_dist = (gs.player.x - t.x).hypot(gs.player.y - t.y);
                 if (t.x - pre_x).hypot(t.y - pre_y) < 0.0005 {
                     t.lunging = 0.0;
                     t.stun = 0.6;
                     t.state = DinoState::Stun;
                     (true, false)
-                } else if dist <= d.reach {
+                } else if post_dist <= d.reach {
                     t.state = DinoState::Wind;
                     t.t = d.wind * 0.7;
                     t.lunging = 0.0;
@@ -912,13 +1102,14 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                 };
                 w.move_dino(idx, cx * spd * 1.9 * dt, cy * spd * 1.9 * dt, 0.3);
                 let (nx, ny) = (w.things[idx].x, w.things[idx].y);
+                let post_dist = (gs.player.x - nx).hypot(gs.player.y - ny);
                 if (nx - pre_x).hypot(ny - pre_y) < 0.0005 {
                     let t = &mut w.things[idx];
                     t.trike_charging = 0.0;
                     t.stun = 0.8;
                     t.state = DinoState::Stun;
                     (true, false)
-                } else if dist <= d.reach + 0.3 && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
+                } else if post_dist <= d.reach + 0.3 && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
                     let t = &mut w.things[idx];
                     t.trike_charging = 0.0;
                     t.state = DinoState::Rest;
@@ -994,7 +1185,8 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     let t = &w.things[idx];
                     (t.x, t.y, t.swoop)
                 };
-                if dist <= d.reach + 0.3 && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
+                let post_dist = (gs.player.x - nx).hypot(gs.player.y - ny);
+                if post_dist <= d.reach + 0.3 && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
                     let t = &mut w.things[idx];
                     t.swoop = 0.0;
                     t.state = DinoState::Rest;
@@ -1071,7 +1263,8 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     }
                     (t.x, t.y, t.leap)
                 };
-                if dist <= d.reach + 0.25 && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
+                let post_dist = (gs.player.x - nx).hypot(gs.player.y - ny);
+                if post_dist <= d.reach + 0.25 && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
                     let t = &mut w.things[idx];
                     t.leap = 0.0;
                     t.backoff = 0.7;
@@ -1254,6 +1447,10 @@ fn spawn_fx(
         is_boss: false,
         tell: 0.0,
         int_cd: 0.0,
+        parry_t: 0.0,
+        stomp_t: 0.0,
+        stomp_cd: 0.0,
+        spawn_tile: None,
         side: 0.0,
         flank: 0.0,
         orbit: 0.0,
@@ -1353,6 +1550,10 @@ fn spawn_mote(
         is_boss: false,
         tell: 0.0,
         int_cd: 0.0,
+        parry_t: 0.0,
+        stomp_t: 0.0,
+        stomp_cd: 0.0,
+        spawn_tile: None,
         side: 0.0,
         flank: 0.0,
         orbit: 0.0,
@@ -1610,6 +1811,10 @@ fn spawn_flame(gs: &mut GameState, idx: usize) {
         is_boss: false,
         tell: 0.0,
         int_cd: 0.0,
+        parry_t: 0.0,
+        stomp_t: 0.0,
+        stomp_cd: 0.0,
+        spawn_tile: None,
         side: 0.0,
         flank: 0.0,
         orbit: 0.0,
@@ -1784,6 +1989,22 @@ impl GameState {
         if self.mode != GameMode::Play {
             return;
         }
+        if self.impact_fx > 0.0 {
+            self.impact_fx = (self.impact_fx - dt * 5.0).max(0.0);
+        }
+        // Brief tactile hitstop on Claw Parry & Punish Bite (keep camera look responsive).
+        if self.hitstop > 0.0 {
+            self.hitstop = (self.hitstop - dt).max(0.0);
+            self.player.ang += self.input.look_dx * self.set.sens
+                + self.input.pad_lx * PAD_YAW * self.set.pad_sens * dt;
+            self.input.look_dx = 0.0;
+            self.input.look_dy = 0.0;
+            self.player.update_basis();
+            if self.shake > 0.0 {
+                self.shake = (self.shake - dt * 10.0).max(0.0);
+            }
+            return;
+        }
         if let Some(ref mut w) = self.world {
             w.time += dt;
             if w.pack_pounce > 0.0 {
@@ -1800,7 +2021,7 @@ impl GameState {
         self.player.ang += self.input.look_dx * self.set.sens
             + self.input.pad_lx * PAD_YAW * self.set.pad_sens * dt;
         self.input.look_dx = 0.0;
-        self.player.ang += self.input.turn_key * 2.2 * dt;
+        self.player.ang += self.input.turn_key * 2.8 * dt;
         self.player.update_basis();
 
         // Pitch look
@@ -1839,11 +2060,14 @@ impl GameState {
             .unwrap()
             .depth_at(self.player.x, self.player.y)
             == DEEP;
-        let bite_slow = if matches!(self.player.atk, Some(a) if a.kind == crate::world::AttackKind::Bite)
-        {
-            0.45
-        } else {
-            1.0
+        let bite_state = match self.player.atk {
+            Some(a) if a.kind == crate::world::AttackKind::Bite => Some((a.t, a.at)),
+            _ => None,
+        };
+        let bite_slow = match bite_state {
+            Some((t, at)) if t < at => 0.72,
+            Some(_) => 0.58,
+            None => 1.0,
         };
         let speed = 3.15 * bite_slow * if deep { SWIM_SPEED } else { 1.0 };
         let mx = (self.player.dir_x * fwd + self.player.plane_x / FOV * strafe) * speed * dt;
@@ -1859,6 +2083,22 @@ impl GameState {
                 false,
                 None,
             );
+        }
+        // Slight forward lunge during Bite pre-snap so 2x punishes connect crisply in 3rd-person.
+        if let Some((t, at)) = bite_state {
+            if t < at {
+                let lunge_spd = if deep { 1.1 } else { 2.2 };
+                let w = self.world.as_ref().unwrap();
+                w.move_circle_xy(
+                    &mut self.player.x,
+                    &mut self.player.y,
+                    self.player.dir_x * lunge_spd * dt,
+                    self.player.dir_y * lunge_spd * dt,
+                    0.26,
+                    false,
+                    None,
+                );
+            }
         }
         // Apply gentle lava-wall repel impulse
         if self.player.lava_push_x.abs() > 0.01 || self.player.lava_push_y.abs() > 0.01 {
@@ -1987,6 +2227,16 @@ impl GameState {
         if let Some(a) = resolve {
             crate::combat::resolve_attack(self, a);
         }
+        // 140ms attack input buffer
+        if let Some((buf_kind, mut ttl)) = self.player.atk_buf {
+            if self.player.atk.is_none() {
+                self.player.atk_buf = None;
+                crate::combat::attack(self, buf_kind);
+            } else {
+                ttl -= dt;
+                self.player.atk_buf = if ttl > 0.0 { Some((buf_kind, ttl)) } else { None };
+            }
+        }
 
         // Doors
         let mut door_msgs = Vec::new();
@@ -1995,12 +2245,13 @@ impl GameState {
             let w = self.world.as_mut().unwrap();
             let px = self.player.x;
             let py = self.player.y;
+            let gw = w.width;
             let outdoor = w.is_outdoor;
             let boss_key = w.boss_key;
             let has_keys = self.player.keys > 0;
             for (&i, d) in w.doors.iter_mut() {
-                let dx2 = (i % MW) as f32 + 0.5 - px;
-                let dy2 = (i / MW) as f32 + 0.5 - py;
+                let dx2 = (i % gw) as f32 + 0.5 - px;
+                let dy2 = (i / gw) as f32 + 0.5 - py;
                 let dd = dx2.hypot(dy2);
                 if d.open < 1.0 && dd < 2.2 {
                     if d.locked && !has_keys {
@@ -2104,6 +2355,9 @@ impl GameState {
         if hit_exit && self.mode == GameMode::Play {
             self.level_clear();
         }
+        if self.mode == GameMode::Play {
+            crate::combat::tick_triggers(self, dt);
+        }
 
         if let Some(ref mut w) = self.world {
             separate(w);
@@ -2130,15 +2384,17 @@ impl GameState {
             // Fog of war
             let px = self.player.x as isize;
             let py = self.player.y as isize;
+            let gw = w.width;
+            let gh = w.height;
             for y in (py - 4)..=(py + 4) {
                 for x in (px - 4)..=(px + 4) {
-                    if x < 0 || y < 0 || x >= MW as isize || y >= MH as isize {
+                    if x < 0 || y < 0 || x >= gw as isize || y >= gh as isize {
                         continue;
                     }
                     let dx = x as f32 - self.player.x;
                     let dy = y as f32 - self.player.y;
                     if dx * dx + dy * dy < 22.0 {
-                        w.seen[y as usize * MW + x as usize] = 1;
+                        w.seen[y as usize * gw + x as usize] = 1;
                     }
                 }
             }

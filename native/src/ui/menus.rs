@@ -1136,7 +1136,20 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
 
                 // Right column: Rank badge + live rolling Floor/Total scores
                 let rcx = 766.0;
-                c.draw_text(fonts, "RANK", rcx, 162.0, 18, LIME, TextAlign::Center, 1.0);
+                if r.easy {
+                    c.draw_text(
+                        fonts,
+                        "RANK • EASIER x0.6",
+                        rcx,
+                        160.0,
+                        13,
+                        rgba(0x6e, 0xe0, 0xf5, 255),
+                        TextAlign::Center,
+                        1.0,
+                    );
+                } else {
+                    c.draw_text(fonts, "RANK", rcx, 162.0, 18, LIME, TextAlign::Center, 1.0);
+                }
                 if tally.rank_shown {
                     let (rt, rm, rb) = match r.rank {
                         "S" => (rgba(0xff, 0xf5, 0xb8, 255), rgba(0xff, 0xd2, 0x3f, 255), rgba(0xe8, 0x8c, 0x1e, 255)),

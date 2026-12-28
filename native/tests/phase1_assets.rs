@@ -1,6 +1,5 @@
 use rex_rumble::assets::{decode_roar_mp3, load_fredoka_font, ArtBank};
 use rex_rumble::levels::load_factory_levels;
-use rex_rumble::validation::get_editor_validation;
 
 #[test]
 fn embedded_assets_decode_cleanly() {
@@ -89,16 +88,29 @@ fn all_factory_levels_audit_clean() {
     let levels = load_factory_levels();
     assert_eq!(levels.len(), 7);
     for (i, lvl) in levels.iter().enumerate() {
-        assert_eq!(lvl.grid.len(), 24, "floor {i} row count");
-        for (y, row) in lvl.grid.iter().enumerate() {
-            assert_eq!(row.chars().count(), 24, "floor {i} row {y} length");
-        }
-        let val = get_editor_validation(&lvl.grid, lvl.goal_enum(), lvl.boss_key, lvl.floor == "water");
+        let (gw, gh) = lvl.dims();
         assert!(
-            val.valid && val.tree_issues.is_empty(),
-            "floor {i} '{}' failed validation: errors={:?}, trees={}",
+            (rex_rumble::constants::MIN_MAP..=rex_rumble::constants::MAX_MAP).contains(&gw)
+                && (rex_rumble::constants::MIN_MAP..=rex_rumble::constants::MAX_MAP).contains(&gh),
+            "floor {i} dims {gw}x{gh} out of bounds"
+        );
+        assert_eq!(lvl.grid.len(), gh, "floor {i} row count");
+        for (y, row) in lvl.grid.iter().enumerate() {
+            assert_eq!(row.chars().count(), gw, "floor {i} row {y} length");
+        }
+        let val = rex_rumble::validation::get_editor_validation_with_triggers(
+            &lvl.grid,
+            lvl.goal_enum(),
+            lvl.boss_key,
+            lvl.floor == "water",
+            &lvl.triggers,
+        );
+        assert!(
+            val.valid && val.tree_issues.is_empty() && val.warnings.is_empty(),
+            "floor {i} '{}' failed validation: errors={:?}, warnings={:?}, trees={}",
             lvl.name,
             val.errors,
+            val.warnings,
             val.tree_issues.len()
         );
     }
@@ -319,6 +331,7 @@ fn render_clear_preview() {
     gs.last_report = Some(FloorScoreReport {
         floor_idx: 0,
         floor_name: "Verdant Canopy".to_string(),
+        easy: false,
         eggs: 8,
         eggs_total: 8,
         eggs_pts: 400,

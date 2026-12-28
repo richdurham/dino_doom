@@ -1,16 +1,63 @@
 use std::f32::consts::{PI, TAU};
 
-use crate::constants::{DinoType, ItemType, MW};
+use crate::constants::{is_boss_tile, DinoType, ItemType};
 use crate::events::SfxKind;
-use crate::levels::ExitGoal;
+use crate::levels::{ExitGoal, SpawnAt, TriggerCond};
 use crate::math::clamp;
-use crate::world::{AttackKind, AttackState, DinoState, GameMode, GameState, ThingKind, World};
+use crate::world::{
+    dino_tile_spec, item_tile_spec, AttackKind, AttackState, DinoState, GameMode, GameState,
+    ThingKind, World,
+};
+
+fn dino_char(dt: DinoType, is_boss: bool) -> char {
+    match (dt, is_boss) {
+        (DinoType::Raptor, _) => 'r',
+        (DinoType::Trike, _) => 't',
+        (DinoType::Ptero, _) => 'p',
+        (DinoType::Carnotaurus, true) => 'C',
+        (DinoType::Carnotaurus, false) => 'c',
+        (DinoType::Borealosuchus, _) => 'b',
+        (DinoType::Mosasaurus, _) => 'v',
+        (DinoType::King, _) => 'X',
+        (DinoType::Spino, _) => 'S',
+    }
+}
+
+pub fn charge_roar(gs: &mut GameState, amt: f32) {
+    if amt <= 0.0 || gs.player.roars >= gs.player.max_roars {
+        if gs.player.roars >= gs.player.max_roars {
+            gs.player.roar_meter = 0.0;
+        }
+        return;
+    }
+    gs.player.roar_meter += amt;
+    let mut gained = false;
+    while gs.player.roar_meter >= 1.0 && gs.player.roars < gs.player.max_roars {
+        gs.player.roar_meter -= 1.0;
+        gs.player.roars += 1;
+        gained = true;
+    }
+    if gs.player.roars >= gs.player.max_roars {
+        gs.player.roar_meter = 0.0;
+    }
+    if gained {
+        gs.push_sfx(SfxKind::Big);
+        gs.say("Roar recharged!", false);
+    }
+}
 
 pub fn goal_done(w: &World) -> bool {
     match w.goal {
-        ExitGoal::Boss => !w.things.iter().any(|t| {
-            t.kind == ThingKind::Dino && t.is_boss && t.alive && t.state != DinoState::Poof
-        }),
+        ExitGoal::Boss => {
+            let alive_boss = w.things.iter().any(|t| {
+                t.kind == ThingKind::Dino && t.is_boss && t.alive && t.state != DinoState::Poof
+            });
+            let pending_boss = w
+                .triggers
+                .iter()
+                .any(|tr| !tr.fired && is_boss_tile(tr.def.spawn_ch));
+            !alive_boss && !pending_boss
+        }
         ExitGoal::Dinos => w.scared >= w.dinos_total,
         ExitGoal::Eggs => w.eggs >= w.eggs_total,
         ExitGoal::None => true,
@@ -38,8 +85,9 @@ pub fn check_goal(gs: &mut GameState) {
             w.things[ei].alive = true;
             let sx = w.things[ei].x as usize;
             let sy = w.things[ei].y as usize;
-            if sx < MW && sy < MW {
-                w.seen[sy * MW + sx] = 1;
+            if sx < w.width && sy < w.height {
+                let idx = sy * w.width + sx;
+                w.seen[idx] = 1;
             }
             true
         } else {
@@ -53,7 +101,11 @@ pub fn check_goal(gs: &mut GameState) {
 }
 
 pub fn attack(gs: &mut GameState, kind: AttackKind) {
-    if gs.mode != GameMode::Play || gs.player.atk.is_some() {
+    if gs.mode != GameMode::Play {
+        return;
+    }
+    if gs.player.atk.is_some() {
+        gs.player.atk_buf = Some((kind, 0.14));
         return;
     }
     let is_bite = kind == AttackKind::Bite;
@@ -61,18 +113,18 @@ pub fn attack(gs: &mut GameState, kind: AttackKind) {
         kind,
         t: 0.0,
         done: false,
-        dur: if is_bite { 0.70 } else { 0.36 },
-        at: if is_bite { 0.26 } else { 0.13 },
+        dur: if is_bite { 0.64 } else { 0.34 },
+        at: if is_bite { 0.24 } else { 0.12 },
         reach: if is_bite { 2.05 } else { 1.55 },
-        arc: if is_bite { 0.76 } else { 0.52 },
-        dmg: if is_bite { 46.0 } else { 24.0 },
+        arc: if is_bite { 0.74 } else { 0.52 },
+        dmg: if is_bite { 48.0 } else { 22.0 },
         max_targets: if is_bite { 2 } else { 3 },
     });
     gs.push_sfx(if is_bite { SfxKind::Bite } else { SfxKind::Claw });
 }
 
 pub fn resolve_attack(gs: &mut GameState, a: AttackState) {
-    let mut targets = Vec::new();
+    let mut candidates: Vec<(usize, f32, f32)> = Vec::new();
     if let Some(ref w) = gs.world {
         for (i, t) in w.things.iter().enumerate() {
             if t.kind != ThingKind::Dino || !t.alive || t.state == DinoState::Poof {
@@ -85,22 +137,23 @@ pub fn resolve_attack(gs: &mut GameState, a: AttackState) {
                 continue;
             }
             let denom = if d > 0.0 { d } else { 1.0 };
-            if (dx * gs.player.dir_x + dy * gs.player.dir_y) / denom < a.arc {
+            let dot = (dx * gs.player.dir_x + dy * gs.player.dir_y) / denom;
+            if dot < a.arc {
                 continue;
             }
             if !w.los_clear(gs.player.x, gs.player.y, t.x, t.y) {
                 continue;
             }
-            targets.push(i);
-            if targets.len() >= a.max_targets {
-                break;
-            }
+            candidates.push((i, d, dot));
         }
     }
+    // Hit closest, best-centered enemies first regardless of spawn order.
+    candidates.sort_by(|x, y| (x.1 - x.2 * 0.45).total_cmp(&(y.1 - y.2 * 0.45)));
+    candidates.truncate(a.max_targets);
 
     let mut hits = 0usize;
     let mut punished = false;
-    for idx in targets {
+    for (idx, _, _) in candidates {
         let punish = a.kind == AttackKind::Bite
             && gs
                 .world
@@ -118,20 +171,19 @@ pub fn resolve_attack(gs: &mut GameState, a: AttackState) {
 
     if hits > 0 {
         let amt = if punished {
-            10.0
+            10.5
         } else if a.kind == AttackKind::Bite {
             7.0
         } else {
             3.5
         };
         gs.shake = gs.shake.max(amt);
-    } else {
-        gs.push_sfx(SfxKind::Bonk);
     }
+    // Empty-air swings rely on the natural Claw/Bite whoosh (no cartoonish whiff bonk).
 }
 
 pub fn hurt_dino(gs: &mut GameState, idx: usize, dmg: f32, kind: AttackKind, punish: bool) {
-    let (dtype, was_sleep, is_boss, hp_after, voice, interrupt, push_vec) = {
+    let (dtype, was_sleep, is_boss, hp_after, voice, interrupt, armored, push_vec) = {
         let Some(ref mut w) = gs.world else {
             return;
         };
@@ -163,6 +215,7 @@ pub fn hurt_dino(gs: &mut GameState, idx: usize, dmg: f32, kind: AttackKind, pun
                 final_dmg = dmg * 0.65;
             }
         }
+        let armored = final_dmg < dmg - 0.01;
         let hp_before = t.hp.max(0.0);
         t.hp -= final_dmg;
         t.flash = 0.16;
@@ -179,12 +232,14 @@ pub fn hurt_dino(gs: &mut GameState, idx: usize, dmg: f32, kind: AttackKind, pun
             && crate::ai::dino_telegraphing(t)
         {
             t.int_cd = 1.8;
+            t.parry_t = 1.25;
             t.tell = 0.0;
             t.hit_done = true;
             t.pawing = 0.0;
             t.crouch = 0.0;
             t.coil = 0.0;
             t.rearing = 0.0;
+            t.stomp_t = 0.0;
             t.inhale = 0.0;
             t.aim = 0.0;
             if dt == DinoType::Spino {
@@ -195,7 +250,7 @@ pub fn hurt_dino(gs: &mut GameState, idx: usize, dmg: f32, kind: AttackKind, pun
                 t.v_off = dt.def().v_off;
             }
             t.state = DinoState::Rest;
-            t.t = -0.2;
+            t.t = -0.35;
             interrupt = true;
         }
         let kx = t.x - gs.player.x;
@@ -225,17 +280,23 @@ pub fn hurt_dino(gs: &mut GameState, idx: usize, dmg: f32, kind: AttackKind, pun
             hp_after,
             voice,
             interrupt,
+            armored,
             (kx / kd * push, ky / kd * push),
         )
     };
 
-    crate::ai::hit_sparks(gs, idx, kind == AttackKind::Bite);
+    crate::ai::hit_sparks(gs, idx, kind == AttackKind::Bite && (!armored || punish));
     if was_sleep {
         crate::ai::wake(gs, idx);
     }
-    if kind == AttackKind::Bite {
+    if armored && !punish {
+        gs.push_sfx(SfxKind::Armor);
+        gs.tip("armor", "Armored scales! Flank behind or stun it!");
+    } else if kind == AttackKind::Bite {
         gs.push_sfx(SfxKind::Chomp(punish));
         if punish {
+            gs.hitstop = gs.hitstop.max(0.052);
+            gs.impact_fx = 1.0;
             gs.push_rumble(0.6, 0.3, 140);
             if hp_after > 0.0 {
                 gs.tip("punish", "Caught it mid-swing — double damage!");
@@ -245,9 +306,15 @@ pub fn hurt_dino(gs: &mut GameState, idx: usize, dmg: f32, kind: AttackKind, pun
         gs.push_sfx(SfxKind::Hit);
     }
     if interrupt {
+        gs.hitstop = gs.hitstop.max(0.042);
+        gs.impact_fx = 1.0;
         gs.push_sfx(SfxKind::Parry);
-        gs.tip("stagger", "Clawed it off its strike!");
+        gs.tip("stagger", "Clawed it off its strike — bite now!");
     }
+    charge_roar(
+        gs,
+        0.06 + if interrupt { 0.32 } else { 0.0 } + if punish { 0.35 } else { 0.0 },
+    );
     if let Some(ref mut w) = gs.world {
         w.move_dino(idx, push_vec.0, push_vec.1, 0.3);
     }
@@ -259,8 +326,190 @@ pub fn hurt_dino(gs: &mut GameState, idx: usize, dmg: f32, kind: AttackKind, pun
     let _ = (dtype, is_boss);
 }
 
+pub fn on_dino_scared(
+    gs: &mut GameState,
+    spawn_tile: Option<(usize, usize)>,
+    dino_ch: char,
+    pos: (f32, f32),
+) {
+    let Some(ref mut w) = gs.world else {
+        return;
+    };
+    let alive_dinos = w
+        .things
+        .iter()
+        .any(|t| t.kind == ThingKind::Dino && t.alive && t.state != DinoState::Poof);
+    let pending_non_clear = w.triggers.iter().any(|tr| {
+        !tr.fired && tr.def.cond != TriggerCond::ClearDinos && is_dino_ch(tr.def.spawn_ch)
+    });
+    for tr in &mut w.triggers {
+        if tr.fired || tr.armed {
+            continue;
+        }
+        match tr.def.cond {
+            TriggerCond::KillEnemy => {
+                let matched = match tr.def.target_ch {
+                    Some(ch) => ch == dino_ch,
+                    None => spawn_tile == Some((tr.def.target_x, tr.def.target_y)),
+                };
+                if matched {
+                    tr.armed = true;
+                    tr.timer = tr.def.delay.max(0.0);
+                    tr.death_pos = Some(pos);
+                }
+            }
+            TriggerCond::ClearDinos => {
+                if !alive_dinos && !pending_non_clear {
+                    tr.armed = true;
+                    tr.timer = tr.def.delay.max(0.0);
+                    tr.death_pos = Some(pos);
+                }
+            }
+            TriggerCond::AfterTrigger => {}
+        }
+    }
+}
+
+fn is_dino_ch(ch: char) -> bool {
+    dino_tile_spec(ch).is_some()
+}
+
+fn find_near_player_spawn(w: &World, px: f32, py: f32, swims: bool, rng: &mut crate::math::Rng) -> (f32, f32) {
+    for &(r_min, r_max) in &[(4.0f32, 7.5f32), (2.5f32, 10.0f32)] {
+        for _ in 0..24 {
+            let a = rng.next_f32() * TAU;
+            let r = r_min + rng.next_f32() * (r_max - r_min);
+            let x = (px + a.cos() * r).clamp(1.5, w.width as f32 - 1.5);
+            let y = (py + a.sin() * r).clamp(1.5, w.height as f32 - 1.5);
+            if !w.blocked_at(swims, x, y) && !w.thing_collides(None, x, y, 0.35) {
+                return (x, y);
+            }
+        }
+    }
+    (px.clamp(1.5, w.width as f32 - 1.5), py.clamp(1.5, w.height as f32 - 1.5))
+}
+
+pub fn tick_triggers(gs: &mut GameState, dt: f32) {
+    let mut ready = Vec::new();
+    if let Some(ref mut w) = gs.world {
+        for (i, tr) in w.triggers.iter_mut().enumerate() {
+            if tr.armed && !tr.fired {
+                tr.timer -= dt;
+                if tr.timer <= 0.0 {
+                    ready.push(i);
+                }
+            }
+        }
+    }
+    if ready.is_empty() {
+        return;
+    }
+
+    let mut fired_any = false;
+    for ti in ready {
+        let (def, death_pos) = {
+            let Some(ref mut w) = gs.world else {
+                break;
+            };
+            if w.triggers[ti].fired {
+                continue;
+            }
+            w.triggers[ti].fired = true;
+            w.triggers[ti].armed = false;
+            (w.triggers[ti].def.clone(), w.triggers[ti].death_pos)
+        };
+        fired_any = true;
+        let is_dino = dino_tile_spec(def.spawn_ch);
+        let is_item = item_tile_spec(def.spawn_ch);
+        let swims = is_dino.map(|(dt, _)| dt.def().swims).unwrap_or(false);
+        let px = gs.player.x;
+        let py = gs.player.y;
+
+        let base_pos = {
+            let Some(ref w) = gs.world else {
+                break;
+            };
+            match def.at {
+                SpawnAt::Tile => (
+                    (def.spawn_x as f32 + 0.5).clamp(0.5, w.width as f32 - 0.5),
+                    (def.spawn_y as f32 + 0.5).clamp(0.5, w.height as f32 - 0.5),
+                ),
+                SpawnAt::OnEnemy => death_pos.unwrap_or((px, py)),
+                SpawnAt::NearPlayer => find_near_player_spawn(w, px, py, swims, &mut gs.rng),
+            }
+        };
+
+        let mut spawned_dino_idxs = Vec::new();
+        for c in 0..def.count.max(1) {
+            let (sx, sy) = if c == 0 {
+                base_pos
+            } else if def.at == SpawnAt::NearPlayer {
+                let w = gs.world.as_ref().unwrap();
+                find_near_player_spawn(w, px, py, swims, &mut gs.rng)
+            } else {
+                let a = c as f32 * 2.399;
+                let off = 0.55;
+                let cand_x = base_pos.0 + a.cos() * off;
+                let cand_y = base_pos.1 + a.sin() * off;
+                let w = gs.world.as_ref().unwrap();
+                if !w.blocked_at(swims, cand_x, cand_y) && !w.thing_collides(None, cand_x, cand_y, 0.3) {
+                    (cand_x, cand_y)
+                } else {
+                    base_pos
+                }
+            };
+            if let Some((dt, is_boss)) = is_dino {
+                let idx = gs
+                    .world
+                    .as_mut()
+                    .unwrap()
+                    .spawn_dino_triggered(dt, sx, sy, is_boss, &mut gs.rng);
+                if def.at == SpawnAt::NearPlayer || def.at == SpawnAt::OnEnemy {
+                    spawned_dino_idxs.push(idx);
+                }
+            } else if let Some(it) = is_item {
+                gs.world.as_mut().unwrap().spawn_item(it, sx, sy, &mut gs.rng);
+            }
+        }
+
+        for idx in spawned_dino_idxs {
+            crate::ai::wake(gs, idx);
+        }
+        gs.push_sfx(if is_dino.is_some() { SfxKind::Growl(0) } else { SfxKind::Big });
+        if !def.msg.is_empty() {
+            gs.say(def.msg.clone(), true);
+        }
+
+        // Chain any AfterTrigger waiting on this trigger's id.
+        if let Some(ref mut w) = gs.world {
+            for other in &mut w.triggers {
+                if !other.fired
+                    && !other.armed
+                    && other.def.cond == TriggerCond::AfterTrigger
+                    && other.def.after_id == Some(def.id)
+                {
+                    other.armed = true;
+                    other.timer = other.def.delay.max(0.0);
+                    other.death_pos = death_pos;
+                }
+            }
+        }
+    }
+    if fired_any {
+        check_goal(gs);
+    }
+}
+
 pub fn scare_off(gs: &mut GameState, idx: usize) {
-    let (dtype, is_boss, tx, ty, drop_key, drop_meat, no_active_boss) = {
+    let dino_pts = gs.scale_pts(
+        gs.world
+            .as_ref()
+            .and_then(|w| w.things.get(idx))
+            .and_then(|t| t.dino_type)
+            .map(|dt| dt.def().pts)
+            .unwrap_or(0),
+    );
+    let (dtype, is_boss, tx, ty, spawn_tile, drop_key, drop_meat, no_active_boss) = {
         let Some(ref mut w) = gs.world else {
             return;
         };
@@ -278,11 +527,12 @@ pub fn scare_off(gs: &mut GameState, idx: usize) {
         t.flash = 0.0;
         t.sink = 0.0;
         w.scared += 1;
-        w.dinos_pts += d.pts;
-        gs.total_score += d.pts;
+        w.dinos_pts += dino_pts;
+        gs.total_score += dino_pts;
         let is_boss = t.is_boss;
         let tx = t.x;
         let ty = t.y;
+        let spawn_tile = t.spawn_tile;
         let no_active_boss = w.active_boss_idx().is_none();
         if is_boss && no_active_boss {
             w.boss_quiet = w.time + 3.0;
@@ -299,9 +549,9 @@ pub fn scare_off(gs: &mut GameState, idx: usize) {
         if drop_meat {
             w.spawn_item(ItemType::Meat, tx + 0.3, ty, &mut gs.rng);
         }
-        (dt, is_boss, tx, ty, drop_key, drop_meat, no_active_boss)
+        (dt, is_boss, tx, ty, spawn_tile, drop_key, drop_meat, no_active_boss)
     };
-    let _ = (tx, ty, drop_meat, no_active_boss);
+    let _ = (drop_meat, no_active_boss);
 
     gs.push_sfx(SfxKind::Scare);
     let d = dtype.def();
@@ -317,7 +567,7 @@ pub fn scare_off(gs: &mut GameState, idx: usize) {
             false,
         );
     }
-    gs.player.roar_meter = 0.0;
+    charge_roar(gs, if is_boss { 0.50 } else { 0.22 });
     if is_boss {
         let msg = match dtype {
             DinoType::King => "The Bone King is gone!",
@@ -329,6 +579,7 @@ pub fn scare_off(gs: &mut GameState, idx: usize) {
     if drop_key {
         gs.say("It dropped the bone key!", true);
     }
+    on_dino_scared(gs, spawn_tile, dino_char(dtype, is_boss), (tx, ty));
     check_goal(gs);
 }
 
@@ -337,7 +588,7 @@ pub fn do_roar(gs: &mut GameState) {
         return;
     }
     if gs.player.roars <= 0 {
-        gs.say("No roars left — find a star!", false);
+        gs.say("No roars left — fight or find a star!", false);
         return;
     }
     gs.player.roars -= 1;
@@ -417,6 +668,8 @@ pub fn hurt_player(gs: &mut GameState, dmg: f32) {
 }
 
 pub fn pickup(gs: &mut GameState, idx: usize) {
+    let egg_pts = gs.scale_pts(50);
+    let meat_pts = gs.scale_pts(30);
     let (item_type, all_eggs) = {
         let Some(ref mut w) = gs.world else {
             return;
@@ -429,9 +682,9 @@ pub fn pickup(gs: &mut GameState, idx: usize) {
         let mut all_eggs = false;
         if it == ItemType::Egg {
             w.eggs += 1;
-            w.eggs_pts += 50;
+            w.eggs_pts += egg_pts;
             gs.player.eggs += 1;
-            gs.total_score += 50;
+            gs.total_score += egg_pts;
             all_eggs = w.eggs == w.eggs_total;
         }
         (it, all_eggs)
@@ -449,10 +702,10 @@ pub fn pickup(gs: &mut GameState, idx: usize) {
         ItemType::Meat => {
             if gs.player.hp >= gs.player.max_hp {
                 if let Some(ref mut w) = gs.world {
-                    w.meat_pts += 30;
+                    w.meat_pts += meat_pts;
                 }
-                gs.total_score += 30;
-                gs.say("+30 (already stuffed)", false);
+                gs.total_score += meat_pts;
+                gs.say(format!("+{meat_pts} (already stuffed)"), false);
             } else {
                 gs.player.hp = (gs.player.hp + 28.0).min(gs.player.max_hp);
                 gs.heal_fx = 1.0;
@@ -466,9 +719,23 @@ pub fn pickup(gs: &mut GameState, idx: usize) {
             gs.say("Bone key! Big doors, open up.", true);
         }
         ItemType::Star => {
-            gs.player.roars = (gs.player.roars + 1).min(gs.player.max_roars);
-            gs.push_sfx(SfxKind::Big);
-            gs.say("Roar charged up!", false);
+            if gs.player.max_roars < 3 {
+                gs.player.max_roars += 1;
+                gs.player.roars = (gs.player.roars + 1).min(gs.player.max_roars);
+                gs.push_sfx(SfxKind::Big);
+                gs.say("Roar expanded! (+1 max charge)", true);
+            } else if gs.player.roars < gs.player.max_roars {
+                gs.player.roars += 1;
+                if gs.player.roars >= gs.player.max_roars {
+                    gs.player.roar_meter = 0.0;
+                }
+                gs.push_sfx(SfxKind::Big);
+                gs.say("Roar charged up!", false);
+            } else {
+                gs.total_score += egg_pts;
+                gs.push_sfx(SfxKind::Pick);
+                gs.say(format!("Roar full! +{egg_pts}"), false);
+            }
         }
     }
 }

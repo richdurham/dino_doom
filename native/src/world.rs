@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 use crate::constants::{
-    char_to_wall_tile, is_boss_tile, DEEP, DRY, FOV, LAKE_FLOOR, MH, MW, RAPTOR_FLANK, SHALLOW,
+    char_to_wall_tile, is_boss_tile, DEEP, DRY, FOV, LAKE_FLOOR, RAPTOR_FLANK, SHALLOW,
     DinoDef, DinoType, ItemType,
 };
 use crate::events::AudioEvent;
-use crate::levels::{goal_of, ExitGoal, LevelDef};
+use crate::levels::{goal_of, ExitGoal, LevelDef, SpawnTrigger};
 use crate::math::{clamp, Rng};
 use crate::storage::{save_settings, Settings};
 use crate::validation::is_blocked_passage_raw;
@@ -104,6 +104,7 @@ pub struct Player {
     pub roars: i32,
     pub max_roars: i32,
     pub atk: Option<AttackState>,
+    pub atk_buf: Option<(AttackKind, f32)>,
     pub inv_t: f32,
     pub bob_phase: f32,
     pub pitch: f32,
@@ -134,8 +135,9 @@ impl Default for Player {
             eggs: 0,
             keys: 0,
             roars: 1,
-            max_roars: 3,
+            max_roars: 1,
             atk: None,
+            atk_buf: None,
             inv_t: 0.0,
             bob_phase: 0.0,
             pitch: 0.0,
@@ -211,6 +213,10 @@ pub struct Thing {
     pub is_boss: bool,
     pub tell: f32,
     pub int_cd: f32,
+    pub parry_t: f32,
+    pub stomp_t: f32,
+    pub stomp_cd: f32,
+    pub spawn_tile: Option<(usize, usize)>,
     pub side: f32,
     pub flank: f32,
     pub orbit: f32,
@@ -276,6 +282,7 @@ impl Thing {
 pub struct FloorScoreReport {
     pub floor_idx: usize,
     pub floor_name: String,
+    pub easy: bool,
     pub eggs: usize,
     pub eggs_total: usize,
     pub eggs_pts: u32,
@@ -363,16 +370,30 @@ fn tally_row_duration(delta: i32) -> f32 {
 }
 
 #[derive(Debug, Clone)]
+pub struct RuntimeTrigger {
+    pub def: SpawnTrigger,
+    pub armed: bool,
+    pub timer: f32,
+    pub fired: bool,
+    pub death_pos: Option<(f32, f32)>,
+}
+
+#[derive(Debug, Clone)]
 pub struct World {
     pub def: LevelDef,
     pub index: usize,
-    pub tiles: [u8; MW * MH],
-    pub depth: [u8; MW * MH],
+    pub width: usize,
+    pub height: usize,
+    pub tiles: Vec<u8>,
+    pub depth: Vec<u8>,
     pub mixed_floor: bool,
     pub doors: HashMap<usize, Door>,
     pub things: Vec<Thing>,
     pub solid_indices: Vec<usize>,
-    pub seen: [u8; MW * MH],
+    pub seen: Vec<u8>,
+    pub triggers: Vec<RuntimeTrigger>,
+    pub triggered_dino_pts: u32,
+    pub triggered_dmg_pts: u32,
     pub is_outdoor: bool,
     pub door_tex_key: &'static str,
     pub key_door_tex_key: &'static str,
@@ -415,10 +436,10 @@ impl World {
     }
 
     pub fn tile_at(&self, x: f32, y: f32) -> u8 {
-        if x < 0.0 || y < 0.0 || x >= MW as f32 || y >= MH as f32 {
+        if x < 0.0 || y < 0.0 || x >= self.width as f32 || y >= self.height as f32 {
             return 1;
         }
-        self.tiles[(y as usize) * MW + (x as usize)]
+        self.tiles[(y as usize) * self.width + (x as usize)]
     }
 
     pub fn solid_at(&self, x: f32, y: f32) -> bool {
@@ -427,7 +448,7 @@ impl World {
             return false;
         }
         if t == 6 || t == 7 {
-            let idx = (y as usize) * MW + (x as usize);
+            let idx = (y as usize) * self.width + (x as usize);
             return match self.doors.get(&idx) {
                 Some(d) => d.open < 0.92,
                 None => true,
@@ -437,10 +458,10 @@ impl World {
     }
 
     pub fn tile_for(&self, cx: isize, cy: isize) -> u8 {
-        if cx < 0 || cy < 0 || cx >= MW as isize || cy >= MH as isize {
+        if cx < 0 || cy < 0 || cx >= self.width as isize || cy >= self.height as isize {
             return 1;
         }
-        let idx = cy as usize * MW + cx as usize;
+        let idx = cy as usize * self.width + cx as usize;
         let t = self.tiles[idx];
         if t == 6 || t == 7 {
             if let Some(d) = self.doors.get(&idx) {
@@ -453,10 +474,10 @@ impl World {
     }
 
     pub fn depth_at(&self, x: f32, y: f32) -> u8 {
-        if x < 0.0 || y < 0.0 || x >= MW as f32 || y >= MH as f32 {
+        if x < 0.0 || y < 0.0 || x >= self.width as f32 || y >= self.height as f32 {
             return DRY;
         }
-        self.depth[(y as usize) * MW + (x as usize)]
+        self.depth[(y as usize) * self.width + (x as usize)]
     }
 
     pub fn blocked_at(&self, swims: bool, x: f32, y: f32) -> bool {
@@ -465,15 +486,15 @@ impl World {
 
     pub fn lava_touch_normal(&self, x: f32, y: f32, r: f32) -> Option<(f32, f32)> {
         let min_x = (x.floor() as isize - 1).max(0) as usize;
-        let max_x = (x.floor() as isize + 1).min(MW as isize - 1) as usize;
+        let max_x = (x.floor() as isize + 1).min(self.width as isize - 1) as usize;
         let min_y = (y.floor() as isize - 1).max(0) as usize;
-        let max_y = (y.floor() as isize + 1).min(MH as isize - 1) as usize;
+        let max_y = (y.floor() as isize + 1).min(self.height as isize - 1) as usize;
         let mut nx = 0.0f32;
         let mut ny = 0.0f32;
         let mut hit = false;
         for ty in min_y..=max_y {
             for tx in min_x..=max_x {
-                if self.tiles[ty * MW + tx] != 4 {
+                if self.tiles[ty * self.width + tx] != 4 {
                     continue;
                 }
                 let cx = x.clamp(tx as f32, tx as f32 + 1.0);
@@ -585,6 +606,25 @@ impl World {
     }
 
     pub fn spawn_dino(&mut self, dtype: DinoType, x: f32, y: f32, is_boss: bool, rng: &mut Rng) {
+        let tile = (x.floor().max(0.0) as usize, y.floor().max(0.0) as usize);
+        self.spawn_dino_inner(dtype, x, y, is_boss, Some(tile), true, rng);
+    }
+
+    pub fn spawn_dino_triggered(&mut self, dtype: DinoType, x: f32, y: f32, is_boss: bool, rng: &mut Rng) -> usize {
+        self.spawn_dino_inner(dtype, x, y, is_boss, None, false, rng)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_dino_inner(
+        &mut self,
+        dtype: DinoType,
+        x: f32,
+        y: f32,
+        is_boss: bool,
+        spawn_tile: Option<(usize, usize)>,
+        count_total: bool,
+        rng: &mut Rng,
+    ) -> usize {
         let d = dtype.def();
         let hp = if is_boss { (d.hp * 1.4).floor() } else { d.hp };
         let nth = if dtype == DinoType::Raptor {
@@ -596,6 +636,7 @@ impl World {
             0
         };
         let id = self.alloc_id();
+        let idx = self.things.len();
         self.things.push(Thing {
             id,
             kind: ThingKind::Dino,
@@ -626,6 +667,10 @@ impl World {
             is_boss,
             tell: 0.0,
             int_cd: 0.0,
+            parry_t: 0.0,
+            stomp_t: 0.0,
+            stomp_cd: 0.0,
+            spawn_tile,
             side: 0.0,
             flank: if dtype == DinoType::Raptor {
                 RAPTOR_FLANK[nth % RAPTOR_FLANK.len()]
@@ -676,7 +721,10 @@ impl World {
             from: None,
             to: None,
         });
-        self.dinos_total += 1;
+        if count_total {
+            self.dinos_total += 1;
+        }
+        idx
     }
 
     pub fn spawn_item(&mut self, item_type: ItemType, x: f32, y: f32, rng: &mut Rng) {
@@ -712,6 +760,10 @@ impl World {
             is_boss: false,
             tell: 0.0,
             int_cd: 0.0,
+            parry_t: 0.0,
+            stomp_t: 0.0,
+            stomp_cd: 0.0,
+            spawn_tile: None,
             side: 0.0,
             flank: 0.0,
             orbit: 0.0,
@@ -762,7 +814,7 @@ impl World {
 
     pub fn spawn_tree(&mut self, x: f32, y: f32) {
         let door_indices: Vec<usize> = self.doors.keys().copied().collect();
-        if is_blocked_passage_raw(&self.tiles, &door_indices, x, y) {
+        if is_blocked_passage_raw(&self.tiles, self.width, self.height, &door_indices, x, y) {
             return;
         }
         let h = if self.def.ceil_h > 0.0 {
@@ -806,6 +858,10 @@ impl World {
             is_boss: false,
             tell: 0.0,
             int_cd: 0.0,
+            parry_t: 0.0,
+            stomp_t: 0.0,
+            stomp_cd: 0.0,
+            spawn_tile: None,
             side: 0.0,
             flank: 0.0,
             orbit: 0.0,
@@ -892,7 +948,33 @@ impl World {
     }
 }
 
+pub fn dino_tile_spec(ch: char) -> Option<(DinoType, bool)> {
+    match ch {
+        'r' => Some((DinoType::Raptor, false)),
+        't' => Some((DinoType::Trike, false)),
+        'p' => Some((DinoType::Ptero, false)),
+        'c' => Some((DinoType::Carnotaurus, false)),
+        'b' => Some((DinoType::Borealosuchus, false)),
+        'v' => Some((DinoType::Mosasaurus, false)),
+        'C' => Some((DinoType::Carnotaurus, true)),
+        'X' => Some((DinoType::King, true)),
+        'S' => Some((DinoType::Spino, true)),
+        _ => None,
+    }
+}
+
+pub fn item_tile_spec(ch: char) -> Option<ItemType> {
+    match ch {
+        '$' => Some(ItemType::Egg),
+        'm' => Some(ItemType::Meat),
+        'k' => Some(ItemType::Key),
+        's' => Some(ItemType::Star),
+        _ => None,
+    }
+}
+
 pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
+    let (width, height) = lvl.dims();
     let is_outdoor = lvl.floor == "grass"
         || lvl.floor == "water"
         || lvl.ceil == "canopy"
@@ -902,13 +984,18 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
     let mut w = World {
         def: lvl.clone(),
         index: idx,
-        tiles: [0; MW * MH],
-        depth: [base_depth; MW * MH],
+        width,
+        height,
+        tiles: vec![0; width * height],
+        depth: vec![base_depth; width * height],
         mixed_floor: false,
         doors: HashMap::new(),
         things: Vec::new(),
         solid_indices: Vec::new(),
-        seen: [0; MW * MH],
+        seen: vec![0; width * height],
+        triggers: Vec::new(),
+        triggered_dino_pts: 0,
+        triggered_dmg_pts: 0,
         is_outdoor,
         door_tex_key: if is_outdoor { "vinedoor" } else { "door" },
         key_door_tex_key: if is_outdoor { "bonegate" } else { "keydoor" },
@@ -944,10 +1031,10 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
 
     let mut free = Vec::new();
     let mut tree_cells = Vec::new();
-    for y in 0..MH {
+    for y in 0..height {
         let row = lvl.grid.get(y).map(|s| s.as_str()).unwrap_or("");
-        for (x, ch) in row.chars().take(MW).enumerate() {
-            let i = y * MW + x;
+        for (x, ch) in row.chars().take(width).enumerate() {
+            let i = y * width + x;
             let d = if ch == 'D' || ch == 'v' {
                 DEEP
             } else if ch == '~' {
@@ -990,15 +1077,11 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
             let cy = y as f32 + 0.5;
             match ch {
                 'P' => w.spawn = (cx, cy),
-                'r' => w.spawn_dino(DinoType::Raptor, cx, cy, false, rng),
-                't' => w.spawn_dino(DinoType::Trike, cx, cy, false, rng),
-                'p' => w.spawn_dino(DinoType::Ptero, cx, cy, false, rng),
-                'c' => w.spawn_dino(DinoType::Carnotaurus, cx, cy, false, rng),
-                'b' => w.spawn_dino(DinoType::Borealosuchus, cx, cy, false, rng),
-                'v' => w.spawn_dino(DinoType::Mosasaurus, cx, cy, false, rng),
-                'C' => w.spawn_dino(DinoType::Carnotaurus, cx, cy, true, rng),
-                'X' => w.spawn_dino(DinoType::King, cx, cy, true, rng),
-                'S' => w.spawn_dino(DinoType::Spino, cx, cy, true, rng),
+                'r' | 't' | 'p' | 'c' | 'b' | 'v' | 'C' | 'X' | 'S' => {
+                    if let Some((dt, boss)) = dino_tile_spec(ch) {
+                        w.spawn_dino(dt, cx, cy, boss, rng);
+                    }
+                }
                 '$' => {
                     w.spawn_item(ItemType::Egg, cx, cy, rng);
                     w.eggs_total += 1;
@@ -1041,6 +1124,10 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
                         is_boss: false,
                         tell: 0.0,
                         int_cd: 0.0,
+                        parry_t: 0.0,
+                        stomp_t: 0.0,
+                        stomp_cd: 0.0,
+                        spawn_tile: None,
                         side: 0.0,
                         flank: 0.0,
                         orbit: 0.0,
@@ -1094,6 +1181,26 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
         }
     }
 
+    // Initialize runtime spawn triggers & pre-account their dinos/eggs in totals and score budget.
+    for tr in &lvl.triggers {
+        if let Some((dt, is_boss)) = dino_tile_spec(tr.spawn_ch) {
+            let def = dt.def();
+            let hp = if is_boss { (def.hp * 1.4).floor() } else { def.hp };
+            w.dinos_total += tr.count as usize;
+            w.triggered_dino_pts += def.pts * tr.count;
+            w.triggered_dmg_pts += ((hp.round() as u32) / 2) * tr.count;
+        } else if tr.spawn_ch == '$' {
+            w.eggs_total += tr.count as usize;
+        }
+        w.triggers.push(RuntimeTrigger {
+            def: tr.clone(),
+            armed: false,
+            timer: tr.delay.max(0.0),
+            fired: false,
+            death_pos: None,
+        });
+    }
+
     for (cx, cy) in tree_cells {
         w.spawn_tree(cx, cy);
     }
@@ -1122,7 +1229,7 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
         if (p.0 - w.spawn.0).abs() + (p.1 - w.spawn.1).abs() < 3.0 {
             continue;
         }
-        if is_blocked_passage_raw(&w.tiles, &door_indices, p.0, p.1) {
+        if is_blocked_passage_raw(&w.tiles, w.width, w.height, &door_indices, p.0, p.1) {
             continue;
         }
         let kind = decor[decor_rng.index(decor.len())];
@@ -1167,6 +1274,10 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
             is_boss: false,
             tell: 0.0,
             int_cd: 0.0,
+            parry_t: 0.0,
+            stomp_t: 0.0,
+            stomp_cd: 0.0,
+            spawn_tile: None,
             side: 0.0,
             flank: 0.0,
             orbit: 0.0,
@@ -1230,6 +1341,7 @@ pub struct GameState {
     pub total_score: u32,
     pub floor_start_score: u32,
     pub floor_start_roars: i32,
+    pub floor_start_max_roars: i32,
     pub playtesting: bool,
     pub ed_edited_running: bool,
     pub ed_prev_mode: GameMode,
@@ -1240,6 +1352,8 @@ pub struct GameState {
     pub msgs: Vec<HudMessage>,
     pub tip_at: HashMap<&'static str, f32>,
     pub shake: f32,
+    pub hitstop: f32,
+    pub impact_fx: f32,
     pub roar_fx: f32,
     pub hit_fx: f32,
     pub heal_fx: f32,
@@ -1274,6 +1388,7 @@ impl GameState {
             total_score: 0,
             floor_start_score: 0,
             floor_start_roars: 1,
+            floor_start_max_roars: 1,
             playtesting: false,
             ed_edited_running: false,
             ed_prev_mode: GameMode::Title,
@@ -1284,6 +1399,8 @@ impl GameState {
             msgs: Vec::new(),
             tip_at: HashMap::new(),
             shake: 0.0,
+            hitstop: 0.0,
+            impact_fx: 0.0,
             roar_fx: 0.0,
             hit_fx: 0.0,
             heal_fx: 0.0,
@@ -1348,7 +1465,15 @@ impl GameState {
         }
     }
 
-    pub fn save_run(&mut self, floor: usize, score: u32, roars: i32) {
+    pub fn scale_pts(&self, pts: u32) -> u32 {
+        if self.set.easy {
+            ((pts as f32) * 0.6).round() as u32
+        } else {
+            pts
+        }
+    }
+
+    pub fn save_run(&mut self, floor: usize, score: u32, roars: i32, max_roars: i32) {
         if self.playtesting {
             return;
         }
@@ -1357,6 +1482,7 @@ impl GameState {
                 floor,
                 score,
                 roars,
+                max_roars: max_roars.clamp(1, 3),
                 easy: self.set.easy,
             })
         } else {
@@ -1372,7 +1498,9 @@ impl GameState {
         self.total_score = 0;
         self.cur_level = 0;
         self.player.eggs = 0;
+        self.player.max_roars = 1;
         self.player.roars = 1;
+        self.player.roar_meter = 0.0;
         self.load_level(0, false);
     }
 
@@ -1384,7 +1512,9 @@ impl GameState {
         self.playtesting = false;
         self.total_score = g.score;
         self.player.eggs = 0;
-        self.player.roars = g.roars;
+        self.player.max_roars = g.max_roars.clamp(1, 3);
+        self.player.roars = g.roars.clamp(0, self.player.max_roars);
+        self.player.roar_meter = 0.0;
         self.load_level(g.floor, false);
     }
 
@@ -1392,18 +1522,28 @@ impl GameState {
         let idx = idx.min(self.levels.len().saturating_sub(1));
         if retry {
             self.total_score = self.floor_start_score;
-            self.player.roars = self.floor_start_roars;
+            self.player.max_roars = self.floor_start_max_roars.clamp(1, 3);
+            self.player.roars = self.floor_start_roars.clamp(0, self.player.max_roars);
         } else {
             self.floor_start_score = self.total_score;
-            self.floor_start_roars = self.player.roars;
+            self.floor_start_max_roars = self.player.max_roars.clamp(1, 3);
+            self.floor_start_roars = self.player.roars.clamp(0, self.floor_start_max_roars);
         }
-        self.save_run(idx, self.floor_start_score, self.floor_start_roars);
+        self.player.roar_meter = 0.0;
+        self.save_run(
+            idx,
+            self.floor_start_score,
+            self.floor_start_roars,
+            self.floor_start_max_roars,
+        );
         self.ed_edited_running = false;
         self.cur_level = idx;
         self.music_heat = 0.0;
         self.tip_at.clear();
         self.msgs.clear();
         self.shake = 0.0;
+        self.hitstop = 0.0;
+        self.impact_fx = 0.0;
         self.roar_fx = 0.0;
         self.hit_fx = 0.0;
         self.heal_fx = 0.0;
@@ -1419,6 +1559,7 @@ impl GameState {
         self.player.hp = self.player.max_hp;
         self.player.keys = 0;
         self.player.atk = None;
+        self.player.atk_buf = None;
         self.player.inv_t = 0.0;
         self.player.pitch = 0.0;
         self.player.look_pitch = 0.0;
@@ -1472,23 +1613,28 @@ impl GameState {
         self.audio_events.push(AudioEvent::Sfx(crate::events::SfxKind::Win));
 
         let mut report = {
+            let easy = self.set.easy;
+            let scale = |pts: u32| -> u32 {
+                if easy { ((pts as f32) * 0.6).round() as u32 } else { pts }
+            };
             let w = self.world.as_ref().unwrap();
-            let all_eggs_bonus = if w.eggs_total > 0 && w.eggs >= w.eggs_total {
+            let all_eggs_bonus = scale(if w.eggs_total > 0 && w.eggs >= w.eggs_total {
                 500
             } else {
                 0
-            };
+            });
             let dmg_dealt = w.dmg_dealt.round() as u32;
-            let dmg_dealt_pts = dmg_dealt / 2;
-            let interrupt_pts = w.interrupts * 75;
-            let punish_pts = w.punish_bites * 50;
-            let roar_stun_pts = w.roar_stuns * 40;
-            let has_boss = w.things.iter().any(|t| t.kind == ThingKind::Dino && t.is_boss);
+            let dmg_dealt_pts = scale(dmg_dealt / 2);
+            let interrupt_pts = scale(w.interrupts * 75);
+            let punish_pts = scale(w.punish_bites * 50);
+            let roar_stun_pts = scale(w.roar_stuns * 40);
+            let has_boss = w.things.iter().any(|t| t.kind == ThingKind::Dino && t.is_boss)
+                || w.triggers.iter().any(|tr| is_boss_tile(tr.def.spawn_ch));
             let par_secs = 48.0 + (w.dinos_total as f32 * 6.0) + if has_boss { 30.0 } else { 0.0 };
-            let time_pts = (((par_secs - w.time).max(0.0) * 4.0).round() as u32).min(450);
-            let no_hit_bonus = if w.dmg_taken <= 0.01 { 300 } else { 0 };
+            let time_pts = scale((((par_secs - w.time).max(0.0) * 4.0).round() as u32).min(450));
+            let no_hit_bonus = scale(if w.dmg_taken <= 0.01 { 300 } else { 0 });
             let dmg_taken = w.dmg_taken.round() as u32;
-            let dmg_taken_pen = dmg_taken * 5;
+            let dmg_taken_pen = scale(dmg_taken * 5);
             let raw_bonus = all_eggs_bonus
                 + dmg_dealt_pts
                 + interrupt_pts
@@ -1498,31 +1644,39 @@ impl GameState {
                 + no_hit_bonus;
             let floor_bonus = raw_bonus.saturating_sub(dmg_taken_pen);
             let floor_total = w.eggs_pts + w.dinos_pts + w.meat_pts + floor_bonus;
+            // Rank is evaluated against Normal base_possible, excluding RNG meat bonus.
+            let rank_score = floor_total.saturating_sub(w.meat_pts);
             let possible_dinos_pts: u32 = w
                 .things
                 .iter()
                 .filter(|t| t.kind == ThingKind::Dino)
                 .filter_map(|t| t.dino_type.map(|dt| dt.def().pts))
-                .sum();
+                .sum::<u32>()
+                + w.triggered_dino_pts;
             let possible_dmg_pts: u32 = w
                 .things
                 .iter()
                 .filter(|t| t.kind == ThingKind::Dino)
                 .map(|t| (t.max_hp.round() as u32) / 2)
-                .sum();
+                .sum::<u32>()
+                + w.triggered_dmg_pts;
             let possible_eggs_pts: u32 =
                 w.eggs_total as u32 * 50 + if w.eggs_total > 0 { 500 } else { 0 };
+            let base_possible =
+                (possible_eggs_pts + possible_dinos_pts + possible_dmg_pts).max(800);
             let style_target: u32 =
-                350 + (w.dinos_total as u32 * 35) + if has_boss { 200 } else { 0 };
-            let benchmark =
-                (possible_eggs_pts + possible_dinos_pts + possible_dmg_pts + style_target).max(800);
-            let rank = if floor_total * 100 >= benchmark * 96 && dmg_taken <= 25 {
+                300 + (w.dinos_total as u32 * 30) + if has_boss { 220 } else { 0 };
+            let s_dmg_cap: u32 = if has_boss { 40 } else { 25 };
+            let rank = if !easy
+                && rank_score >= base_possible + (style_target * 55) / 100
+                && dmg_taken <= s_dmg_cap
+            {
                 "S"
-            } else if floor_total * 100 >= benchmark * 80 {
+            } else if !easy && rank_score * 100 >= base_possible * 88 {
                 "A"
-            } else if floor_total * 100 >= benchmark * 60 {
+            } else if rank_score * 100 >= base_possible * 58 {
                 "B"
-            } else if floor_total * 100 >= benchmark * 38 {
+            } else if rank_score * 100 >= base_possible * 36 {
                 "C"
             } else {
                 "D"
@@ -1531,6 +1685,7 @@ impl GameState {
             FloorScoreReport {
                 floor_idx: self.cur_level,
                 floor_name: w.def.name.clone(),
+                easy,
                 eggs: w.eggs,
                 eggs_total: w.eggs_total,
                 eggs_pts: w.eggs_pts,
@@ -1590,7 +1745,8 @@ impl GameState {
         let last = self.cur_level >= self.levels.len() - 1;
         let next_floor = if last { 0 } else { self.cur_level + 1 };
         let roars = self.player.roars;
-        self.save_run(next_floor, total, roars);
+        let max_roars = self.player.max_roars;
+        self.save_run(next_floor, total, roars, max_roars);
         if last && !self.playtesting && total > self.set.best {
             self.set.best = total;
             self.save_set();
