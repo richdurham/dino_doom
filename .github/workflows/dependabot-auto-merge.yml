@@ -1,0 +1,73 @@
+name: Dependabot Auto-Merge
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+
+jobs:
+  auto-merge:
+    name: Auto-merge Dependabot PRs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: github.actor == 'dependabot[bot]'
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Wait for checks and squash-merge
+        if: >-
+          steps.metadata.outputs.package-ecosystem == 'github-actions' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-minor'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SELF_NAME: Auto-merge Dependabot PRs
+        run: |
+          set -euo pipefail
+          echo "Monitoring checks for PR #${PR_NUMBER} (${HEAD_SHA})..."
+          sleep 15
+
+          deadline=$(( $(date +%s) + 1620 ))
+          while true; do
+            runs_json="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/check-runs" --paginate --slurp)"
+            summary="$(printf '%s' "$runs_json" | jq -r --arg self "$SELF_NAME" '
+              [.[].check_runs[] | select(.name != $self)] as $checks
+              | {
+                  total: ($checks | length),
+                  pending: ([$checks[] | select(.status != "completed")] | length),
+                  failed: ([$checks[] | select(.status == "completed" and (.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral"))] | length),
+                  failed_names: ([$checks[] | select(.status == "completed" and (.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")) | "\(.name) (\(.conclusion))"] | join(", "))
+                }
+              | "\(.total)|\(.pending)|\(.failed)|\(.failed_names)"
+            ')"
+            IFS='|' read -r total pending failed failed_names <<< "$summary"
+            echo "Checks: total=${total} pending=${pending} failed=${failed}"
+
+            if [ "$failed" -gt 0 ]; then
+              echo "::error::Cannot auto-merge PR #${PR_NUMBER}; failed checks: ${failed_names}"
+              exit 1
+            fi
+
+            if [ "$total" -gt 0 ] && [ "$pending" -eq 0 ]; then
+              echo "All ${total} checks passed. Merging PR #${PR_NUMBER}..."
+              gh pr merge --squash --delete-branch "$PR_NUMBER" --match-head-commit "$HEAD_SHA" --repo "$GITHUB_REPOSITORY"
+              exit 0
+            fi
+
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Timed out waiting for checks on PR #${PR_NUMBER}."
+              exit 1
+            fi
+
+            sleep 20
+          done
