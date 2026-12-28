@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Rex Rumble
+Comment=Prehistoric 3D arcade brawler
+Exec=rex-rumble
+Icon=rex-rumble
+Categories=Game;ActionGame;
+Terminal=false

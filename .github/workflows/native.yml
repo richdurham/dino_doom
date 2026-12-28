@@ -1,0 +1,120 @@
+name: Native Desktop Builds
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+    paths:
+      - "native/**"
+      - "fonts/**"
+      - "sounds/**"
+      - ".github/workflows/native.yml"
+  pull_request:
+    paths:
+      - "native/**"
+      - "fonts/**"
+      - "sounds/**"
+      - ".github/workflows/native.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    name: Build (${{ matrix.target_name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target_name: macos-arm64
+            archive: tar.gz
+          - os: ubuntu-latest
+            target_name: linux-x86_64
+            archive: tar.gz
+          - os: windows-latest
+            target_name: windows-x86_64
+            archive: zip
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build deps (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('native/Cargo.lock') }}
+
+      - name: Test (standalone static SDL2)
+        run: cargo test --release --features standalone
+
+      - name: Build release binary
+        run: cargo build --release --features standalone
+
+      - name: Headless smoke check
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ./target/release/rex-rumble.exe --headless-smoke
+          else
+            ./target/release/rex-rumble --headless-smoke
+          fi
+        shell: bash
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist
+          chmod +x ../tools/package_macos_app.sh
+          ../tools/package_macos_app.sh target/release/rex-rumble dist
+          cp ../README.md ../fonts/OFL.txt dist/
+          tar -czf rex-rumble-${{ matrix.target_name }}.tar.gz -C dist .
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist
+          cp target/release/rex-rumble dist/
+          cp packaging/rex-rumble.desktop dist/
+          cp packaging/icon.png dist/rex-rumble.png
+          cp ../README.md ../fonts/OFL.txt dist/
+          tar -czf rex-rumble-${{ matrix.target_name }}.tar.gz -C dist .
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/rex-rumble.exe dist/
+          Copy-Item ../README.md, ../fonts/OFL.txt dist/
+          Compress-Archive -Path dist/* -DestinationPath rex-rumble-${{ matrix.target_name }}.zip -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rex-rumble-${{ matrix.target_name }}
+          path: native/rex-rumble-${{ matrix.target_name }}.${{ matrix.archive }}
+
+      - name: Attach to Release (on tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: native/rex-rumble-${{ matrix.target_name }}.${{ matrix.archive }}

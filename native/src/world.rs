@@ -1,0 +1,1772 @@
+use std::collections::HashMap;
+use std::f32::consts::TAU;
+
+use crate::constants::{
+    char_to_wall_tile, is_boss_tile, DEEP, DRY, FOV, LAKE_FLOOR, MH, MW, RAPTOR_FLANK, SHALLOW,
+    DinoDef, DinoType, ItemType,
+};
+use crate::events::AudioEvent;
+use crate::levels::{goal_of, ExitGoal, LevelDef};
+use crate::math::{clamp, Rng};
+use crate::storage::{save_settings, Settings};
+use crate::validation::is_blocked_passage_raw;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameMode {
+    Boot,
+    Press,
+    Title,
+    ConfirmNew,
+    Play,
+    Paused,
+    Settings,
+    Controls,
+    Credits,
+    Clear,
+    Dead,
+    Editor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttackKind {
+    Claw,
+    Bite,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct AttackState {
+    pub kind: AttackKind,
+    pub t: f32,
+    pub done: bool,
+    pub dur: f32,
+    pub at: f32,
+    pub reach: f32,
+    pub arc: f32,
+    pub dmg: f32,
+    pub max_targets: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DinoState {
+    Sleep,
+    Chase,
+    Wind,
+    Rest,
+    Stun,
+    Poof,
+}
+
+#[derive(Debug, Clone)]
+pub struct Door {
+    pub open: f32,
+    pub locked: bool,
+    pub moving: bool,
+    pub nagged: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct HudMessage {
+    pub text: String,
+    pub t: f32,
+    pub life: f32,
+    pub big: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct InputState {
+    pub fwd: f32,
+    pub strafe: f32,
+    pub turn_key: f32,
+    pub pitch_key: f32,
+    pub pitch_center: bool,
+    pub look_dx: f32,
+    pub look_dy: f32,
+    pub pad_fwd: f32,
+    pub pad_strafe: f32,
+    pub pad_lx: f32,
+    pub pad_ly: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct Player {
+    pub x: f32,
+    pub y: f32,
+    pub ang: f32,
+    pub dir_x: f32,
+    pub dir_y: f32,
+    pub plane_x: f32,
+    pub plane_y: f32,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub eggs: usize,
+    pub keys: usize,
+    pub roars: i32,
+    pub max_roars: i32,
+    pub atk: Option<AttackState>,
+    pub inv_t: f32,
+    pub bob_phase: f32,
+    pub pitch: f32,
+    pub look_pitch: f32,
+    pub moving: f32,
+    pub eye: f32,
+    pub view: f32,
+    pub swim: f32,
+    pub was_deep: bool,
+    pub stroke: i32,
+    pub roar_meter: f32,
+    pub lava_push_x: f32,
+    pub lava_push_y: f32,
+}
+
+impl Default for Player {
+    fn default() -> Self {
+        Self {
+            x: 1.5,
+            y: 1.5,
+            ang: 0.0,
+            dir_x: 1.0,
+            dir_y: 0.0,
+            plane_x: 0.0,
+            plane_y: FOV,
+            hp: 100.0,
+            max_hp: 100.0,
+            eggs: 0,
+            keys: 0,
+            roars: 1,
+            max_roars: 3,
+            atk: None,
+            inv_t: 0.0,
+            bob_phase: 0.0,
+            pitch: 0.0,
+            look_pitch: 0.0,
+            moving: 0.0,
+            eye: 0.5,
+            view: 0.0,
+            swim: 0.0,
+            was_deep: false,
+            stroke: 0,
+            roar_meter: 0.0,
+            lava_push_x: 0.0,
+            lava_push_y: 0.0,
+        }
+    }
+}
+
+impl Player {
+    pub fn update_basis(&mut self) {
+        self.dir_x = self.ang.cos();
+        self.dir_y = self.ang.sin();
+        self.plane_x = -self.dir_y * FOV;
+        self.plane_y = self.dir_x * FOV;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThingKind {
+    Dino,
+    Item,
+    Tree,
+    Decor,
+    Exit,
+    Fire,
+    Fx,
+    Rex,
+}
+
+#[derive(Debug, Clone)]
+pub struct Thing {
+    pub id: u32,
+    pub kind: ThingKind,
+    pub alive: bool,
+    pub x: f32,
+    pub y: f32,
+    pub spr: &'static str,
+    pub frame: usize,
+    pub scale: f32,
+    pub v_off: f32,
+    pub sink: f32,
+    pub bright: bool,
+    pub mote: bool,
+
+    // Solid prop (tree)
+    pub solid: bool,
+    pub col_r: f32,
+
+    // Item
+    pub item_type: Option<ItemType>,
+    pub bob: f32,
+
+    // Dino fields
+    pub dino_type: Option<DinoType>,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub state: DinoState,
+    pub t: f32,
+    pub phase: f32,
+    pub flash: f32,
+    pub stun: f32,
+    pub hit_done: bool,
+    pub angle: f32,
+    pub is_boss: bool,
+    pub tell: f32,
+    pub int_cd: f32,
+    pub side: f32,
+    pub flank: f32,
+    pub orbit: f32,
+
+    // Attack timers
+    pub crouch: f32,
+    pub leap: f32,
+    pub leap_x: f32,
+    pub leap_y: f32,
+    pub backoff: f32,
+    pub coil: f32,
+    pub lunging: f32,
+    pub lunge_x: f32,
+    pub lunge_y: f32,
+    pub recover: f32,
+    pub rearing: f32,
+    pub charging: f32,
+    pub charge_x: f32,
+    pub charge_y: f32,
+    pub pawing: f32,
+    pub trike_charging: f32,
+    pub swoop: f32,
+    pub swoop_cd: Option<f32>,
+    pub swoop_x: f32,
+    pub swoop_y: f32,
+
+    // Mosasaurus steering
+    pub spin: f32,
+    pub spun: f32,
+    pub spray_t: f32,
+
+    // Spinosaurus boss
+    pub overheat: bool,
+    pub fire_cd: f32,
+    pub gun_cd: f32,
+    pub inhale: f32,
+    pub ember_t: f32,
+    pub roar_t: f32,
+    pub breath: f32,
+    pub fire_t: f32,
+    pub aim: f32,
+
+    // FX / fire fields
+    pub vx: f32,
+    pub vy: f32,
+    pub h: f32,
+    pub vh: f32,
+    pub g: f32,
+    pub size: f32,
+    pub life: f32,
+    pub dur: f32,
+    pub from: Option<(f32, f32, f32)>,
+    pub to: Option<(f32, f32, f32)>,
+}
+
+impl Thing {
+    pub fn dino_def(&self) -> Option<&'static DinoDef> {
+        self.dino_type.map(|dt| dt.def())
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FloorScoreReport {
+    pub floor_idx: usize,
+    pub floor_name: String,
+    pub eggs: usize,
+    pub eggs_total: usize,
+    pub eggs_pts: u32,
+    pub all_eggs_bonus: u32,
+    pub scared: usize,
+    pub dinos_total: usize,
+    pub dinos_pts: u32,
+    pub meat_pts: u32,
+    pub dmg_dealt: u32,
+    pub dmg_dealt_pts: u32,
+    pub dmg_taken: u32,
+    pub dmg_taken_pen: u32,
+    pub no_hit_bonus: u32,
+    pub interrupts: u32,
+    pub interrupt_pts: u32,
+    pub punish_bites: u32,
+    pub punish_pts: u32,
+    pub roar_stuns: u32,
+    pub roar_stun_pts: u32,
+    pub time_secs: f32,
+    pub par_secs: f32,
+    pub time_pts: u32,
+    pub floor_bonus: u32,
+    pub floor_total: u32,
+    pub rank: &'static str,
+    pub floor_best: u32,
+    pub is_new_best: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ClearTally {
+    pub active_row: usize,
+    pub row_t: f32,
+    pub row_dur: f32,
+    pub intro_t: f32,
+    pub tick_cd: f32,
+    pub tick_step: u8,
+    pub rank_wait: f32,
+    pub rank_shown: bool,
+    pub rank_pop: f32,
+    pub new_best_shown: bool,
+    pub new_best_wait: f32,
+    pub row_flash: [f32; 8],
+    pub row_shown_pts: [i32; 8],
+    pub shown_floor_score: u32,
+    pub done: bool,
+}
+
+impl FloorScoreReport {
+    pub fn row_targets(&self) -> [i32; 8] {
+        [
+            (self.eggs_pts + self.all_eggs_bonus) as i32,
+            (self.dinos_pts + self.meat_pts) as i32,
+            self.dmg_dealt_pts as i32,
+            if self.dmg_taken == 0 {
+                self.no_hit_bonus as i32
+            } else {
+                -(self.dmg_taken_pen as i32)
+            },
+            self.interrupt_pts as i32,
+            self.punish_pts as i32,
+            self.roar_stun_pts as i32,
+            self.time_pts as i32,
+        ]
+    }
+
+    pub fn rank_grade(&self) -> u8 {
+        match self.rank {
+            "S" => 0,
+            "A" => 1,
+            "B" => 2,
+            "C" => 3,
+            _ => 4,
+        }
+    }
+}
+
+fn tally_row_duration(delta: i32) -> f32 {
+    let a = delta.unsigned_abs() as f32;
+    if a < 1.0 {
+        0.14
+    } else {
+        (0.24 + (a / 900.0).min(1.0) * 0.24).clamp(0.24, 0.48)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct World {
+    pub def: LevelDef,
+    pub index: usize,
+    pub tiles: [u8; MW * MH],
+    pub depth: [u8; MW * MH],
+    pub mixed_floor: bool,
+    pub doors: HashMap<usize, Door>,
+    pub things: Vec<Thing>,
+    pub solid_indices: Vec<usize>,
+    pub seen: [u8; MW * MH],
+    pub is_outdoor: bool,
+    pub door_tex_key: &'static str,
+    pub key_door_tex_key: &'static str,
+    pub floor_by_depth_keys: [String; 3],
+    pub eggs_total: usize,
+    pub eggs: usize,
+    pub scared: usize,
+    pub dinos_total: usize,
+    pub has_key: bool,
+    pub key_needed: bool,
+    pub goal: ExitGoal,
+    pub goal_met: bool,
+    pub boss_key: bool,
+    pub boss_quiet: f32,
+    pub pack_pounce: f32,
+    pub mosa_hold: f32,
+    pub spawn: (f32, f32),
+    pub exit_idx: Option<usize>,
+    pub time: f32,
+    pub motes: usize,
+    pub prune_at: f32,
+    pub swam_yet: bool,
+    pub next_id: u32,
+    // Per-floor performance tracking for end-of-level score & rank
+    pub dmg_dealt: f32,
+    pub dmg_taken: f32,
+    pub interrupts: u32,
+    pub punish_bites: u32,
+    pub roar_stuns: u32,
+    pub eggs_pts: u32,
+    pub dinos_pts: u32,
+    pub meat_pts: u32,
+}
+
+impl World {
+    pub fn alloc_id(&mut self) -> u32 {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        id
+    }
+
+    pub fn tile_at(&self, x: f32, y: f32) -> u8 {
+        if x < 0.0 || y < 0.0 || x >= MW as f32 || y >= MH as f32 {
+            return 1;
+        }
+        self.tiles[(y as usize) * MW + (x as usize)]
+    }
+
+    pub fn solid_at(&self, x: f32, y: f32) -> bool {
+        let t = self.tile_at(x, y);
+        if t == 0 {
+            return false;
+        }
+        if t == 6 || t == 7 {
+            let idx = (y as usize) * MW + (x as usize);
+            return match self.doors.get(&idx) {
+                Some(d) => d.open < 0.92,
+                None => true,
+            };
+        }
+        true
+    }
+
+    pub fn tile_for(&self, cx: isize, cy: isize) -> u8 {
+        if cx < 0 || cy < 0 || cx >= MW as isize || cy >= MH as isize {
+            return 1;
+        }
+        let idx = cy as usize * MW + cx as usize;
+        let t = self.tiles[idx];
+        if t == 6 || t == 7 {
+            if let Some(d) = self.doors.get(&idx) {
+                if d.open > 0.98 {
+                    return 0;
+                }
+            }
+        }
+        t
+    }
+
+    pub fn depth_at(&self, x: f32, y: f32) -> u8 {
+        if x < 0.0 || y < 0.0 || x >= MW as f32 || y >= MH as f32 {
+            return DRY;
+        }
+        self.depth[(y as usize) * MW + (x as usize)]
+    }
+
+    pub fn blocked_at(&self, swims: bool, x: f32, y: f32) -> bool {
+        self.solid_at(x, y) || (swims && self.depth_at(x, y) == DRY)
+    }
+
+    pub fn lava_touch_normal(&self, x: f32, y: f32, r: f32) -> Option<(f32, f32)> {
+        let min_x = (x.floor() as isize - 1).max(0) as usize;
+        let max_x = (x.floor() as isize + 1).min(MW as isize - 1) as usize;
+        let min_y = (y.floor() as isize - 1).max(0) as usize;
+        let max_y = (y.floor() as isize + 1).min(MH as isize - 1) as usize;
+        let mut nx = 0.0f32;
+        let mut ny = 0.0f32;
+        let mut hit = false;
+        for ty in min_y..=max_y {
+            for tx in min_x..=max_x {
+                if self.tiles[ty * MW + tx] != 4 {
+                    continue;
+                }
+                let cx = x.clamp(tx as f32, tx as f32 + 1.0);
+                let cy = y.clamp(ty as f32, ty as f32 + 1.0);
+                let dx = x - cx;
+                let dy = y - cy;
+                let dist = dx.hypot(dy);
+                if dist <= r {
+                    hit = true;
+                    let denom = dist.max(1e-4);
+                    nx += dx / denom;
+                    ny += dy / denom;
+                }
+            }
+        }
+        if !hit {
+            return None;
+        }
+        let len = nx.hypot(ny);
+        if len > 1e-4 {
+            Some((nx / len, ny / len))
+        } else {
+            None
+        }
+    }
+
+    pub fn thing_collides(&self, ignore_id: Option<u32>, x: f32, y: f32, r: f32) -> bool {
+        for &idx in &self.solid_indices {
+            if let Some(o) = self.things.get(idx) {
+                if !o.alive || Some(o.id) == ignore_id {
+                    continue;
+                }
+                let cr = r + if o.col_r > 0.0 { o.col_r } else { 0.35 };
+                let dx = x - o.x;
+                let dy = y - o.y;
+                if dx * dx + dy * dy < cr * cr {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    pub fn los_clear(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let dist = dx.hypot(dy);
+        let steps = (dist * 6.0).ceil() as usize;
+        for i in 1..steps {
+            let t = i as f32 / steps as f32;
+            let px = x0 + dx * t;
+            let py = y0 + dy * t;
+            if self.solid_at(px, py) || self.thing_collides(None, px, py, 0.15) {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn walls_clear(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let steps = (dx.hypot(dy) * 4.0).ceil() as usize;
+        for i in 1..steps {
+            let t = i as f32 / steps as f32;
+            if self.solid_at(x0 + dx * t, y0 + dy * t) {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn move_circle_xy(
+        &self,
+        x: &mut f32,
+        y: &mut f32,
+        dx: f32,
+        dy: f32,
+        r: f32,
+        swims: bool,
+        ignore_id: Option<u32>,
+    ) {
+        let nx = *x + dx;
+        let sx = if dx > 0.0 { 1.0 } else if dx < 0.0 { -1.0 } else { 0.0 };
+        if !self.blocked_at(swims, nx + sx * r, *y + r)
+            && !self.blocked_at(swims, nx + sx * r, *y - r)
+            && !self.thing_collides(ignore_id, nx, *y, r)
+        {
+            *x = nx;
+        }
+        let ny = *y + dy;
+        let sy = if dy > 0.0 { 1.0 } else if dy < 0.0 { -1.0 } else { 0.0 };
+        if !self.blocked_at(swims, *x + r, ny + sy * r)
+            && !self.blocked_at(swims, *x - r, ny + sy * r)
+            && !self.thing_collides(ignore_id, *x, ny, r)
+        {
+            *y = ny;
+        }
+    }
+
+    pub fn move_dino(&mut self, idx: usize, dx: f32, dy: f32, r: f32) {
+        let (mut x, mut y, swims, id) = {
+            let t = &self.things[idx];
+            (t.x, t.y, t.dino_def().map(|d| d.swims).unwrap_or(false), t.id)
+        };
+        self.move_circle_xy(&mut x, &mut y, dx, dy, r, swims, Some(id));
+        self.things[idx].x = x;
+        self.things[idx].y = y;
+    }
+
+    pub fn spawn_dino(&mut self, dtype: DinoType, x: f32, y: f32, is_boss: bool, rng: &mut Rng) {
+        let d = dtype.def();
+        let hp = if is_boss { (d.hp * 1.4).floor() } else { d.hp };
+        let nth = if dtype == DinoType::Raptor {
+            self.things
+                .iter()
+                .filter(|t| t.dino_type == Some(DinoType::Raptor))
+                .count()
+        } else {
+            0
+        };
+        let id = self.alloc_id();
+        self.things.push(Thing {
+            id,
+            kind: ThingKind::Dino,
+            alive: true,
+            x,
+            y,
+            spr: d.spr,
+            frame: 0,
+            scale: d.scale * if is_boss { 1.2 } else { 1.0 },
+            v_off: d.v_off,
+            sink: 0.0,
+            bright: false,
+            mote: false,
+            solid: false,
+            col_r: 0.0,
+            item_type: None,
+            bob: rng.next_f32() * TAU,
+            dino_type: Some(dtype),
+            hp,
+            max_hp: hp,
+            state: DinoState::Sleep,
+            t: 0.0,
+            phase: rng.next_f32(),
+            flash: 0.0,
+            stun: 0.0,
+            hit_done: false,
+            angle: rng.next_f32() * TAU,
+            is_boss,
+            tell: 0.0,
+            int_cd: 0.0,
+            side: 0.0,
+            flank: if dtype == DinoType::Raptor {
+                RAPTOR_FLANK[nth % RAPTOR_FLANK.len()]
+            } else {
+                0.0
+            },
+            orbit: 0.0,
+            crouch: 0.0,
+            leap: 0.0,
+            leap_x: 0.0,
+            leap_y: 0.0,
+            backoff: 0.0,
+            coil: 0.0,
+            lunging: 0.0,
+            lunge_x: 0.0,
+            lunge_y: 0.0,
+            recover: 0.0,
+            rearing: 0.0,
+            charging: 0.0,
+            charge_x: 0.0,
+            charge_y: 0.0,
+            pawing: 0.0,
+            trike_charging: 0.0,
+            swoop: 0.0,
+            swoop_cd: None,
+            swoop_x: 0.0,
+            swoop_y: 0.0,
+            spin: 0.0,
+            spun: 0.0,
+            spray_t: 0.0,
+            overheat: false,
+            fire_cd: 0.0,
+            gun_cd: 0.0,
+            inhale: 0.0,
+            ember_t: 0.0,
+            roar_t: 0.0,
+            breath: 0.0,
+            fire_t: 0.0,
+            aim: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            h: 0.0,
+            vh: 0.0,
+            g: 0.0,
+            size: 0.0,
+            life: 0.0,
+            dur: 0.0,
+            from: None,
+            to: None,
+        });
+        self.dinos_total += 1;
+    }
+
+    pub fn spawn_item(&mut self, item_type: ItemType, x: f32, y: f32, rng: &mut Rng) {
+        let it = item_type.def();
+        let id = self.alloc_id();
+        self.things.push(Thing {
+            id,
+            kind: ThingKind::Item,
+            alive: true,
+            x,
+            y,
+            spr: it.spr,
+            frame: 0,
+            scale: it.scale,
+            v_off: it.v_off,
+            sink: 0.0,
+            bright: false,
+            mote: false,
+            solid: false,
+            col_r: 0.0,
+            item_type: Some(item_type),
+            bob: rng.next_f32() * TAU,
+            dino_type: None,
+            hp: 0.0,
+            max_hp: 0.0,
+            state: DinoState::Sleep,
+            t: 0.0,
+            phase: 0.0,
+            flash: 0.0,
+            stun: 0.0,
+            hit_done: false,
+            angle: 0.0,
+            is_boss: false,
+            tell: 0.0,
+            int_cd: 0.0,
+            side: 0.0,
+            flank: 0.0,
+            orbit: 0.0,
+            crouch: 0.0,
+            leap: 0.0,
+            leap_x: 0.0,
+            leap_y: 0.0,
+            backoff: 0.0,
+            coil: 0.0,
+            lunging: 0.0,
+            lunge_x: 0.0,
+            lunge_y: 0.0,
+            recover: 0.0,
+            rearing: 0.0,
+            charging: 0.0,
+            charge_x: 0.0,
+            charge_y: 0.0,
+            pawing: 0.0,
+            trike_charging: 0.0,
+            swoop: 0.0,
+            swoop_cd: None,
+            swoop_x: 0.0,
+            swoop_y: 0.0,
+            spin: 0.0,
+            spun: 0.0,
+            spray_t: 0.0,
+            overheat: false,
+            fire_cd: 0.0,
+            gun_cd: 0.0,
+            inhale: 0.0,
+            ember_t: 0.0,
+            roar_t: 0.0,
+            breath: 0.0,
+            fire_t: 0.0,
+            aim: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            h: 0.0,
+            vh: 0.0,
+            g: 0.0,
+            size: 0.0,
+            life: 0.0,
+            dur: 0.0,
+            from: None,
+            to: None,
+        });
+    }
+
+    pub fn spawn_tree(&mut self, x: f32, y: f32) {
+        let door_indices: Vec<usize> = self.doors.keys().copied().collect();
+        if is_blocked_passage_raw(&self.tiles, &door_indices, x, y) {
+            return;
+        }
+        let h = if self.def.ceil_h > 0.0 {
+            self.def.ceil_h
+        } else {
+            1.35
+        };
+        let tree_scale = clamp(h * 0.95, 2.0, 3.4);
+        let tree_angle =
+            ((x as u32 * 73 + y as u32 * 139) % 4) as f32 * std::f32::consts::FRAC_PI_2;
+        let tree_bob = ((x as u32 * 31 + y as u32 * 53) % 100) as f32 * 0.0628;
+        let id = self.alloc_id();
+        let idx = self.things.len();
+        self.things.push(Thing {
+            id,
+            kind: ThingKind::Tree,
+            alive: true,
+            x,
+            y,
+            spr: "tree",
+            frame: 0,
+            scale: tree_scale,
+            v_off: 0.0,
+            sink: 0.0,
+            bright: false,
+            mote: false,
+            solid: true,
+            col_r: 0.35,
+            item_type: None,
+            bob: tree_bob,
+            dino_type: None,
+            hp: 0.0,
+            max_hp: 0.0,
+            state: DinoState::Sleep,
+            t: 0.0,
+            phase: 0.0,
+            flash: 0.0,
+            stun: 0.0,
+            hit_done: false,
+            angle: tree_angle,
+            is_boss: false,
+            tell: 0.0,
+            int_cd: 0.0,
+            side: 0.0,
+            flank: 0.0,
+            orbit: 0.0,
+            crouch: 0.0,
+            leap: 0.0,
+            leap_x: 0.0,
+            leap_y: 0.0,
+            backoff: 0.0,
+            coil: 0.0,
+            lunging: 0.0,
+            lunge_x: 0.0,
+            lunge_y: 0.0,
+            recover: 0.0,
+            rearing: 0.0,
+            charging: 0.0,
+            charge_x: 0.0,
+            charge_y: 0.0,
+            pawing: 0.0,
+            trike_charging: 0.0,
+            swoop: 0.0,
+            swoop_cd: None,
+            swoop_x: 0.0,
+            swoop_y: 0.0,
+            spin: 0.0,
+            spun: 0.0,
+            spray_t: 0.0,
+            overheat: false,
+            fire_cd: 0.0,
+            gun_cd: 0.0,
+            inhale: 0.0,
+            ember_t: 0.0,
+            roar_t: 0.0,
+            breath: 0.0,
+            fire_t: 0.0,
+            aim: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            h: 0.0,
+            vh: 0.0,
+            g: 0.0,
+            size: 0.0,
+            life: 0.0,
+            dur: 0.0,
+            from: None,
+            to: None,
+        });
+        self.solid_indices.push(idx);
+    }
+
+    pub fn active_boss_idx(&self) -> Option<usize> {
+        self.things.iter().position(|t| {
+            t.kind == ThingKind::Dino
+                && t.is_boss
+                && t.alive
+                && t.state != DinoState::Sleep
+                && t.state != DinoState::Poof
+        })
+    }
+
+    pub fn rebuild_solid_indices(&mut self) {
+        self.solid_indices.clear();
+        for (i, t) in self.things.iter().enumerate() {
+            if t.solid && t.alive {
+                self.solid_indices.push(i);
+            }
+        }
+    }
+
+    pub fn prune_effects(&mut self) {
+        let mut new_things = Vec::with_capacity(self.things.len());
+        let mut new_exit = None;
+        for t in self.things.drain(..) {
+            if !t.alive && (t.kind == ThingKind::Fire || t.kind == ThingKind::Fx) {
+                continue;
+            }
+            if t.kind == ThingKind::Exit {
+                new_exit = Some(new_things.len());
+            }
+            new_things.push(t);
+        }
+        self.things = new_things;
+        self.exit_idx = new_exit;
+        self.rebuild_solid_indices();
+    }
+}
+
+pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
+    let is_outdoor = lvl.floor == "grass"
+        || lvl.floor == "water"
+        || lvl.ceil == "canopy"
+        || lvl.ceil == "sky";
+    let base_depth = if lvl.floor == "water" { SHALLOW } else { DRY };
+    let goal = goal_of(lvl);
+    let mut w = World {
+        def: lvl.clone(),
+        index: idx,
+        tiles: [0; MW * MH],
+        depth: [base_depth; MW * MH],
+        mixed_floor: false,
+        doors: HashMap::new(),
+        things: Vec::new(),
+        solid_indices: Vec::new(),
+        seen: [0; MW * MH],
+        is_outdoor,
+        door_tex_key: if is_outdoor { "vinedoor" } else { "door" },
+        key_door_tex_key: if is_outdoor { "bonegate" } else { "keydoor" },
+        floor_by_depth_keys: [lvl.floor.clone(), "water".to_string(), "deep".to_string()],
+        eggs_total: 0,
+        eggs: 0,
+        scared: 0,
+        dinos_total: 0,
+        has_key: false,
+        key_needed: false,
+        goal,
+        goal_met: false,
+        boss_key: lvl.boss_key,
+        boss_quiet: 0.0,
+        pack_pounce: 0.0,
+        mosa_hold: 0.0,
+        spawn: (1.5, 1.5),
+        exit_idx: None,
+        time: 0.0,
+        motes: 0,
+        prune_at: 0.0,
+        swam_yet: false,
+        next_id: 1,
+        dmg_dealt: 0.0,
+        dmg_taken: 0.0,
+        interrupts: 0,
+        punish_bites: 0,
+        roar_stuns: 0,
+        eggs_pts: 0,
+        dinos_pts: 0,
+        meat_pts: 0,
+    };
+
+    let mut free = Vec::new();
+    let mut tree_cells = Vec::new();
+    for y in 0..MH {
+        let row = lvl.grid.get(y).map(|s| s.as_str()).unwrap_or("");
+        for (x, ch) in row.chars().take(MW).enumerate() {
+            let i = y * MW + x;
+            let d = if ch == 'D' || ch == 'v' {
+                DEEP
+            } else if ch == '~' {
+                SHALLOW
+            } else {
+                base_depth
+            };
+            w.depth[i] = d;
+            if d != base_depth {
+                w.mixed_floor = true;
+            }
+            let t = char_to_wall_tile(ch);
+            w.tiles[i] = t;
+            if t == 6 {
+                w.doors.insert(
+                    i,
+                    Door {
+                        open: 0.0,
+                        locked: false,
+                        moving: false,
+                        nagged: false,
+                    },
+                );
+            } else if t == 7 {
+                w.doors.insert(
+                    i,
+                    Door {
+                        open: 0.0,
+                        locked: true,
+                        moving: false,
+                        nagged: false,
+                    },
+                );
+                w.key_needed = true;
+            }
+            if t != 0 {
+                continue;
+            }
+            let cx = x as f32 + 0.5;
+            let cy = y as f32 + 0.5;
+            match ch {
+                'P' => w.spawn = (cx, cy),
+                'r' => w.spawn_dino(DinoType::Raptor, cx, cy, false, rng),
+                't' => w.spawn_dino(DinoType::Trike, cx, cy, false, rng),
+                'p' => w.spawn_dino(DinoType::Ptero, cx, cy, false, rng),
+                'c' => w.spawn_dino(DinoType::Carnotaurus, cx, cy, false, rng),
+                'b' => w.spawn_dino(DinoType::Borealosuchus, cx, cy, false, rng),
+                'v' => w.spawn_dino(DinoType::Mosasaurus, cx, cy, false, rng),
+                'C' => w.spawn_dino(DinoType::Carnotaurus, cx, cy, true, rng),
+                'X' => w.spawn_dino(DinoType::King, cx, cy, true, rng),
+                'S' => w.spawn_dino(DinoType::Spino, cx, cy, true, rng),
+                '$' => {
+                    w.spawn_item(ItemType::Egg, cx, cy, rng);
+                    w.eggs_total += 1;
+                }
+                'm' => w.spawn_item(ItemType::Meat, cx, cy, rng),
+                'k' => w.spawn_item(ItemType::Key, cx, cy, rng),
+                's' => w.spawn_item(ItemType::Star, cx, cy, rng),
+                'T' => tree_cells.push((cx, cy)),
+                '~' | 'D' => {}
+                'E' => {
+                    let id = w.alloc_id();
+                    let exit_i = w.things.len();
+                    w.things.push(Thing {
+                        id,
+                        kind: ThingKind::Exit,
+                        alive: true,
+                        x: cx,
+                        y: cy,
+                        spr: "exit",
+                        frame: 0,
+                        scale: 0.95,
+                        v_off: 0.02,
+                        sink: 0.0,
+                        bright: false,
+                        mote: false,
+                        solid: false,
+                        col_r: 0.0,
+                        item_type: None,
+                        bob: 0.0,
+                        dino_type: None,
+                        hp: 0.0,
+                        max_hp: 0.0,
+                        state: DinoState::Sleep,
+                        t: 0.0,
+                        phase: 0.0,
+                        flash: 0.0,
+                        stun: 0.0,
+                        hit_done: false,
+                        angle: 0.0,
+                        is_boss: false,
+                        tell: 0.0,
+                        int_cd: 0.0,
+                        side: 0.0,
+                        flank: 0.0,
+                        orbit: 0.0,
+                        crouch: 0.0,
+                        leap: 0.0,
+                        leap_x: 0.0,
+                        leap_y: 0.0,
+                        backoff: 0.0,
+                        coil: 0.0,
+                        lunging: 0.0,
+                        lunge_x: 0.0,
+                        lunge_y: 0.0,
+                        recover: 0.0,
+                        rearing: 0.0,
+                        charging: 0.0,
+                        charge_x: 0.0,
+                        charge_y: 0.0,
+                        pawing: 0.0,
+                        trike_charging: 0.0,
+                        swoop: 0.0,
+                        swoop_cd: None,
+                        swoop_x: 0.0,
+                        swoop_y: 0.0,
+                        spin: 0.0,
+                        spun: 0.0,
+                        spray_t: 0.0,
+                        overheat: false,
+                        fire_cd: 0.0,
+                        gun_cd: 0.0,
+                        inhale: 0.0,
+                        ember_t: 0.0,
+                        roar_t: 0.0,
+                        breath: 0.0,
+                        fire_t: 0.0,
+                        aim: 0.0,
+                        vx: 0.0,
+                        vy: 0.0,
+                        h: 0.0,
+                        vh: 0.0,
+                        g: 0.0,
+                        size: 0.0,
+                        life: 0.0,
+                        dur: 0.0,
+                        from: None,
+                        to: None,
+                    });
+                    w.exit_idx = Some(exit_i);
+                }
+                _ => free.push((cx, cy)),
+            }
+        }
+    }
+
+    for (cx, cy) in tree_cells {
+        w.spawn_tree(cx, cy);
+    }
+
+    w.goal_met = crate::combat::goal_done(&w);
+    if let Some(ei) = w.exit_idx {
+        w.things[ei].alive = w.goal_met;
+    }
+
+    let mut decor_rng = Rng::new(1000 + (idx as u32) * 7);
+    let decor: &[&'static str] = match idx {
+        0 => &["fern", "stump", "fern"],
+        1 => &["fern", "bones", "fern"],
+        2 => &["reeds", "reeds", "fern"],
+        LAKE_FLOOR => &["reeds", "fern", "fern"],
+        4 => &["torch", "bones", "torch"],
+        _ => &["torch", "bones"],
+    };
+    let door_indices: Vec<usize> = w.doors.keys().copied().collect();
+    for _ in 0..15 {
+        if free.is_empty() {
+            break;
+        }
+        let pick = decor_rng.index(free.len());
+        let p = free.remove(pick);
+        if (p.0 - w.spawn.0).abs() + (p.1 - w.spawn.1).abs() < 3.0 {
+            continue;
+        }
+        if is_blocked_passage_raw(&w.tiles, &door_indices, p.0, p.1) {
+            continue;
+        }
+        let kind = decor[decor_rng.index(decor.len())];
+        let id = w.alloc_id();
+        w.things.push(Thing {
+            id,
+            kind: ThingKind::Decor,
+            alive: true,
+            x: p.0,
+            y: p.1,
+            spr: kind,
+            frame: 0,
+            scale: match kind {
+                "torch" => 0.85,
+                "reeds" => 0.9,
+                "stump" => 0.7,
+                _ => 0.5,
+            },
+            v_off: match kind {
+                "torch" => -0.05,
+                "reeds" => 0.05,
+                "stump" => 0.18,
+                _ => 0.24,
+            },
+            sink: 0.0,
+            bright: false,
+            mote: false,
+            solid: false,
+            col_r: 0.0,
+            item_type: None,
+            bob: 0.0,
+            dino_type: None,
+            hp: 0.0,
+            max_hp: 0.0,
+            state: DinoState::Sleep,
+            t: 0.0,
+            phase: 0.0,
+            flash: 0.0,
+            stun: 0.0,
+            hit_done: false,
+            angle: 0.0,
+            is_boss: false,
+            tell: 0.0,
+            int_cd: 0.0,
+            side: 0.0,
+            flank: 0.0,
+            orbit: 0.0,
+            crouch: 0.0,
+            leap: 0.0,
+            leap_x: 0.0,
+            leap_y: 0.0,
+            backoff: 0.0,
+            coil: 0.0,
+            lunging: 0.0,
+            lunge_x: 0.0,
+            lunge_y: 0.0,
+            recover: 0.0,
+            rearing: 0.0,
+            charging: 0.0,
+            charge_x: 0.0,
+            charge_y: 0.0,
+            pawing: 0.0,
+            trike_charging: 0.0,
+            swoop: 0.0,
+            swoop_cd: None,
+            swoop_x: 0.0,
+            swoop_y: 0.0,
+            spin: 0.0,
+            spun: 0.0,
+            spray_t: 0.0,
+            overheat: false,
+            fire_cd: 0.0,
+            gun_cd: 0.0,
+            inhale: 0.0,
+            ember_t: 0.0,
+            roar_t: 0.0,
+            breath: 0.0,
+            fire_t: 0.0,
+            aim: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            h: 0.0,
+            vh: 0.0,
+            g: 0.0,
+            size: 0.0,
+            life: 0.0,
+            dur: 0.0,
+            from: None,
+            to: None,
+        });
+    }
+
+    // Silence unused warning for helper
+    let _ = is_boss_tile;
+    w
+}
+
+/// Complete headless game state (owns levels, world, player, RNG, menus, audio events).
+pub struct GameState {
+    pub levels: Vec<LevelDef>,
+    pub factory_levels: Vec<LevelDef>,
+    pub set: Settings,
+    pub mode: GameMode,
+    pub cur_level: usize,
+    pub total_score: u32,
+    pub floor_start_score: u32,
+    pub floor_start_roars: i32,
+    pub playtesting: bool,
+    pub ed_edited_running: bool,
+    pub ed_prev_mode: GameMode,
+    pub ed_run_key: String,
+    pub world: Option<World>,
+    pub player: Player,
+    pub input: InputState,
+    pub msgs: Vec<HudMessage>,
+    pub tip_at: HashMap<&'static str, f32>,
+    pub shake: f32,
+    pub roar_fx: f32,
+    pub hit_fx: f32,
+    pub heal_fx: f32,
+    pub music_heat: f32,
+    pub last_bonus: u32,
+    pub last_report: Option<FloorScoreReport>,
+    pub clear_tally: ClearTally,
+    pub rng: Rng,
+    pub audio_events: Vec<AudioEvent>,
+    pub persist_saves: bool,
+    pub pad_seen: bool,
+    pub pad_on: bool,
+    pub pad_connected: bool,
+    pub pad_name: Option<String>,
+    pub clear_wait: f32,
+    pub status_sub: Option<String>,
+    pub should_quit: bool,
+    pub pending_mode: Option<GameMode>,
+    pub music_hush_req: bool,
+}
+
+impl GameState {
+    pub fn new(factory_levels: Vec<LevelDef>, set: Settings, seed: u32) -> Self {
+        Self {
+            levels: factory_levels.clone(),
+            factory_levels,
+            set,
+            mode: GameMode::Press,
+            cur_level: 0,
+            total_score: 0,
+            floor_start_score: 0,
+            floor_start_roars: 1,
+            playtesting: false,
+            ed_edited_running: false,
+            ed_prev_mode: GameMode::Title,
+            ed_run_key: String::new(),
+            world: None,
+            player: Player::default(),
+            input: InputState::default(),
+            msgs: Vec::new(),
+            tip_at: HashMap::new(),
+            shake: 0.0,
+            roar_fx: 0.0,
+            hit_fx: 0.0,
+            heal_fx: 0.0,
+            music_heat: 0.0,
+            last_bonus: 0,
+            last_report: None,
+            clear_tally: ClearTally::default(),
+            rng: Rng::new(seed),
+            audio_events: Vec::new(),
+            persist_saves: true,
+            pad_seen: false,
+            pad_on: false,
+            pad_connected: false,
+            pad_name: None,
+            clear_wait: 0.0,
+            status_sub: None,
+            should_quit: false,
+            pending_mode: None,
+            music_hush_req: false,
+        }
+    }
+
+    pub fn say(&mut self, text: impl Into<String>, big: bool) {
+        self.msgs.push(HudMessage {
+            text: text.into(),
+            t: 0.0,
+            life: if big { 2.6 } else { 1.9 },
+            big,
+        });
+        if self.msgs.len() > 3 {
+            self.msgs.remove(0);
+        }
+    }
+
+    pub fn tip(&mut self, key: &'static str, text: &'static str) {
+        let now = match self.world {
+            Some(ref w) => w.time,
+            None => return,
+        };
+        if let Some(&last) = self.tip_at.get(key) {
+            if (now - last).abs() < 5.0 {
+                return;
+            }
+        }
+        self.tip_at.insert(key, now);
+        self.say(text, false);
+    }
+
+    pub fn save_set(&self) {
+        if self.persist_saves {
+            save_settings(&self.set);
+        }
+    }
+
+    pub fn save_run(&mut self, floor: usize, score: u32, roars: i32) {
+        if self.playtesting {
+            return;
+        }
+        self.set.run = if floor > 0 && floor < self.levels.len() {
+            Some(crate::storage::SavedRun {
+                floor,
+                score,
+                roars,
+                easy: self.set.easy,
+            })
+        } else {
+            None
+        };
+        self.save_set();
+    }
+
+    pub fn start_game(&mut self, easy: bool) {
+        self.set.easy = easy;
+        self.save_set();
+        self.playtesting = false;
+        self.total_score = 0;
+        self.cur_level = 0;
+        self.player.eggs = 0;
+        self.player.roars = 1;
+        self.load_level(0, false);
+    }
+
+    pub fn continue_game(&mut self) {
+        let Some(g) = self.set.run.clone() else {
+            return;
+        };
+        self.set.easy = g.easy;
+        self.playtesting = false;
+        self.total_score = g.score;
+        self.player.eggs = 0;
+        self.player.roars = g.roars;
+        self.load_level(g.floor, false);
+    }
+
+    pub fn load_level(&mut self, idx: usize, retry: bool) {
+        let idx = idx.min(self.levels.len().saturating_sub(1));
+        if retry {
+            self.total_score = self.floor_start_score;
+            self.player.roars = self.floor_start_roars;
+        } else {
+            self.floor_start_score = self.total_score;
+            self.floor_start_roars = self.player.roars;
+        }
+        self.save_run(idx, self.floor_start_score, self.floor_start_roars);
+        self.ed_edited_running = false;
+        self.cur_level = idx;
+        self.music_heat = 0.0;
+        self.tip_at.clear();
+        self.msgs.clear();
+        self.shake = 0.0;
+        self.roar_fx = 0.0;
+        self.hit_fx = 0.0;
+        self.heal_fx = 0.0;
+        self.status_sub = None;
+        self.last_report = None;
+        self.clear_tally = ClearTally::default();
+
+        let lvl = self.levels[idx].clone();
+        let w = build_level(idx, &lvl, &mut self.rng);
+        self.player.x = w.spawn.0;
+        self.player.y = w.spawn.1;
+        self.player.max_hp = if self.set.easy { 130.0 } else { 100.0 };
+        self.player.hp = self.player.max_hp;
+        self.player.keys = 0;
+        self.player.atk = None;
+        self.player.inv_t = 0.0;
+        self.player.pitch = 0.0;
+        self.player.look_pitch = 0.0;
+        self.player.eye = 0.5;
+        self.player.swim = 0.0;
+        self.player.was_deep = false;
+        self.player.lava_push_x = 0.0;
+        self.player.lava_push_y = 0.0;
+        self.player.view = if self.set.behind { 1.0 } else { 0.0 };
+
+        // Face the most open direction
+        let mut best_a = 0.0f32;
+        let mut best_d = -1.0f32;
+        for a in 0..8 {
+            let ang = a as f32 * TAU / 8.0;
+            let mut d = 0.0f32;
+            while d < 6.0 && !w.solid_at(self.player.x + ang.cos() * d, self.player.y + ang.sin() * d)
+            {
+                d += 0.25;
+            }
+            if d > best_d {
+                best_d = d;
+                best_a = ang;
+            }
+        }
+        self.player.ang = best_a;
+        self.player.update_basis();
+
+        let name = w.def.name.clone();
+        let sub = w.def.sub.clone();
+        let goal_hint = if !w.goal_met {
+            Some(w.goal.hint_text())
+        } else {
+            None
+        };
+        self.world = Some(w);
+        self.mode = GameMode::Play;
+        self.say(name, true);
+        if !sub.is_empty() {
+            self.say(sub, false);
+        }
+        if let Some(h) = goal_hint {
+            if !h.is_empty() {
+                self.say(h, false);
+            }
+        }
+    }
+
+    pub fn level_clear(&mut self) {
+        self.mode = GameMode::Clear;
+        self.clear_wait = 0.7;
+        self.audio_events.push(AudioEvent::Sfx(crate::events::SfxKind::Win));
+
+        let mut report = {
+            let w = self.world.as_ref().unwrap();
+            let all_eggs_bonus = if w.eggs_total > 0 && w.eggs >= w.eggs_total {
+                500
+            } else {
+                0
+            };
+            let dmg_dealt = w.dmg_dealt.round() as u32;
+            let dmg_dealt_pts = dmg_dealt / 2;
+            let interrupt_pts = w.interrupts * 75;
+            let punish_pts = w.punish_bites * 50;
+            let roar_stun_pts = w.roar_stuns * 40;
+            let has_boss = w.things.iter().any(|t| t.kind == ThingKind::Dino && t.is_boss);
+            let par_secs = 48.0 + (w.dinos_total as f32 * 6.0) + if has_boss { 30.0 } else { 0.0 };
+            let time_pts = (((par_secs - w.time).max(0.0) * 4.0).round() as u32).min(450);
+            let no_hit_bonus = if w.dmg_taken <= 0.01 { 300 } else { 0 };
+            let dmg_taken = w.dmg_taken.round() as u32;
+            let dmg_taken_pen = dmg_taken * 5;
+            let raw_bonus = all_eggs_bonus
+                + dmg_dealt_pts
+                + interrupt_pts
+                + punish_pts
+                + roar_stun_pts
+                + time_pts
+                + no_hit_bonus;
+            let floor_bonus = raw_bonus.saturating_sub(dmg_taken_pen);
+            let floor_total = w.eggs_pts + w.dinos_pts + w.meat_pts + floor_bonus;
+            let possible_dinos_pts: u32 = w
+                .things
+                .iter()
+                .filter(|t| t.kind == ThingKind::Dino)
+                .filter_map(|t| t.dino_type.map(|dt| dt.def().pts))
+                .sum();
+            let possible_dmg_pts: u32 = w
+                .things
+                .iter()
+                .filter(|t| t.kind == ThingKind::Dino)
+                .map(|t| (t.max_hp.round() as u32) / 2)
+                .sum();
+            let possible_eggs_pts: u32 =
+                w.eggs_total as u32 * 50 + if w.eggs_total > 0 { 500 } else { 0 };
+            let style_target: u32 =
+                350 + (w.dinos_total as u32 * 35) + if has_boss { 200 } else { 0 };
+            let benchmark =
+                (possible_eggs_pts + possible_dinos_pts + possible_dmg_pts + style_target).max(800);
+            let rank = if floor_total * 100 >= benchmark * 96 && dmg_taken <= 25 {
+                "S"
+            } else if floor_total * 100 >= benchmark * 80 {
+                "A"
+            } else if floor_total * 100 >= benchmark * 60 {
+                "B"
+            } else if floor_total * 100 >= benchmark * 38 {
+                "C"
+            } else {
+                "D"
+            };
+
+            FloorScoreReport {
+                floor_idx: self.cur_level,
+                floor_name: w.def.name.clone(),
+                eggs: w.eggs,
+                eggs_total: w.eggs_total,
+                eggs_pts: w.eggs_pts,
+                all_eggs_bonus,
+                scared: w.scared,
+                dinos_total: w.dinos_total,
+                dinos_pts: w.dinos_pts,
+                meat_pts: w.meat_pts,
+                dmg_dealt,
+                dmg_dealt_pts,
+                dmg_taken,
+                dmg_taken_pen,
+                no_hit_bonus,
+                interrupts: w.interrupts,
+                interrupt_pts,
+                punish_bites: w.punish_bites,
+                punish_pts,
+                roar_stuns: w.roar_stuns,
+                roar_stun_pts,
+                time_secs: w.time,
+                par_secs,
+                time_pts,
+                floor_bonus,
+                floor_total,
+                rank,
+                floor_best: floor_total,
+                is_new_best: false,
+            }
+        };
+
+        self.total_score += report.floor_bonus;
+        self.last_bonus = report.all_eggs_bonus;
+        let total = self.total_score;
+
+        if !self.playtesting {
+            if self.set.floor_best.len() < self.levels.len() {
+                self.set
+                    .floor_best
+                    .resize(self.levels.len(), crate::storage::FloorBest::default());
+            }
+            if let Some(slot) = self.set.floor_best.get_mut(self.cur_level) {
+                if report.floor_total > slot.score {
+                    report.is_new_best = true;
+                    slot.score = report.floor_total;
+                    slot.rank = report.rank.to_string();
+                }
+                report.floor_best = slot.score;
+            }
+            self.save_set();
+        }
+        self.last_report = Some(report);
+        self.clear_tally = ClearTally {
+            intro_t: 0.42,
+            ..ClearTally::default()
+        };
+
+        let last = self.cur_level >= self.levels.len() - 1;
+        let next_floor = if last { 0 } else { self.cur_level + 1 };
+        let roars = self.player.roars;
+        self.save_run(next_floor, total, roars);
+        if last && !self.playtesting && total > self.set.best {
+            self.set.best = total;
+            self.save_set();
+        }
+    }
+
+    pub fn game_over(&mut self) {
+        self.mode = GameMode::Dead;
+        self.clear_wait = 0.7;
+        self.audio_events.push(AudioEvent::Sfx(crate::events::SfxKind::Lose));
+    }
+
+    pub fn toggle_music(&mut self) {
+        self.set.music = !self.set.music;
+        self.save_set();
+        if self.mode == GameMode::Play {
+            self.say(if self.set.music { "Music on" } else { "Music off" }, false);
+        }
+    }
+
+    pub fn toggle_view(&mut self) {
+        self.set.behind = !self.set.behind;
+        self.save_set();
+        if self.mode == GameMode::Play {
+            self.say(
+                if self.set.behind {
+                    "View from behind"
+                } else {
+                    "Through your own eyes"
+                },
+                false,
+            );
+        } else {
+            self.player.view = if self.set.behind { 1.0 } else { 0.0 };
+        }
+    }
+
+    pub fn emit_dino_sfx(&mut self, dino_idx: usize, kind: crate::events::SfxKind) {
+        if let Some(ref w) = self.world {
+            if let Some(t) = w.things.get(dino_idx) {
+                self.audio_events.push(AudioEvent::DinoSfx {
+                    dino_id: t.id,
+                    x: t.x,
+                    y: t.y,
+                    kind,
+                });
+            }
+        }
+    }
+
+    pub fn push_sfx(&mut self, kind: crate::events::SfxKind) {
+        self.audio_events.push(AudioEvent::Sfx(kind));
+    }
+
+    pub fn push_rumble(&mut self, weak: f32, strong: f32, ms: u32) {
+        if self.set.rumble {
+            self.audio_events.push(AudioEvent::Rumble { weak, strong, ms });
+        }
+    }
+
+    pub fn tick_clear(&mut self, dt: f32) {
+        if self.mode != GameMode::Clear {
+            return;
+        }
+        let Some((targets, floor_total, grade, is_new_best)) = self
+            .last_report
+            .as_ref()
+            .map(|r| (r.row_targets(), r.floor_total, r.rank_grade(), r.is_new_best))
+        else {
+            return;
+        };
+
+        for fl in &mut self.clear_tally.row_flash {
+            if *fl > 0.0 {
+                *fl = (*fl - dt * 4.0).max(0.0);
+            }
+        }
+        if self.clear_tally.rank_shown && self.clear_tally.rank_pop < 1.0 {
+            self.clear_tally.rank_pop = (self.clear_tally.rank_pop + dt / 0.34).min(1.0);
+        }
+        if self.clear_tally.done {
+            return;
+        }
+
+        if self.clear_tally.intro_t > 0.0 {
+            self.clear_tally.intro_t -= dt;
+            if self.clear_tally.intro_t <= 0.0 {
+                self.clear_tally.intro_t = 0.0;
+                self.clear_tally.row_dur = tally_row_duration(targets[0]);
+            }
+            return;
+        }
+
+        if self.clear_tally.active_row < 8 {
+            let i = self.clear_tally.active_row;
+            let target = targets[i];
+            let dur = self.clear_tally.row_dur.max(0.08);
+            self.clear_tally.row_t += dt;
+            let u = (self.clear_tally.row_t / dur).clamp(0.0, 1.0);
+            let eased = 1.0 - (1.0 - u) * (1.0 - u);
+            self.clear_tally.row_shown_pts[i] = (target as f32 * eased).round() as i32;
+
+            let sum: i32 = self.clear_tally.row_shown_pts[..=i].iter().sum();
+            self.clear_tally.shown_floor_score = sum.max(0) as u32;
+
+            if target != 0 && u < 1.0 {
+                self.clear_tally.tick_cd -= dt;
+                if self.clear_tally.tick_cd <= 0.0 {
+                    let step = self.clear_tally.tick_step;
+                    self.clear_tally.tick_step = step.saturating_add(1).min(15);
+                    self.clear_tally.tick_cd = 0.048;
+                    self.push_sfx(crate::events::SfxKind::TallyTick(step));
+                }
+            }
+
+            if self.clear_tally.row_t >= dur + 0.06 {
+                self.clear_tally.row_shown_pts[i] = target;
+                self.clear_tally.row_flash[i] = 1.0;
+                let lock_sum: i32 = self.clear_tally.row_shown_pts[..=i].iter().sum();
+                self.clear_tally.shown_floor_score = lock_sum.max(0) as u32;
+                if target != 0 {
+                    self.push_sfx(crate::events::SfxKind::TallyRow(target >= 0));
+                } else {
+                    self.push_sfx(crate::events::SfxKind::TallyTick(2));
+                }
+                self.clear_tally.active_row += 1;
+                self.clear_tally.row_t = 0.0;
+                self.clear_tally.tick_cd = 0.0;
+                self.clear_tally.tick_step = 0;
+                if self.clear_tally.active_row < 8 {
+                    self.clear_tally.row_dur = tally_row_duration(targets[self.clear_tally.active_row]);
+                } else {
+                    self.clear_tally.rank_wait = 0.26;
+                }
+            }
+            return;
+        }
+
+        if !self.clear_tally.rank_shown {
+            self.clear_tally.rank_wait -= dt;
+            if self.clear_tally.rank_wait <= 0.0 {
+                self.clear_tally.rank_shown = true;
+                self.clear_tally.rank_pop = 0.0;
+                self.clear_tally.shown_floor_score = floor_total;
+                self.push_sfx(crate::events::SfxKind::RankSlam(grade));
+                self.push_rumble(0.45, 0.25, 160);
+                if is_new_best {
+                    self.clear_tally.new_best_wait = 0.22;
+                }
+            }
+            return;
+        }
+
+        if is_new_best && !self.clear_tally.new_best_shown {
+            self.clear_tally.new_best_wait -= dt;
+            if self.clear_tally.new_best_wait <= 0.0 {
+                self.clear_tally.new_best_shown = true;
+                self.push_sfx(crate::events::SfxKind::NewBest);
+                self.clear_tally.done = true;
+            }
+        } else if self.clear_tally.rank_pop >= 1.0 {
+            self.clear_tally.done = true;
+        }
+    }
+
+    pub fn skip_clear_tally(&mut self) {
+        let Some((targets, floor_total, grade, is_new_best)) = self
+            .last_report
+            .as_ref()
+            .map(|r| (r.row_targets(), r.floor_total, r.rank_grade(), r.is_new_best))
+        else {
+            self.clear_tally.done = true;
+            return;
+        };
+        let was_rank_shown = self.clear_tally.rank_shown;
+        self.clear_tally.intro_t = 0.0;
+        self.clear_tally.active_row = 8;
+        self.clear_tally.row_t = 0.0;
+        self.clear_tally.row_shown_pts = targets;
+        self.clear_tally.row_flash = [0.0; 8];
+        self.clear_tally.shown_floor_score = floor_total;
+        self.clear_tally.rank_shown = true;
+        self.clear_tally.rank_pop = 1.0;
+        self.clear_tally.new_best_shown = is_new_best;
+        self.clear_tally.done = true;
+        self.clear_wait = self.clear_wait.max(0.18);
+        if !was_rank_shown {
+            self.push_sfx(crate::events::SfxKind::RankSlam(grade));
+        }
+    }
+}

@@ -1,0 +1,146 @@
+{
+  "stone": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "vine": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "brick": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "lava": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "gold": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "mud": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "crag": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "iron": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "door": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "keydoor": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "vinedoor": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "bonegate": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "grass": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "water": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "deep": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "water_surf": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "wood": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "ash": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "tile": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "plate": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "canopy": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "cave": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "temple": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "sky": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 21.333333333333332,
+    "flatLit": true
+  }
+}

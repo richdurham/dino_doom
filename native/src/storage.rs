@@ -1,0 +1,371 @@
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::constants::SENS;
+use crate::levels::{clean_level, LevelDef};
+use crate::math::clamp;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindAction {
+    MoveForward,
+    MoveBack,
+    StrafeLeft,
+    StrafeRight,
+    TurnLeft,
+    TurnRight,
+    Claw,
+    Bite,
+    Roar,
+    ToggleView,
+    Pause,
+    ToggleMusic,
+}
+
+impl BindAction {
+    pub const ALL: [BindAction; 12] = [
+        BindAction::MoveForward,
+        BindAction::MoveBack,
+        BindAction::StrafeLeft,
+        BindAction::StrafeRight,
+        BindAction::TurnLeft,
+        BindAction::TurnRight,
+        BindAction::Claw,
+        BindAction::Bite,
+        BindAction::Roar,
+        BindAction::ToggleView,
+        BindAction::Pause,
+        BindAction::ToggleMusic,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BindAction::MoveForward => "Move Forward",
+            BindAction::MoveBack => "Move Back",
+            BindAction::StrafeLeft => "Strafe Left",
+            BindAction::StrafeRight => "Strafe Right",
+            BindAction::TurnLeft => "Turn Left",
+            BindAction::TurnRight => "Turn Right",
+            BindAction::Claw => "Claw (fast)",
+            BindAction::Bite => "Bite (heavy)",
+            BindAction::Roar => "Roar",
+            BindAction::ToggleView => "Change View",
+            BindAction::Pause => "Pause",
+            BindAction::ToggleMusic => "Toggle Music",
+        }
+    }
+
+    pub fn default_key(self) -> &'static str {
+        match self {
+            BindAction::MoveForward => "W",
+            BindAction::MoveBack => "S",
+            BindAction::StrafeLeft => "A",
+            BindAction::StrafeRight => "D",
+            BindAction::TurnLeft => "Q",
+            BindAction::TurnRight => "E",
+            BindAction::Claw => "F",
+            BindAction::Bite => "Space",
+            BindAction::Roar => "R",
+            BindAction::ToggleView => "V",
+            BindAction::Pause => "P",
+            BindAction::ToggleMusic => "M",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyBindings {
+    pub move_forward: String,
+    pub move_back: String,
+    pub strafe_left: String,
+    pub strafe_right: String,
+    pub turn_left: String,
+    pub turn_right: String,
+    pub claw: String,
+    pub bite: String,
+    pub roar: String,
+    pub toggle_view: String,
+    pub pause: String,
+    pub toggle_music: String,
+}
+
+impl Default for KeyBindings {
+    fn default() -> Self {
+        Self {
+            move_forward: BindAction::MoveForward.default_key().to_string(),
+            move_back: BindAction::MoveBack.default_key().to_string(),
+            strafe_left: BindAction::StrafeLeft.default_key().to_string(),
+            strafe_right: BindAction::StrafeRight.default_key().to_string(),
+            turn_left: BindAction::TurnLeft.default_key().to_string(),
+            turn_right: BindAction::TurnRight.default_key().to_string(),
+            claw: BindAction::Claw.default_key().to_string(),
+            bite: BindAction::Bite.default_key().to_string(),
+            roar: BindAction::Roar.default_key().to_string(),
+            toggle_view: BindAction::ToggleView.default_key().to_string(),
+            pause: BindAction::Pause.default_key().to_string(),
+            toggle_music: BindAction::ToggleMusic.default_key().to_string(),
+        }
+    }
+}
+
+impl KeyBindings {
+    pub fn get(&self, a: BindAction) -> &str {
+        match a {
+            BindAction::MoveForward => &self.move_forward,
+            BindAction::MoveBack => &self.move_back,
+            BindAction::StrafeLeft => &self.strafe_left,
+            BindAction::StrafeRight => &self.strafe_right,
+            BindAction::TurnLeft => &self.turn_left,
+            BindAction::TurnRight => &self.turn_right,
+            BindAction::Claw => &self.claw,
+            BindAction::Bite => &self.bite,
+            BindAction::Roar => &self.roar,
+            BindAction::ToggleView => &self.toggle_view,
+            BindAction::Pause => &self.pause,
+            BindAction::ToggleMusic => &self.toggle_music,
+        }
+    }
+
+    pub fn get_mut(&mut self, a: BindAction) -> &mut String {
+        match a {
+            BindAction::MoveForward => &mut self.move_forward,
+            BindAction::MoveBack => &mut self.move_back,
+            BindAction::StrafeLeft => &mut self.strafe_left,
+            BindAction::StrafeRight => &mut self.strafe_right,
+            BindAction::TurnLeft => &mut self.turn_left,
+            BindAction::TurnRight => &mut self.turn_right,
+            BindAction::Claw => &mut self.claw,
+            BindAction::Bite => &mut self.bite,
+            BindAction::Roar => &mut self.roar,
+            BindAction::ToggleView => &mut self.toggle_view,
+            BindAction::Pause => &mut self.pause,
+            BindAction::ToggleMusic => &mut self.toggle_music,
+        }
+    }
+
+    pub fn set_or_swap(&mut self, action: BindAction, new_key: String) {
+        let trimmed = new_key.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let prev = self.get(action).to_string();
+        if prev.eq_ignore_ascii_case(trimmed) {
+            return;
+        }
+        let conflict = BindAction::ALL
+            .into_iter()
+            .find(|&other| other != action && self.get(other).eq_ignore_ascii_case(trimmed));
+        if let Some(other) = conflict {
+            *self.get_mut(other) = prev;
+        }
+        *self.get_mut(action) = trimmed.to_string();
+    }
+
+    pub fn is_bound(&self, key_name: &str) -> bool {
+        BindAction::ALL
+            .into_iter()
+            .any(|a| self.get(a).eq_ignore_ascii_case(key_name))
+    }
+
+    pub fn reset_defaults(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn sanitize(&mut self) {
+        for a in BindAction::ALL {
+            if self.get(a).trim().is_empty() {
+                *self.get_mut(a) = a.default_key().to_string();
+            }
+        }
+    }
+
+    pub fn display_key(key: &str) -> String {
+        match key {
+            "LShift" | "RShift" => "Shift".to_string(),
+            "LCtrl" | "RCtrl" => "Ctrl".to_string(),
+            "LAlt" | "RAlt" => "Alt".to_string(),
+            "Return" => "Enter".to_string(),
+            "PageUp" => "PgUp".to_string(),
+            "PageDown" => "PgDn".to_string(),
+            "Backquote" => "`".to_string(),
+            "LeftBracket" => "[".to_string(),
+            "RightBracket" => "]".to_string(),
+            "Backslash" => "\\".to_string(),
+            "Semicolon" => ";".to_string(),
+            "Quote" => "'".to_string(),
+            "Comma" => ",".to_string(),
+            "Period" => ".".to_string(),
+            "Slash" => "/".to_string(),
+            "Minus" => "-".to_string(),
+            "Equals" => "=".to_string(),
+            other => other.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FloorBest {
+    pub score: u32,
+    pub rank: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedRun {
+    pub floor: usize,
+    pub score: u32,
+    pub roars: i32,
+    pub easy: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub music: bool,
+    pub sfx: bool,
+    pub easy: bool,
+    pub sens: f32,
+    pub best: u32,
+    pub invert: bool,
+    #[serde(rename = "musicVol")]
+    pub music_vol: f32,
+    #[serde(rename = "sfxVol")]
+    pub sfx_vol: f32,
+    #[serde(rename = "padSens")]
+    pub pad_sens: f32,
+    pub rumble: bool,
+    pub behind: bool,
+    pub fullscreen: bool,
+    pub keys: KeyBindings,
+    #[serde(default, rename = "floorBest")]
+    pub floor_best: Vec<FloorBest>,
+    pub run: Option<SavedRun>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            music: true,
+            sfx: true,
+            easy: false,
+            sens: SENS,
+            best: 0,
+            invert: false,
+            music_vol: 1.0,
+            sfx_vol: 1.0,
+            pad_sens: 1.0,
+            rumble: true,
+            behind: false,
+            fullscreen: false,
+            keys: KeyBindings::default(),
+            floor_best: Vec::new(),
+            run: None,
+        }
+    }
+}
+
+impl Settings {
+    pub fn sanitize(&mut self, level_count: usize, max_roars: i32) {
+        self.sens = clamp(self.sens, 0.0008, 0.009);
+        self.music_vol = clamp(self.music_vol, 0.0, 1.0);
+        self.sfx_vol = clamp(self.sfx_vol, 0.0, 1.0);
+        self.pad_sens = clamp(self.pad_sens, 0.3, 2.5);
+        self.keys.sanitize();
+        if self.floor_best.len() < level_count {
+            self.floor_best.resize(level_count, FloorBest::default());
+        } else if self.floor_best.len() > level_count {
+            self.floor_best.truncate(level_count);
+        }
+        if let Some(ref mut g) = self.run {
+            if g.floor == 0 || g.floor >= level_count {
+                self.run = None;
+            } else {
+                g.roars = g.roars.clamp(0, max_roars);
+            }
+        }
+    }
+
+    pub fn from_json_str(raw: &str, level_count: usize, max_roars: i32) -> Self {
+        let mut s: Settings = serde_json::from_str(raw).unwrap_or_default();
+        s.sanitize(level_count, max_roars);
+        s
+    }
+}
+
+pub fn config_dir() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("rex-rumble"))
+}
+
+pub fn exports_dir() -> Option<PathBuf> {
+    config_dir().map(|d| d.join("exports"))
+}
+
+pub fn load_settings(level_count: usize, max_roars: i32) -> Settings {
+    let Some(dir) = config_dir() else {
+        return Settings::default();
+    };
+    let path = dir.join("settings.json");
+    match fs::read_to_string(path) {
+        Ok(raw) => Settings::from_json_str(&raw, level_count, max_roars),
+        Err(_) => Settings::default(),
+    }
+}
+
+pub fn save_settings(set: &Settings) {
+    let Some(dir) = config_dir() else {
+        return;
+    };
+    let _ = fs::create_dir_all(&dir);
+    if let Ok(json) = serde_json::to_string_pretty(set) {
+        let _ = fs::write(dir.join("settings.json"), json);
+    }
+}
+
+pub fn load_custom_levels(levels: &mut [LevelDef], factory: &[LevelDef]) {
+    let Some(dir) = config_dir() else {
+        return;
+    };
+    let Ok(raw) = fs::read_to_string(dir.join("custom_levels.json")) else {
+        return;
+    };
+    let Ok(serde_json::Value::Array(arr)) = serde_json::from_str(&raw) else {
+        return;
+    };
+    for (i, val) in arr.iter().enumerate() {
+        if i >= levels.len() || i >= factory.len() || val.is_null() {
+            continue;
+        }
+        if let Some(c) = clean_level(val, &factory[i]) {
+            if c.level_key() != factory[i].level_key() {
+                levels[i] = c;
+            }
+        }
+    }
+}
+
+pub fn save_custom_levels(levels: &[LevelDef], factory: &[LevelDef]) {
+    let Some(dir) = config_dir() else {
+        return;
+    };
+    let changed: Vec<Option<&LevelDef>> = levels
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            if i < factory.len() && l.level_key() == factory[i].level_key() {
+                None
+            } else {
+                Some(l)
+            }
+        })
+        .collect();
+    let path = dir.join("custom_levels.json");
+    if changed.iter().all(|c| c.is_none()) {
+        let _ = fs::remove_file(path);
+        return;
+    }
+    let _ = fs::create_dir_all(&dir);
+    if let Ok(json) = serde_json::to_string_pretty(&changed) {
+        let _ = fs::write(path, json);
+    }
+}

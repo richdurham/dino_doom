@@ -1,0 +1,296 @@
+{
+  "raptor": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "raptor_side": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "raptor_back": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "trike": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "trike_side": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "trike_back": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "ptero": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "ptero_side": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "ptero_back": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "carnotaurus": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "carnotaurus_side": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "carnotaurus_back": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "borealosuchus": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "borealosuchus_side": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "borealosuchus_back": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "mosasaurus": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "mosasaurus_side": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "mosasaurus_back": {
+    "frames": 4,
+    "w": 128,
+    "h": 128,
+    "canFlash": true
+  },
+  "king": {
+    "frames": 4,
+    "w": 144,
+    "h": 144,
+    "canFlash": true
+  },
+  "king_side": {
+    "frames": 4,
+    "w": 144,
+    "h": 144,
+    "canFlash": true
+  },
+  "king_back": {
+    "frames": 4,
+    "w": 144,
+    "h": 144,
+    "canFlash": true
+  },
+  "spino": {
+    "frames": 6,
+    "w": 144,
+    "h": 144,
+    "canFlash": true
+  },
+  "spino_side": {
+    "frames": 6,
+    "w": 144,
+    "h": 144,
+    "canFlash": true
+  },
+  "spino_back": {
+    "frames": 6,
+    "w": 144,
+    "h": 144,
+    "canFlash": true
+  },
+  "rex": {
+    "frames": 10,
+    "w": 144,
+    "h": 144,
+    "canFlash": true
+  },
+  "fp_claw": {
+    "frames": 4,
+    "w": 320,
+    "h": 180,
+    "canFlash": false
+  },
+  "fp_jaw_top": {
+    "frames": 1,
+    "w": 320,
+    "h": 90,
+    "canFlash": false
+  },
+  "fp_jaw_bot": {
+    "frames": 1,
+    "w": 320,
+    "h": 90,
+    "canFlash": false
+  },
+  "egg": {
+    "frames": 1,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "meat": {
+    "frames": 1,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "key": {
+    "frames": 1,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "star": {
+    "frames": 1,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "exit": {
+    "frames": 2,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "fern": {
+    "frames": 1,
+    "w": 128,
+    "h": 128,
+    "canFlash": false
+  },
+  "tree": {
+    "frames": 2,
+    "w": 128,
+    "h": 128,
+    "canFlash": false
+  },
+  "tree_side": {
+    "frames": 2,
+    "w": 128,
+    "h": 128,
+    "canFlash": false
+  },
+  "tree_back": {
+    "frames": 2,
+    "w": 128,
+    "h": 128,
+    "canFlash": false
+  },
+  "reeds": {
+    "frames": 1,
+    "w": 128,
+    "h": 128,
+    "canFlash": false
+  },
+  "stump": {
+    "frames": 1,
+    "w": 128,
+    "h": 128,
+    "canFlash": false
+  },
+  "bones": {
+    "frames": 1,
+    "w": 128,
+    "h": 128,
+    "canFlash": false
+  },
+  "torch": {
+    "frames": 2,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "fire": {
+    "frames": 2,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "ember": {
+    "frames": 1,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "spark": {
+    "frames": 1,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "glint": {
+    "frames": 1,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "glintMeat": {
+    "frames": 1,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "spray": {
+    "frames": 3,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "boom": {
+    "frames": 3,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "poof": {
+    "frames": 3,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  }
+}

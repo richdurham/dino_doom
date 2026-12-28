@@ -165,6 +165,31 @@ The floor audit calls `getEditorValidation()` rather than reimplementing its rul
 
 ---
 
+## Native Desktop App (macOS, Windows, Linux)
+
+A small, fast, self-contained **Rust + SDL2** native port lives in `native/`. It keeps all 7 floors, all 8 dinosaurs, the pure-Rust procedural audio engine (9 dynamic tracks + 3D spatial sounds + tile ambience), gamepad + rumble support, settings/saves, and the 24×24 level editor, with no runtime network or webview dependencies.
+
+### Build & run locally
+
+Requires Rust and SDL2 (e.g. `brew install sdl2` on macOS, `libsdl2-dev` on Ubuntu/Debian):
+
+```sh
+cd native
+cargo test --release
+cargo build --release
+./target/release/rex-rumble
+```
+
+Use `--features standalone` to statically bundle SDL2 into a single standalone binary (requires `cmake`). GitHub Actions (`.github/workflows/native.yml`) builds and tests standalone release packages for macOS, Linux, and Windows automatically.
+
+### Re-exporting PNG assets
+
+Art is pre-baked once from `rex-rumble.html` into `native/assets/` and embedded at compile time (future art can be added either as PNGs or procedural Rust code via `ArtBank::add_texture_rgba` / `add_sprite_rgba`):
+
+```sh
+node tools/export_assets.js
+```
+
 ## Credits
 
 - [Fredoka](https://github.com/hafontia/Fredoka-One) by The Fredoka Project Authors, licensed under the [SIL Open Font License 1.1](fonts/OFL.txt). A Latin subset (`fonts/Fredoka.woff2`) is embedded in `rex-rumble.html`.

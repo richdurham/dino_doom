@@ -2137,8 +2137,26 @@ function drawStump(ctx) {
   ell(ctx, 60, 72, 4, 2); ctx.fill();
 }
 
-function drawTree(ctx) {
-  // Buttress roots and base trunk
+function drawTree(ctx, view, sway) {
+  view = view || 'front';
+  const dir = view === 'back' ? -1 : 1;
+  const shift = sway ? 3 * dir : 0;
+  const sideScale = view === 'side' ? 0.80 : 1;
+  const shade = view === 'back' ? 0.86 : 1;
+  function tint(hex, mul) {
+    const f = mul * shade;
+    const r = Math.max(0, Math.min(255, Math.round(parseInt(hex.slice(1, 3), 16) * f)));
+    const g = Math.max(0, Math.min(255, Math.round(parseInt(hex.slice(3, 5), 16) * f)));
+    const b = Math.max(0, Math.min(255, Math.round(parseInt(hex.slice(5, 7), 16) * f)));
+    return '#' + r.toString(16).padStart(2, '0') + g.toString(16).padStart(2, '0') + b.toString(16).padStart(2, '0');
+  }
+
+  ctx.save();
+  ctx.translate(48, 0);
+  ctx.scale(sideScale * (view === 'back' ? -1 : 1), 1);
+  ctx.translate(-48, 0);
+
+  // Buttress roots and base trunk (anchored solidly during leaf sway)
   ctx.beginPath();
   ctx.moveTo(30, 94);
   ctx.quadraticCurveTo(40, 80, 42, 60);
@@ -2146,60 +2164,72 @@ function drawTree(ctx) {
   ctx.quadraticCurveTo(56, 80, 66, 94);
   ctx.quadraticCurveTo(48, 92, 30, 94);
   ctx.closePath();
-  ink(ctx, '#5a3b22', 4);
+  ink(ctx, tint('#5a3b22', 1), 4);
 
   // Trunk bark ridges
-  ctx.strokeStyle = '#382210';
+  ctx.strokeStyle = tint('#382210', 1);
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.moveTo(45, 90); ctx.lineTo(46, 50);
   ctx.moveTo(52, 91); ctx.lineTo(51, 48);
   ctx.stroke();
 
+  if (view === 'front') {
+    ctx.fillStyle = '#28170b';
+    ctx.beginPath(); ctx.ellipse(49, 73, 3.2, 4.5, 0, 0, TAU); ctx.fill();
+  } else if (view === 'back') {
+    ctx.fillStyle = '#3f6d31';
+    ctx.beginPath(); ctx.ellipse(41, 86, 4.5, 3, 0.2, 0, TAU); ctx.fill();
+  }
+
   // Root flares
-  ctx.strokeStyle = '#28170b';
+  ctx.strokeStyle = tint('#28170b', 1);
   ctx.lineWidth = 2.5;
   ctx.beginPath();
   ctx.moveTo(34, 92); ctx.lineTo(26, 95);
-  ctx.moveTo(62, 92); ctx.lineTo(70, 95);
+  ctx.moveTo(62, 92); ctx.lineTo(view === 'side' ? 74 : 70, 95);
   ctx.stroke();
 
   // Spreading branches
-  ctx.strokeStyle = '#5a3b22';
+  ctx.strokeStyle = tint('#5a3b22', 1);
   ctx.lineWidth = 6;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(44, 52); ctx.lineTo(24, 38);
-  ctx.moveTo(52, 48); ctx.lineTo(72, 34);
-  ctx.moveTo(46, 36); ctx.lineTo(32, 22);
-  ctx.moveTo(50, 32); ctx.lineTo(66, 18);
+  ctx.moveTo(44, 52); ctx.lineTo(24 + shift * 0.25, 38);
+  ctx.moveTo(52, 48); ctx.lineTo((view === 'side' ? 76 : 72) + shift * 0.25, 34);
+  ctx.moveTo(46, 36); ctx.lineTo(32 + shift * 0.5, 22);
+  ctx.moveTo(50, 32); ctx.lineTo(66 + shift * 0.5, 18);
   ctx.stroke();
 
-  // Foliage clusters (layered deep forest pine/conifer canopy)
+  // Foliage clusters (layered deep forest canopy, graduated sway with height)
   function leafCluster(cx, cy, rx, ry) {
-    ell(ctx, cx, cy, rx, ry);
-    ink(ctx, '#18361d', 3.5);
-    ell(ctx, cx, cy - 2, rx * 0.85, ry * 0.85);
-    ink(ctx, '#2a5a2e', 2.5);
-    ell(ctx, cx - 2, cy - 4, rx * 0.65, ry * 0.65);
-    ink(ctx, '#3e7d44', 2);
-    ell(ctx, cx - 3, cy - 6, rx * 0.35, ry * 0.35);
-    ctx.fillStyle = '#5ca663'; ctx.fill();
+    const k = Math.max(0, Math.min(1, (64 - cy) / 56));
+    const sx = shift * k;
+    const sy = sway && k > 0.45 ? -1 : 0;
+    ell(ctx, cx + sx, cy + sy, rx, ry);
+    ink(ctx, tint('#18361d', 1), 3.5);
+    ell(ctx, cx + sx, cy + sy - 2, rx * 0.85, ry * 0.85);
+    ink(ctx, tint('#2a5a2e', 1), 2.5);
+    ell(ctx, cx + sx - 2, cy + sy - 4, rx * 0.65, ry * 0.65);
+    ink(ctx, tint('#3e7d44', 1), 2);
+    ell(ctx, cx + sx - 3, cy + sy - 6, rx * 0.35, ry * 0.35);
+    ctx.fillStyle = tint('#5ca663', 1); ctx.fill();
   }
 
   // Lower canopy tier
-  leafCluster(26, 42, 18, 12);
-  leafCluster(70, 38, 19, 13);
+  leafCluster(view === 'side' ? 30 : 26, 42, 18, 12);
+  leafCluster(view === 'side' ? 74 : 70, 38, view === 'side' ? 21 : 19, 13);
   leafCluster(48, 44, 22, 13);
 
   // Mid canopy tier
   leafCluster(34, 24, 18, 12);
-  leafCluster(64, 20, 18, 12);
+  leafCluster(view === 'side' ? 68 : 64, 20, 18, 12);
   leafCluster(48, 26, 20, 13);
 
   // Top canopy crown
   leafCluster(48, 10, 17, 11);
   leafCluster(48, 4, 11, 7);
+  ctx.restore();
 }
 
 
@@ -2324,7 +2354,18 @@ function buildArt() {
     spriteFrom(96, function (c) { drawExit(c, 0.5); }, false)
   ];
   SPR.fern = [spriteFrom(96, drawFern, false)];
-  SPR.tree = [spriteFrom(96, drawTree, false)];
+  SPR.tree = [
+    spriteFrom(96, function (c) { drawTree(c, 'front', 0); }, false),
+    spriteFrom(96, function (c) { drawTree(c, 'front', 1); }, false)
+  ];
+  SPR.tree_side = [
+    spriteFrom(96, function (c) { drawTree(c, 'side', 0); }, false),
+    spriteFrom(96, function (c) { drawTree(c, 'side', 1); }, false)
+  ];
+  SPR.tree_back = [
+    spriteFrom(96, function (c) { drawTree(c, 'back', 0); }, false),
+    spriteFrom(96, function (c) { drawTree(c, 'back', 1); }, false)
+  ];
   SPR.reeds = [spriteFrom(96, drawReeds, false)];
   SPR.stump = [spriteFrom(96, drawStump, false)];
   SPR.bones = [spriteFrom(96, drawBones, false)];
@@ -2412,54 +2453,54 @@ const LEVELS=[
 ]},
 {name:'Murky Bayou',ceilH:3.00,sub:'Something with horns is guarding the bone gate',floor:'water',ceil:'canopy',goal:'boss',music:'bayou',grid:[
 "MMMMMMMMMMMMMMMMMMMMMMMM",
-"MM..P......MMM....$..MMM",
-"MM....T.....MM..T..T.MMM",
-"MMM...b....MMMM......pMM",
-"MMMM......MMMMM.......MM",
-"MMMM.....MMMMMMM......MM",
-"MMM...T....MMMM...T...MM",
-"MM..T.......MMM....T..MM",
-"MM.T$.......MMM.k..$T.MM",
-"MMM.T.......MMMMM...MMMM",
-"MMMMM..T.....MMMM...MMMM",
-"MMMM.........MMM.r....MM",
-"MM............M...T...MM",
-"MM.......b.....$.....rMM",
-"MMM..T.......MMM......MM",
-"MMMM......MMMMMM..T...MM",
-"MMMMM....MMMMMMM..$T.bMM",
-"MMMM.T....MMMMMM...r..MM",
-"MM...$T....MMMMM...m..MM",
-"MM..s.......MMMM.T..C.MM",
-"MM..........MMMM......MM",
-"MMMMMMMMMMMMMMMMMMMKMMMM",
-"MMM.E....b.m..b......$MM",
+"MM..........MMM....$..MM",
+"MM.P....T....MM.......MM",
+"MM...........MMM..T..pMM",
+"MM...$.......MMM...k..MM",
+"MMM.....r...MMMM......MM",
+"MMM.........MMMMM....MMM",
+"MM....T.....MMM.m....MMM",
+"MM..........MMM..b....MM",
+"MM..........MMMM.....MMM",
+"MMM...T...............MM",
+"MM.....b.........r....MM",
+"MM....................MM",
+"MM..$.................MM",
+"MM..m..T....M........sMM",
+"MMM.........M...T.....MM",
+"MM..........M.m.......MM",
+"MM...T......M.........MM",
+"MM..s.$.....M.....C...MM",
+"MM..........M.........MM",
+"MM..........M........$MM",
+"MMMMMMMMMMMMMMMMMMKMMMMM",
+"MM..E.........m......$MM",
 "MMMMMMMMMMMMMMMMMMMMMMMM"
 ]},
-{name:'Glassmere Lake',ceilH:2.80,sub:'Keep to the grass. Something long is circling out there',floor:'grass',ceil:'sky',goal:'none',music:'mist',grid:[
+{name:'Glassmere Lake',ceilH:2.80,sub:'Wide waters and a locked gate — something horned lurks along the far shore',floor:'grass',ceil:'sky',goal:'boss',bossKey:true,music:'mist',grid:[
 "%%%%%%%%%%%%%%%%%%%%%%%%",
-"%TT.TT.T.TT.TT.T.TT.TT.%",
-"%T..P.....T.......T..T.%",
-"%..T...........$..p..mT%",
-"%T.~~~~~~~~~~~~~~..~~~.%",
-"%T~~DDDDDDDDDDD~~..~D~T%",
-"%.~DDDDDDDDvDDDD~..~D~T%",
-"%T~DDDDD~.s.~DDD~..~D~.%",
-"%T~DD~~~~.$.~DvD~..~D~T%",
-"%.~DD~......~~.....~D~.%",
-"%T~DD~..r...~~...T.~D~T%",
-"%T~D~...~~~~~~~~~~~~~~.%",
-"%.~D~.T.~~DDDDDDDDDD~~T%",
-"%T~D~.r.~DDDDv~$~DDDD~.%",
-"%T~D~...~~DDDDDDDDDD~~T%",
-"%.~D~.m.~~~~~~~DDD~~~~.%",
-"%T~D~..T......~DDD~...T%",
-"%.~D~...p..$..~DDD~.$..%",
-"%T~DDD~~~~~~~~~DDD~...T%",
-"%.~DDDDDvDDDDDDDDD~.E..%",
-"%T~~DDDDDDDDDDDDD~~..rT%",
-"%.T.~~~~~~~~~~~~~~...$T%",
-"%T.TT.T.TT.T.TT.T.TT.T.%",
+"%..T..~~~~~~..~~~~.%.E.%",
+"%..P..~DDDD~..~DD~.%%K%%",
+"%....~~DDDD~~~~DD~~~...%",
+"%~~~DDDDDDDDDDDDDDD~~~T%",
+"%~DDDDDDvDDDDDDDDDDD~~.%",
+"%~DDDDD~~..~~DDDDDDDD~.%",
+"%~DDDD~..$m..~DDDDvDD~.%",
+"%~DDDD~..r...~DDDDDDD~.%",
+"%~DDDD~~....~~DDDDDDD~.%",
+"%~DDDDDD~~~~DDDDDDDDD~.%",
+"%~DDvDDDDDDDDDDDDDDDD~.%",
+"%~DDDDDDDD~~~DDDDDDDD~.%",
+"%~DDDDDDD~.$.~DDDDDD~~.%",
+"%~DDDDDD~..s..~DDDDD~..%",
+"%~DDDDDD~..p..~DDDDD~T.%",
+"%~DDDDDDD~~~~~DDDDDD~..%",
+"%~DDDDDDDDvDDDDDDD~%%%%%",
+"%~DDDDDDDDDDDDDDDD~%..$%",
+"%~~DDDDDDDDDDDDDD~~%m.C%",
+"%..~~~~~~~~~~~~~~~.%...%",
+"%T.$..r...p...m..~.....%",
+"%..T....$.....T.......$%",
 "%%%%%%%%%%%%%%%%%%%%%%%%"
 ]},
 {name:'Bubbling Basalt',ceilH:2.40,sub:'Mind the lava — the raptors like it hot',floor:'ash',ceil:'cave',goal:'none',music:'magma',grid:[
@@ -2702,6 +2743,8 @@ function buildLevel(idx) {
     doorTex: isOutdoor ? TEX.vinedoor : TEX.door,
     keyDoorTex: isOutdoor ? TEX.bonegate : TEX.keydoor,
     eggsTotal: 0, eggs: 0, scared: 0, dinosTotal: 0,
+    dmgDealt: 0, dmgTaken: 0, interrupts: 0, punishBites: 0, roarStuns: 0,
+    eggsPts: 0, dinosPts: 0, meatPts: 0,
     hasKey: false, keyNeeded: false, goal: goalOf(L), goalMet: false, bossKey: !!L.bossKey,
     bossQuiet: 0,                 // W.time until which the music holds off, after a boss falls
     // only one raptor leaves the circle at a time, so a pack reads as a hunt, not a blender
@@ -2844,9 +2887,11 @@ function spawnTree(w, x, y) {
   if (isBlockedPassage(w, x, y)) return;
   const h = (w && w.def && w.def.ceilH) || 1.35;
   const treeScale = Math.min(3.4, Math.max(2.0, h * 0.95));
+  const treeAngle = ((Math.floor(x) * 73 + Math.floor(y) * 139) % 4) * (Math.PI / 2);
+  const treeBob = ((Math.floor(x) * 31 + Math.floor(y) * 53) % 100) * 0.0628;
   const tree = {
     x: x, y: y, kind: 'tree', spr: 'tree', frame: 0, solid: true,
-    colR: 0.35, scale: treeScale, vOff: 0, alive: true
+    colR: 0.35, scale: treeScale, vOff: 0, alive: true, angle: treeAngle, bob: treeBob
   };
   w.things.push(tree);
   if (!w.solids) w.solids = [];
@@ -3052,11 +3097,19 @@ function renderWorld(cam) {
 
   /* ---- walls ---- */
   const you = cam.rex || P;
-  let rock = 0;                          // from behind: where on the screen the made-up wall started
+  const camSeesYou = near > 0 && wallsClear(posX, posY, you.x, you.y);
+  const cutDist = new Float32Array(RW);
+  const cutSide = new Int8Array(RW);
+  const cutTile = new Uint8Array(RW);
+  const cutOpen = new Float32Array(RW);
+  const cutHas = new Uint8Array(RW);
+  let rock = 0, rockAnchorDist = 0, lastRealDist = 0, lastRealSide = 0, lastRealPlane = 0, lastRealTile = 0, prevColDist = 0;
   for (let n = 0; n < RW; n++) {
     // left to right; from behind, from the middle out to each side, so a made-up wall can follow on from a real one
     const x = !near ? n : n < RW / 2 ? RW / 2 + n : RW - 1 - n;
-    if (n === RW / 2) rock = 0;
+    if (n === 0 || n === RW / 2) {
+      rock = 0; rockAnchorDist = 0; lastRealDist = 0; lastRealSide = 0; lastRealPlane = 0; lastRealTile = 0; prevColDist = 0;
+    }
     const camX = 2 * x / RW - 1;
     const rdX = dirX + planeX * camX, rdY = dirY + planeY * camX;
     let mapX = Math.floor(posX), mapY = Math.floor(posY);
@@ -3069,37 +3122,82 @@ function renderWorld(cam) {
     else { stepY = 1; sdY = (mapY + 1 - posY) * ddY; }
 
     let side = 0, tile = 0, door = null, guard = 0, dist = -1;
+    let usedRock = false, hitOpaqueInto = false, startTile = 0;
+    let cExitD = -1, cExitS = 0, cExitT = 0, cExitOpen = -1;
     if (near) {
-      // walk to the near line, remembering the last wall gone into and not come out of again
-      let into = -1, intoSide = 0, was = tileFor(mapX, mapY), next = Math.min(sdX, sdY);
+      let into = -1, intoSide = 0, firstHit = null, was = tileFor(mapX, mapY), next = Math.min(sdX, sdY);
+      startTile = was;
       while (next < near && guard++ < 64) {
         if (sdX < sdY) { sdX += ddX; mapX += stepX; side = 0; }
         else { sdY += ddY; mapY += stepY; side = 1; }
         const t = tileFor(mapX, mapY);
-        if (!t) into = -1; else if (!was) { into = next; intoSide = side; }
+        if (!t) {
+          if (was) {
+            const pxC = side === 0 ? mapX - stepX : mapX;
+            const pyC = side === 1 ? mapY - stepY : mapY;
+            const dObj = (was === 6 || was === 7) && W.doors ? W.doors.get(pyC * MW + pxC) : null;
+            if (!dObj || dObj.open <= 0.98) {
+              cExitD = next; cExitS = side; cExitT = was; cExitOpen = dObj ? dObj.open : -1;
+            }
+          }
+          into = -1;
+        } else {
+          if (!startTile && !firstHit) {
+            const dObj = (t === 6 || t === 7) && W.doors ? W.doors.get(mapY * MW + mapX) : null;
+            if (!dObj || dObj.open <= 0.98) firstHit = { d: next, s: side, t: t, door: dObj };
+          }
+          if (!was) { into = next; intoSide = side; }
+        }
         was = t;
         next = Math.min(sdX, sdY);
       }
-      if (was) {                     // inside something at the line
+      if (!startTile && camSeesYou && x !== RW / 2) {
+        if (firstHit) {
+          dist = firstHit.d; side = firstHit.s; tile = firstHit.t; door = firstHit.door;
+          rock = 0; rockAnchorDist = 0; hitOpaqueInto = true;
+        } else {
+          rock = 0; rockAnchorDist = 0;
+        }
+      } else if (was) {
         const seen = function (d) { return wallsClear(posX + rdX * d, posY + rdY * d, you.x, you.y); };
-        if (into > 0.03 && seen(into - 0.02)) { dist = into; side = intoSide; rock = 0; }
-        else {
-          let t = was, out = 0;      // carry on through to the far side: is that the room you are in?
+        if (into > 0.03 && seen(into - 0.02)) {
+          dist = into; side = intoSide; rock = 0; rockAnchorDist = 0; hitOpaqueInto = true;
+        } else {
+          let t = was, out = 0, outSide = side, outTile = was;
           while (t && guard++ < 64 && mapX >= -3 && mapY >= -3 && mapX < MW + 3 && mapY < MH + 3) {
-            if (sdX < sdY) { out = sdX; sdX += ddX; mapX += stepX; } else { out = sdY; sdY += ddY; mapY += stepY; }
+            outTile = t;
+            if (sdX < sdY) { out = sdX; sdX += ddX; mapX += stepX; outSide = 0; }
+            else { out = sdY; sdY += ddY; mapY += stepY; outSide = 1; }
             t = tileFor(mapX, mapY);
           }
-          if (!t && seen(out + 0.02)) rock = 0;
-          else {
-            if (!rock) rock = Math.max(0.02, Math.abs(camX));
-            dist = near * rock / Math.max(rock, Math.abs(camX)); side = 2;
+          if (!t && seen(out + 0.02)) {
+            rock = 0; rockAnchorDist = 0;
+            if (startTile) { cExitD = out; cExitS = outSide; cExitT = outTile; cExitOpen = -1; }
+          } else {
+            usedRock = true; cExitD = -1;
+            let tPlane = -1;
+            if (lastRealDist > 0) {
+              if (lastRealSide === 0 && Math.abs(rdX) > 1e-4) tPlane = (lastRealPlane - posX) / rdX;
+              else if (lastRealSide === 1 && Math.abs(rdY) > 1e-4) tPlane = (lastRealPlane - posY) / rdY;
+            }
+            if (isFinite(tPlane) && tPlane > 0.05 && prevColDist > 0 && tPlane <= prevColDist * 1.35 + 0.5 && tPlane >= prevColDist * 0.5) {
+              dist = tPlane; side = lastRealSide; tile = lastRealTile; rock = 0; rockAnchorDist = 0;
+            } else {
+              if (!rock) {
+                rock = Math.max(0.02, Math.abs(camX));
+                rockAnchorDist = prevColDist > 0 ? prevColDist : near;
+              }
+              dist = rockAnchorDist * rock / Math.max(rock, Math.abs(camX));
+              side = 2;
+              tile = lastRealTile || was;
+            }
           }
         }
-        if (dist >= 0) {
+        if (dist >= 0 && !tile) {
           tile = was;
           if (was === 6 || was === 7) door = W.doors.get(mapY * MW + mapX);
         }
-      } else rock = 0;
+      } else { rock = 0; rockAnchorDist = 0; }
     }
     while (dist < 0 && guard++ < 64) {
       if (sdX < sdY) { sdX += ddX; mapX += stepX; side = 0; }
@@ -3118,6 +3216,15 @@ function renderWorld(cam) {
     if (dist < 0) dist = side === 0 ? (sdX - ddX) : (sdY - ddY);
     const pd = dist < 0.02 ? 0.02 : dist;
     zbuf[x] = pd;
+    prevColDist = pd;
+    if (near > 0 && !usedRock && !hitOpaqueInto && startTile && cExitD > 0.14 && cExitD < pd - 0.01) {
+      cutHas[x] = 1; cutDist[x] = cExitD; cutSide[x] = cExitS; cutTile[x] = cExitT; cutOpen[x] = cExitOpen;
+    }
+    if (!usedRock && (side === 0 || side === 1)) {
+      lastRealDist = pd; lastRealSide = side;
+      lastRealPlane = side === 0 ? (stepX > 0 ? mapX : mapX + 1) : (stepY > 0 ? mapY : mapY + 1);
+      lastRealTile = (tile === 6 || tile === 7) ? 1 : tile;
+    }
 
     const origY0 = horizon - Math.round(((ceilH - eyeH) * RH) / pd);
     const origY1 = horizon + Math.round((eyeH * RH) / pd);
@@ -3158,7 +3265,10 @@ function renderWorld(cam) {
     const dx = t.x - posX, dy = t.y - posY;
     t._d = dx * dx + dy * dy;
     if (t._d > 900) continue;
-    if (back && dx * dirX + dy * dirY < near && t.kind !== 'fx' && !wallsClear(t.x, t.y, you.x, you.y)) continue;   // behind a wall that was cut away
+    if (back > 0 && t.kind !== 'fx' && !wallsClear(t.x, t.y, you.x, you.y)) {
+      const alwaysCull = t.kind === 'dino' || t.kind === 'item' || t.kind === 'exit';
+      if (alwaysCull || dx * dirX + dy * dirY < near) continue;
+    }
     list.push(t);
   }
   if (cam.rex) { cam.rex._d = Math.pow(cam.rex.x - posX, 2) + Math.pow(cam.rex.y - posY, 2); list.push(cam.rex); }
@@ -3174,18 +3284,20 @@ function renderWorld(cam) {
     const self = t === cam.rex, veil = back > 0 && !self && tY < back - 0.15 && !t.mote;   // between you and the camera: see-through
     let sprKey = t.spr;
     let flip = false;
-    if (t.kind === 'dino') {
+    if (t.kind === 'dino' || t.kind === 'tree') {
       const toPlayerX = posX - t.x, toPlayerY = posY - t.y;
       const angToPlayer = Math.atan2(toPlayerY, toPlayerX);
-      const dinoAng = t.angle !== undefined ? t.angle : Math.atan2(toPlayerY, toPlayerX);
-      let diff = angToPlayer - dinoAng;
+      const entAng = t.angle !== undefined ? t.angle : Math.atan2(toPlayerY, toPlayerX);
+      let diff = angToPlayer - entAng;
       while (diff <= -Math.PI) diff += TAU;
       while (diff > Math.PI) diff -= TAU;
 
       const absDiff = Math.abs(diff);
-      if (absDiff < Math.PI * 0.22) {
+      const frontCut = t.kind === 'tree' ? Math.PI * 0.25 : Math.PI * 0.22;
+      const backCut = t.kind === 'tree' ? Math.PI * 0.75 : Math.PI * 0.78;
+      if (absDiff < frontCut) {
         sprKey = t.spr;
-      } else if (absDiff > Math.PI * 0.78) {
+      } else if (absDiff > backCut) {
         sprKey = t.spr + '_back';
       } else {
         sprKey = t.spr + '_side';
@@ -3194,7 +3306,10 @@ function renderWorld(cam) {
     }
     const bankSet = SPR[sprKey] || SPR[t.spr];
     if (!bankSet) continue;
-    const frame = bankSet[t.frame % bankSet.length];
+    const frameIdx = (t.kind === 'tree' && bankSet.length > 1)
+      ? Math.floor(W.time * 1.45 + (t.bob || 0)) % bankSet.length
+      : (t.frame % bankSet.length);
+    const frame = bankSet[frameIdx];
     const sw = frame.w;
     const size = Math.abs((RH / tY) * t.scale) | 0;
     if (size < 2) continue;
@@ -3219,7 +3334,29 @@ function renderWorld(cam) {
     if (yEnd > waterLine) yEnd = waterLine;
     const foamY = sink > 0 && waterLine >= 0 && waterLine < RH - 1 && yEnd === waterLine ? waterLine : -1;
     for (let x = x0 < 0 ? 0 : x0; x < (x1 > RW ? RW : x1); x++) {
-      if (zbuf[x] < tY && !self) continue;
+      const wallInFront = zbuf[x] < tY;
+      if (wallInFront && !self) continue;
+      let backGhost = null;
+      if (self && !wallInFront && near > 0 && cutHas[x]) {
+        const camX = 2 * x / RW - 1;
+        const rdX = dirX + planeX * camX, rdY = dirY + planeY * camX;
+        const pd = cutDist[x] < 0.02 ? 0.02 : cutDist[x];
+        const cY0 = horizon - Math.round(((ceilH - eyeH) * RH) / pd);
+        const cY1 = horizon + Math.round((eyeH * RH) / pd);
+        const cLineH = Math.max(1, cY1 - cY0);
+        let cWallX = cutSide[x] === 0 ? posY + pd * rdY : posX + pd * rdX;
+        cWallX -= Math.floor(cWallX);
+        let cTexX = (cWallX * 64) | 0;
+        if (cutSide[x] === 0 && rdX > 0) cTexX = 63 - cTexX;
+        if (cutSide[x] === 1 && rdY < 0) cTexX = 63 - cTexX;
+        if (cutOpen[x] >= 0) cTexX = (cTexX + (cutOpen[x] * 64 | 0)) & 63;
+        let cSh = shadeIdx(pd);
+        if (cutSide[x] && cSh > 0) cSh--;
+        let cBT = WALLTEX[cutTile[x]] || TEX.stone;
+        if (cutTile[x] === 6 && W && W.doorTex) cBT = W.doorTex;
+        else if (cutTile[x] === 7 && W && W.keyDoorTex) cBT = W.keyDoorTex;
+        backGhost = { bank: cBT.shades[cSh], tx: cTexX, y0: cY0, y1: cY1, step: (64 * ceilH) / cLineH };
+      }
       const rawTexX = ((x - x0) * tstep) | 0;
       const texX = flip ? (sw - 1 - rawTexX) : rawTexX;
       let texY = ty0;
@@ -3231,7 +3368,22 @@ function renderWorld(cam) {
           const c = pix[(tyi * sw) + texX];
           if (c !== 0 && !(veil && ((x + y) & 1))) {
             if (c !== lastC) { lastC = c; lastOut = 0xff000000 | (lb[c >> 16 & 255] << 16) | (lg[c >> 8 & 255] << 8) | lr[c & 255]; }
-            buf[o] = lastOut;
+            if (self && wallInFront) {
+              const dst = buf[o];
+              const r = (((dst & 255) * 77 + (lastOut & 255) * 178) >> 8);
+              const g = ((((dst >> 8) & 255) * 77 + ((lastOut >> 8) & 255) * 178) >> 8);
+              const b = ((((dst >> 16) & 255) * 77 + ((lastOut >> 16) & 255) * 178) >> 8);
+              buf[o] = 0xff000000 | (b << 16) | (g << 8) | r;
+            } else if (backGhost && y >= backGhost.y0 && y < backGhost.y1) {
+              const cTy = (((y - backGhost.y0) * backGhost.step) | 0) & 63;
+              const wc = backGhost.bank[(cTy << 6) + backGhost.tx];
+              const r = (((lastOut & 255) * 179 + (wc & 255) * 76) >> 8);
+              const g = ((((lastOut >> 8) & 255) * 179 + ((wc >> 8) & 255) * 76) >> 8);
+              const b = ((((lastOut >> 16) & 255) * 179 + ((wc >> 16) & 255) * 76) >> 8);
+              buf[o] = 0xff000000 | (b << 16) | (g << 8) | r;
+            } else {
+              buf[o] = lastOut;
+            }
           }
         }
         texY += tstep; o += RW;
@@ -3271,8 +3423,29 @@ const P = {
   x: 1.5, y: 1.5, ang: 0, dirX: 1, dirY: 0, planeX: 0, planeY: 0.72,
   hp: 100, maxhp: 100, eggs: 0, keys: 0, roars: 1, maxRoars: 3,
   atk: null, invT: 0, bobPhase: 0, pitch: 0, lookPitch: 0, moving: 0, stomp: 0,
-  eye: 0.5, view: 0, swim: 0, wasDeep: false, stroke: 0   // eye height; 0 on foot to 1 swimming; the last swim stroke counted
+  eye: 0.5, view: 0, swim: 0, wasDeep: false, stroke: 0, lavaPushX: 0, lavaPushY: 0   // eye height; 0 on foot to 1 swimming; the last swim stroke counted
 };
+
+function lavaTouchNormal(x, y, r) {
+  const minX = Math.max(0, Math.floor(x) - 1), maxX = Math.min(MW - 1, Math.floor(x) + 1);
+  const minY = Math.max(0, Math.floor(y) - 1), maxY = Math.min(MH - 1, Math.floor(y) + 1);
+  let nx = 0, ny = 0, hit = false;
+  for (let ty = minY; ty <= maxY; ty++) {
+    for (let tx = minX; tx <= maxX; tx++) {
+      if (W.tiles[ty * MW + tx] !== 4) continue;
+      const cx = clamp(x, tx, tx + 1), cy = clamp(y, ty, ty + 1);
+      const dx = x - cx, dy = y - cy, dist = Math.hypot(dx, dy);
+      if (dist <= r) {
+        hit = true;
+        const denom = Math.max(dist, 1e-4);
+        nx += dx / denom; ny += dy / denom;
+      }
+    }
+  }
+  if (!hit) return null;
+  const len = Math.hypot(nx, ny);
+  return len > 1e-4 ? [nx / len, ny / len] : null;
+}
 
 const FOV = 0.72;
 
@@ -3740,10 +3913,23 @@ function musicEnv(o, t, dur, scale) {
   const g = AC.createGain(), vol = (o.vol || 0.1) * scale, att = o.att || 0.005;
   g.gain.value = 0;                         // silent before the note starts, or it can click (see noiseHit)
   g.gain.setValueAtTime(0, t);
-  g.gain.linearRampToValueAtTime(vol, t + att);
-  const hold = Math.min(o.hold || 0, dur - att - 0.02);
-  if (hold > 0) g.gain.setValueAtTime(vol, t + att + hold);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  const hold = Math.min(o.hold || 0, Math.max(0, dur - att - 0.02));
+  if (o.smooth) {
+    // 4-segment raised-cosine attack and release (smooth natural tail, zero abrupt drop)
+    g.gain.linearRampToValueAtTime(vol * 0.5, t + att * 0.5);
+    g.gain.linearRampToValueAtTime(vol, t + att);
+    const relStart = t + att + hold;
+    const relLen = Math.max(0.015, (t + dur) - relStart);
+    if (hold > 0) g.gain.setValueAtTime(vol, relStart);
+    g.gain.linearRampToValueAtTime(Math.max(0.0001, vol * 0.85), relStart + relLen * 0.25);
+    g.gain.linearRampToValueAtTime(Math.max(0.0001, vol * 0.50), relStart + relLen * 0.50);
+    g.gain.linearRampToValueAtTime(Math.max(0.0001, vol * 0.15), relStart + relLen * 0.75);
+    g.gain.linearRampToValueAtTime(0.0001, relStart + relLen);
+  } else {
+    g.gain.linearRampToValueAtTime(vol, t + att);
+    if (hold > 0) g.gain.setValueAtTime(vol, t + att + hold);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  }
   return g;
 }
 
@@ -3840,33 +4026,33 @@ function bowl(f, d) {
 }
 // a breathy wooden flute: a soft triangle, a little vibrato, a puff of air at the start
 function flute(f, len, vol, d) {
-  voice({ f: f, type: 'triangle', vol: vol, att: 0.05, hold: len * 0.6, dur: len + 0.25, d: d, vib: [5, 0.006], wet: 0.35, echo: 0.25 });
+  voice({ f: f, type: 'triangle', vol: vol, att: 0.055, hold: len * 0.6, dur: len + 0.28, d: d, vib: [5, 0.006], wet: 0.35, echo: 0.25, smooth: true });
   hiss({ f: f * 2, q: 4, vol: vol * 0.3, att: 0.01, dur: 0.12, d: d, wet: 0.2 });
 }
 // a nasal double reed, the snake charmer's: a bright saw, wide vibrato, and a slide up into each note
 function reed(f, len, vol, d) {
-  voice({ f: f * 0.97, f1: f, gl: 0.07, type: 'sawtooth', vol: vol, att: 0.04, hold: len * 0.7, dur: len + 0.2, d: d,
-    cut: f * 4, q: 2.5, vib: [5.5, 0.012], wet: 0.35, echo: 0.2 });
+  voice({ f: f * 0.97, f1: f, gl: 0.07, type: 'sawtooth', vol: vol, att: 0.04, hold: len * 0.7, dur: len + 0.26, d: d,
+    cut: f * 4, q: 2.5, vib: [5.5, 0.012], wet: 0.35, echo: 0.2, smooth: true });
 }
 // a brass horn: two saws whose filter opens as the note swells
 function horn(f, len, vol, d) {
-  voice({ f: f, type: 'sawtooth', n: 2, det: 6, vol: vol, att: 0.05, hold: len * 0.7, dur: len + 0.15, d: d,
-    cut: f * 2, cut1: f * 6, cg: 0.2, q: 1, vib: [5, 0.004], wet: 0.35, echo: 0.15 });
+  voice({ f: f, type: 'sawtooth', n: 2, det: 6, vol: vol, att: 0.05, hold: len * 0.7, dur: len + 0.24, d: d,
+    cut: f * 2, cut1: f * 6, cg: 0.2, q: 1, vib: [5, 0.004], wet: 0.35, echo: 0.15, smooth: true });
 }
 // a slow pad: each note two detuned saws behind a filter that opens as the chord sounds
 function pad(notes, vol, dur, d, o) {
   o = o || {};
   notes.forEach(function (f, i) {
     voice({ f: f, type: o.type || 'sawtooth', n: 2, det: o.det || 7, vol: vol / notes.length, d: d, dur: dur,
-      att: o.att || dur * 0.3, hold: dur * 0.35, cut: o.cut || 900, cut1: o.cut1, q: 0.5,
-      pan: (i / Math.max(1, notes.length - 1) - 0.5) * 0.7, wet: o.wet === undefined ? 0.5 : o.wet });
+      att: o.att || dur * 0.3, hold: dur * 0.45, cut: o.cut || 900, cut1: o.cut1, q: 0.5,
+      pan: (i / Math.max(1, notes.length - 1) - 0.5) * 0.7, wet: o.wet === undefined ? 0.5 : o.wet, smooth: true });
   });
 }
 // an "aah" choir: three detuned saws a voice, through a vowel-ish band
 function choir(notes, vol, dur, d) {
   notes.forEach(function (f, i) {
-    voice({ f: f, type: 'sawtooth', n: 3, det: 14, vol: vol / notes.length, att: dur * 0.35, hold: dur * 0.3, dur: dur, d: d,
-      cut: 850, ft: 'bandpass', q: 1.1, vib: [4.5, 0.004], pan: (i / (notes.length - 1) - 0.5) * 0.8, wet: 0.6 });
+    voice({ f: f, type: 'sawtooth', n: 3, det: 14, vol: vol / notes.length, att: dur * 0.35, hold: dur * 0.40, dur: dur, d: d,
+      cut: 850, ft: 'bandpass', q: 1.1, vib: [4.5, 0.004], pan: (i / (notes.length - 1) - 0.5) * 0.8, wet: 0.6, smooth: true });
   });
 }
 // a plucked string (tanpura, dobro): bright at the pluck and mellowing as it rings, optionally sliding into the note
@@ -3936,9 +4122,9 @@ function crackle(d, span) {                 // embers: a few tiny dry clicks
 }
 function steam(d) { hiss({ f: 5200, f1: 2600, ft: 'highpass', att: 0.04, hold: 0.25, vol: 0.05, dur: 0.8, d: d, pan: between(-0.8, 0.8), wet: 0.3 }); }
 function gust(d, dur) {                     // wind moving through the ferns
-  hiss({ f: between(350, 600), f1: between(700, 1200), gl: dur * 0.6, q: 1.2, att: dur * 0.4, hold: dur * 0.1, vol: 0.08, dur: dur, d: d, pan: between(-0.6, 0.6), wet: 0.5 });
+  hiss({ f: between(350, 600), f1: between(700, 1200), gl: dur * 0.6, q: 1.2, att: dur * 0.4, hold: dur * 0.1, vol: 0.08, dur: dur, d: d, pan: between(-0.6, 0.6), wet: 0.5, smooth: true });
 }
-function rumble(d, dur) { hiss({ f: 180, f1: 90, ft: 'lowpass', q: 0.8, att: dur * 0.35, hold: dur * 0.2, vol: 0.4, dur: dur, d: d, pan: between(-0.4, 0.4), wet: 0.2 }); }
+function rumble(d, dur) { hiss({ f: 180, f1: 90, ft: 'lowpass', q: 0.8, att: dur * 0.35, hold: dur * 0.2, vol: 0.4, dur: dur, d: d, pan: between(-0.4, 0.4), wet: 0.2, smooth: true }); }
 function farCall(d) {                       // something very big, a long way off
   voice({ f: between(140, 190), f1: 70, gl: 1.6, type: 'sawtooth', n: 2, det: 25, cut: 600, cut1: 250, att: 0.25, vol: 0.05, dur: 1.9, d: d, wet: 0.9, pan: between(-0.7, 0.7) });
 }
@@ -4029,8 +4215,8 @@ const MUSIC = {
     play: function (s, d, heat, spb) {
       const D = 146.83, sp = s % 16, ch = MIST_CHORDS[(s >> 4) % 4];
       if (sp === 0) {
-        voice({ f: semi(D, ch[0]), vol: 0.035, att: 2, hold: 4, dur: spb * 17, d: d });
-        voice({ f: semi(D, ch[0] + 12), type: 'triangle', vol: 0.035, att: 2, hold: 4, dur: spb * 17, d: d });
+        voice({ f: semi(D, ch[0]), vol: 0.035, att: 2, hold: 4, dur: spb * 18.5, d: d, smooth: true });
+        voice({ f: semi(D, ch[0] + 12), type: 'triangle', vol: 0.035, att: 2, hold: 4, dur: spb * 18.5, d: d, smooth: true });
         pad(ch[1].map(function (n) { return semi(D, n); }), 0.28, spb * 19, d, { att: 3, cut: 500, cut1: 1400 });
       }
       // the kalimba wanders the scale a step or two at a time, in and out of the echo
@@ -4056,7 +4242,7 @@ const MUSIC = {
     bpm: 76, sub: 3, verb: 0.4, echo: 2, fb: 0.25, vol: 1.12, at: 4,
     play: function (s, d, heat, spb) {
       const E = 164.81, sp = s % 12, bar = Math.floor(s / 12) % 8, r = BAYOU_ROOT[bar];
-      if (sp === 0) pad(BAYOU_PAD[r].map(function (n) { return semi(E, n); }), 0.1, spb * 13, d, { type: 'triangle', att: 0.8, cut: 1200, wet: 0.4 });
+      if (sp === 0) pad(BAYOU_PAD[r].map(function (n) { return semi(E, n); }), 0.1, spb * 14.2, d, { type: 'triangle', att: 0.8, cut: 1200, wet: 0.4 });
       if (sp % 3 === 0) voice({ f: semi(E / 2, r + BAYOU_BASS[sp / 3]), type: 'triangle', vol: 0.2, dur: spb * 2.6, d: d });
       if (sp === 11) voice({ f: semi(E / 2, r + 5), type: 'triangle', vol: 0.1, dur: spb, d: d });
       // a lazy stomp-and-brush shuffle on the triplet grid
@@ -4073,7 +4259,7 @@ const MUSIC = {
       if (s % 48 === 0 && heat < 0.6) cicadas(d, spb * 30);
       if (Math.random() < 0.025) bubble(d);
       // hunted: a growl slides down onto the root
-      if (heat > 0.5 && sp === 0 && bar % 2 === 0) voice({ f: semi(E / 4, r + 1), f1: semi(E / 4, r), gl: 0.2, type: 'sawtooth', n: 2, det: 14, vol: 0.12 * heat, att: 0.1, dur: spb * 10, cut: 400, d: d });
+      if (heat > 0.5 && sp === 0 && bar % 2 === 0) voice({ f: semi(E / 4, r + 1), f1: semi(E / 4, r), gl: 0.2, type: 'sawtooth', n: 2, det: 14, vol: 0.12 * heat, att: 0.1, dur: spb * 10, cut: 400, d: d, smooth: true });
     }
   },
   temple: {
@@ -4101,7 +4287,7 @@ const MUSIC = {
       }
       if (Math.random() < 0.02) drip(d);
       // hunted: a war horn swells up from the low strings
-      if (heat > 0.55 && sp === 0 && bar % 2 === 0) voice({ f: D / 2, type: 'sawtooth', n: 3, det: 12, vol: 0.09 * heat, att: 0.7, hold: spb * 8, dur: spb * 26, cut: 300, cut1: 1000, d: d, wet: 0.4 });
+      if (heat > 0.55 && sp === 0 && bar % 2 === 0) voice({ f: D / 2, type: 'sawtooth', n: 3, det: 12, vol: 0.09 * heat, att: 0.7, hold: spb * 8, dur: spb * 26, cut: 300, cut1: 1000, d: d, wet: 0.4, smooth: true });
     }
   },
   magma: {
@@ -4121,8 +4307,8 @@ const MUSIC = {
       // the riff, distorted, with a clean sub under it; it lets the drums play alone for two bars first
       if (s >= 32) MAGMA_RIFF.forEach(function (n) {
         if (n[0] !== s % 32) return;
-        voice({ f: semi(E, n[1]), type: 'sawtooth', n: 2, det: 6, vol: 0.4, dur: n[2] * spb, hold: n[2] * spb * 0.7, d: d, cut: 900, cut1: 300, drive: true });
-        voice({ f: semi(E / 2, n[1]), vol: 0.1, dur: n[2] * spb, hold: n[2] * spb * 0.7, d: d });
+        voice({ f: semi(E, n[1]), type: 'sawtooth', n: 2, det: 6, vol: 0.4, dur: n[2] * spb + 0.08, hold: n[2] * spb * 0.7, d: d, cut: 900, cut1: 300, drive: true, smooth: true });
+        voice({ f: semi(E / 2, n[1]), vol: 0.1, dur: n[2] * spb + 0.08, hold: n[2] * spb * 0.7, d: d, smooth: true });
       });
       if (Math.random() < 0.07) bubble(d);
       if (Math.random() < 0.3) crackle(d, spb);
@@ -4149,7 +4335,7 @@ const MUSIC = {
       // a resonant saw bass whose filter slowly breathes, and opens right up when you're hunted
       const cut = 250 + 500 * (0.5 + 0.5 * Math.sin(s / 64 * Math.PI)) + heat * 700;
       voice({ f: semi(A, r + FORGE_BASS[sp]), type: 'sawtooth', vol: 0.35, dur: spb * 0.95, d: d, cut: cut * 2, cut1: cut * 0.6, q: 7, drive: true });
-      if (sp === 0) pad(FORGE_PAD[bar].map(function (n) { return semi(A * 4, n); }), 0.1, spb * 17, d, { att: 0.3, cut: 700, wet: 0.35 });
+      if (sp === 0) pad(FORGE_PAD[bar].map(function (n) { return semi(A * 4, n); }), 0.1, spb * 18.5, d, { att: 0.3, cut: 700, wet: 0.35 });
       // hunted: a cold arpeggio climbs in over the top
       if (heat > 0.45) voice({ f: semi(A * 8, r + FORGE_ARP[sp % 8]), type: 'square', vol: 0.035 * heat, dur: spb * 0.8, d: d, cut: 2500, echo: 0.25, pan: sp % 2 ? 0.3 : -0.3 });
     }
@@ -4176,7 +4362,7 @@ const MUSIC = {
       // brass stabs on the chord
       BOSS_STABS.forEach(function (st) {
         if (st[0] === sp) ch.forEach(function (n) {
-          voice({ f: semi(D * 2, n), type: 'sawtooth', n: 2, det: 9, vol: 0.06, att: 0.015, dur: st[1] * spb, d: d, cut: 2400, cut1: 900, wet: 0.3 });
+          voice({ f: semi(D * 2, n), type: 'sawtooth', n: 2, det: 9, vol: 0.06, att: 0.015, hold: st[1] * spb * 0.45, dur: st[1] * spb + 0.08, d: d, cut: 2400, cut1: 900, wet: 0.3, smooth: true });
         });
       });
       // the horn takes the second eight bars, and every bar once the boss is badly hurt
@@ -4186,13 +4372,13 @@ const MUSIC = {
         if (heat > 0.5) horn(semi(D * 4, n[1]), n[2] * spb, 0.03 * heat, d);
       });
       // badly hurt: the choir joins, and the drums roll into the top of each cycle
-      if (heat > 0.5 && sp === 0) choir(ch.map(function (n) { return semi(D, n); }), 0.2 * heat, spb * 15, d);
+      if (heat > 0.5 && sp === 0) choir(ch.map(function (n) { return semi(D, n); }), 0.2 * heat, spb * 17.5, d);
       if (bar === 7 && sp >= 12) drum([300, 240, 190, 150][sp - 12], 0.2, d, { dur: 0.25, pan: 0.6 - (sp - 12) * 0.4 });
       // each boss brings its own colour
       if (who && who.type === 'carnotaurus' && sp % 4 === 3) drum(340, 0.08, d, { dur: 0.08, slap: 0.07, pan: 0.3 });
       if (who && who.type === 'king') {
         if (s % 64 === 0) bell(D, 0.06, 6, d, { wet: 0.6 });
-        if (sp === 0 && heat <= 0.5) choir(ch.map(function (n) { return semi(D, n); }), 0.12, spb * 15, d);
+        if (sp === 0 && heat <= 0.5) choir(ch.map(function (n) { return semi(D, n); }), 0.12, spb * 17.5, d);
       }
       if (who && who.type === 'spino') {
         if (sp === 4 || sp === 12) anvil(d, sp === 12 ? 0.3 : -0.3);
@@ -4215,7 +4401,7 @@ const MUSIC = {
       // pad: one sustained chord a bar, sitting behind everything else
       if (sp === 0) chord.forEach(function (iv, i) {
         const f = root * 2 * Math.pow(2, iv / 12);
-        tone(f, f, spb * 7.4, 'triangle', 0.045 + i * 0.006, d, musicBus);
+        voice({ f: f, type: 'triangle', vol: 0.045 + i * 0.006, att: 0.005, hold: spb * 3.5, dur: spb * 8.4, d: d, smooth: true });
       });
 
       // lead: the tune, answered by a second phrase over the back half of the cycle
@@ -4243,7 +4429,7 @@ const MUSIC = {
       // when the floor really is after you, a fifth drones underneath
       if (heat > 0.55 && sp % 4 === 0) {
         const f = root * 0.5 * Math.pow(2, (chord[0] + 7) / 12);
-        tone(f, f, spb * 3.6, 'sawtooth', 0.012 + 0.03 * (heat - 0.55), d, musicBus);
+        voice({ f: f, type: 'sawtooth', vol: 0.012 + 0.03 * (heat - 0.55), att: 0.005, dur: spb * 3.6, d: d, smooth: true });
       }
     }
   },
@@ -4254,7 +4440,93 @@ const MUSIC = {
   }
 };
 
-function trackOk(id) { return typeof id === 'string' && Object.prototype.hasOwnProperty.call(MUSIC, id); }
+// Kept outside MUSIC so Object.keys(MUSIC) and editor track selector stay identical.
+const TITLE_TRACK = {
+  name: 'Apex Stomp',
+  mood: 'A minor driving prehistoric stomp with acoustic drums, upright bass, dobro guitar riff & low brass horn section',
+  bpm: 114, sub: 4, verb: 0.32, echo: 3, fb: 0.22, vol: 0.92,
+  play: function (s, d, heat, spb) {
+    const root = 110;
+    function uBass(f, vol, dur) {
+      const sus = Math.max(dur * 1.18, dur + 0.08);
+      voice({ f: f, type: 'triangle', vol: vol, att: 0.008, hold: dur * 0.3, dur: sus, d: d });
+      voice({ f: f, type: 'sawtooth', vol: vol * 0.28, att: 0.008, hold: dur * 0.25, dur: sus * 0.92, cut: Math.max(320, f * 3.8), cut1: Math.max(120, f * 1.4), cg: sus * 0.55, q: 0.8, d: d });
+    }
+    function bHorn(f, vol, dur, pan, wet, echo) {
+      voice({ f: f, type: 'sawtooth', n: 2, det: 6, vol: vol * 1.18, att: 0.065, hold: Math.max(0.04, dur * 0.62), dur: dur, cut: f * 1.18, cut1: f * 2.45, cg: dur * 0.6, q: 0.85, vib: [4.5, 0.006], pan: pan, wet: wet, echo: echo, d: d, smooth: true });
+    }
+    function dobro(f, vol, dur, slide, pan, wet, echo) {
+      voice({ f: slide ? f * 0.935 : f, f1: slide ? f : 0, gl: 0.07, type: 'sawtooth', vol: vol, att: 0.004, dur: dur, cut: clamp(f * 5.2, 800, 4200), cut1: clamp(f * 1.35, 240, 1100), cg: dur * 0.55, q: 1.5, pan: pan, wet: wet, echo: echo, d: d });
+    }
+    if (s < 32) {
+      if (s === 0 || s === 4 || s === 8 || s === 10) { taiko(s === 0 || s === 8 ? 3 : 2, d); kick(d, 0.65); }
+      if (s === 4 || s === 12) { dobro(semi(root * 2, s === 4 ? -5 : 0), 0.18, 0.55, true, 0.24, 0.28, 0.18); uBass(semi(root * 0.5, 0), 0.30, spb * 3.8); }
+      [[16, 12, 3.6], [20, 15, 2.0], [22, 17, 2.0], [24, 19, 4.4]].forEach(function (n) {
+        if (s !== n[0]) return;
+        bHorn(semi(root, n[1]), 0.175, n[2] * spb + 0.22, -0.18, 0.32, 0.14);
+        bHorn(semi(root, n[1] - 12), 0.145, n[2] * spb + 0.22, 0.18, 0.32, 0.14);
+      });
+      if (s === 16 || s === 24) { taiko(3, d); uBass(semi(root * 0.5, s === 16 ? 0 : 7), 0.30, spb * 3.8); }
+      if (s >= 28) { const k = s - 28; drum([295, 232, 186, 146][k], 0.23, d, { drop: 0.72, dur: 0.18, slap: 0.04, pan: 0.45 - k * 0.3, wet: 0.1 }); snare(d, 0.25 + k * 0.08); }
+      return;
+    }
+    const ls = (s - 32) % 128, bar = ls >> 4, lsp = ls & 15;
+    const prog = [0, -2, -4, -5, 0, 3, 5, -5], c3 = [3, 4, 4, 4, 3, 4, 3, 4];
+    const chRoot = prog[bar], third = c3[bar];
+    if (lsp === 0 || lsp === 6 || lsp === 8 || lsp === 14) kick(d, lsp === 0 || lsp === 8 ? 0.80 : 0.58);
+    if (lsp === 4 || lsp === 12) snare(d, 0.58);
+    if (lsp % 2 === 0) hat(d, lsp % 4 === 0 ? 0.45 : 0.28);
+    if (lsp === 0) taiko(bar % 4 === 0 ? 3 : 2, d);
+    if (bar === 0 && lsp === 0) hiss({ f: 4400, f1: 2200, ft: 'highpass', att: 0.008, vol: 0.042, dur: 1.15, d: d, pan: -0.15, wet: 0.35 });
+    if ((bar === 3 || bar === 7) && lsp >= 12) { const k = lsp - 12; drum([290, 232, 186, 148][k], 0.21, d, { drop: 0.74, dur: 0.17, slap: 0.04, pan: 0.42 - k * 0.28, wet: 0.08 }); }
+    if (bar === 3 || bar === 7) {
+      if (lsp === 0) uBass(semi(root * 0.5, -5), 0.31, spb * 3.8);
+      else if (lsp === 6) uBass(semi(root * 0.5, 2), 0.25, spb * 2.0);
+      else if (lsp === 8) uBass(semi(root * 0.5, -5), 0.29, spb * 3.2);
+      else if (lsp === 12) uBass(semi(root * 0.5, -3), 0.26, spb * 2.0);
+      else if (lsp === 14) uBass(semi(root * 0.5, -1), 0.29, spb * 2.0);
+      [[0, 12, 2.2, false], [3, 16, 1.8, true], [6, 19, 1.8, false], [8, 22, 2.0, true], [10, 19, 2.0, false], [14, 16, 1.8, true]].forEach(function (r) {
+        if (lsp === r[0]) dobro(semi(root, chRoot + r[1]), 0.135, r[2] * spb + 0.08, r[3], 0.28, 0.22, 0.14);
+      });
+    } else {
+      const bm = [0, -1, -1, 3, -1, -1, 5, -1, 7, -1, 6, -1, -1, -1, 5, -1];
+      const bM = [0, -1, -1, 4, -1, -1, 7, -1, 7, -1, 5, -1, -1, -1, 4, -1];
+      const br = (third === 3 ? bm : bM)[lsp];
+      if (br >= 0) uBass(semi(root * 0.5, chRoot + br), 0.30, spb * 2.2);
+      const dRiff = third === 3
+        ? [[0, 12, 2.2, false], [3, 15, 1.8, true], [6, 17, 1.8, false], [8, 18, 1.4, true], [10, 19, 2.2, false], [14, 15, 1.8, true]]
+        : [[0, 12, 2.2, false], [3, 16, 1.8, true], [6, 19, 1.8, false], [8, 21, 1.6, false], [10, 19, 2.0, false], [14, 16, 1.8, true]];
+      dRiff.forEach(function (r) {
+        if (lsp === r[0]) dobro(semi(root, chRoot + r[1]), 0.135, r[2] * spb + 0.08, r[3], 0.28, 0.22, 0.14);
+      });
+    }
+    if (bar < 4) {
+      if (lsp === 0 || lsp === 6 || lsp === 10) {
+        const len = lsp === 0 ? 2.8 : 1.8, acc = lsp === 0 ? 0.145 : 0.115;
+        if (bar === 0 && lsp === 0) {
+          bHorn(semi(root, 0), 0.105, len * spb + 0.22, 0, 0.28, 0.12);
+          bHorn(semi(root, 12), 0.15, len * spb + 0.18, -0.22, 0.26, 0.12);
+          bHorn(semi(root, 15), 0.10, len * spb + 0.18, 0.22, 0.26, 0.12);
+        } else {
+          bHorn(semi(root, chRoot + 12), acc, len * spb + 0.18, -0.22, 0.26, 0.12);
+          bHorn(semi(root, chRoot + 12 + third), acc * 0.72, len * spb + 0.18, 0.22, 0.26, 0.12);
+        }
+      }
+    } else {
+      if (lsp === 0) pad([semi(root, chRoot + 12), semi(root, chRoot + 12 + third), semi(root, chRoot + 19)], 0.18, bar === 7 ? spb * 15.2 : spb * 18.5, d, { att: 0.25, cut: 480, cut1: 880, wet: 0.38 });
+      [[64, 12, 3.2], [68, 15, 2.0], [70, 17, 2.0], [72, 19, 4.4], [78, 17, 2.0], [80, 15, 3.4], [84, 19, 2.0], [86, 22, 2.0], [88, 19, 4.8],
+       [96, 20, 3.2], [100, 19, 2.0], [102, 17, 2.0], [104, 15, 4.4], [110, 17, 2.0], [112, 19, 3.8], [116, 17, 2.0], [118, 14, 2.0], [120, 11, 6.2]].forEach(function (n) {
+        if (ls !== n[0]) return;
+        const f = semi(root, n[1]);
+        bHorn(f, 0.16, n[2] * spb + 0.20, -0.06, 0.30, 0.14);
+        mallet(f * 2, 0.08, d, { dur: 0.44, pan: 0.24, wet: 0.24, echo: 0.12 });
+      });
+    }
+  }
+};
+
+function getTrack(id) { return id === 'title' ? TITLE_TRACK : MUSIC[id]; }
+function trackOk(id) { return typeof id === 'string' && (id === 'title' || Object.prototype.hasOwnProperty.call(MUSIC, id)); }
 
 function kick(delay, vol) {
   tone(132, 38, 0.17, 'sine', 0.52 * vol, delay, musicBus);
@@ -4271,6 +4543,7 @@ function hat(delay, vol) {
 
 /* Which track should be playing: the floor's own in a game, the one being previewed in the editor. */
 function wantedTrack() {
+  if (mode === 'press' || mode === 'title') return 'title';
   if (mode === 'play' && W) {
     if (activeBoss()) return 'boss';                // a boss that has noticed you brings its own theme
     if (W.time < W.bossQuiet) return null;          // and when it falls, a moment's quiet before the floor's comes back
@@ -4298,7 +4571,7 @@ function musicTick() {
   if (!AC || musicMuted()) return;
   const id = wantedTrack();
   if (!trackOk(id)) return;
-  const T = MUSIC[id], now = AC.currentTime;
+  const T = getTrack(id), now = AC.currentTime;
   if (id !== musicTrack) {
     // a new track starts from the top, at its own tempo, after a quick duck under whatever the last one left ringing
     musicTrack = id; step = 0; nextNote = now + 0.25;
@@ -5117,7 +5390,7 @@ function loadLevel(i, retry) {
   P.x = W.spawn.x; P.y = W.spawn.y;
   P.ang = 0; P.hp = P.maxhp = SET.easy ? 130 : 100;
   P.keys = 0; P.atk = null; P.invT = 0; P.pitch = 0; P.lookPitch = 0;
-  P.eye = 0.5; P.swim = 0; P.wasDeep = false; P.view = SET.behind ? 1 : 0;
+  P.eye = 0.5; P.swim = 0; P.wasDeep = false; P.lavaPushX = 0; P.lavaPushY = 0; P.view = SET.behind ? 1 : 0;
   msgs = []; shake = 0; roarFx = 0; hitFx = 0;
   // face the most open direction so you never start nose-to-wall
   let bestA = 0, bestD = -1;
@@ -5163,17 +5436,49 @@ function levelClear() {
   mode = 'clear';
   if (document.pointerLockElement === view) document.exitPointerLock();
   SFX.win();
-  const bonus = W.eggs === W.eggsTotal ? 500 : 0;
-  totalScore += bonus;
+  const allEggsBonus = (W.eggsTotal > 0 && W.eggs >= W.eggsTotal) ? 500 : 0;
+  const dmgDealt = Math.round(W.dmgDealt || 0);
+  const dmgDealtPts = Math.floor(dmgDealt / 2);
+  const interruptPts = (W.interrupts || 0) * 75;
+  const punishPts = (W.punishBites || 0) * 50;
+  const roarStunPts = (W.roarStuns || 0) * 40;
+  const hasBoss = W.things.some(function (t) { return t.kind === 'dino' && t.isBoss; });
+  const parSecs = 48 + (W.dinosTotal * 6) + (hasBoss ? 30 : 0);
+  const timePts = Math.min(450, Math.round(Math.max(0, parSecs - W.time) * 4));
+  const noHitBonus = (W.dmgTaken || 0) <= 0.01 ? 300 : 0;
+  const dmgTaken = Math.round(W.dmgTaken || 0);
+  const dmgTakenPen = dmgTaken * 5;
+  const rawBonus = allEggsBonus + dmgDealtPts + interruptPts + punishPts + roarStunPts + timePts + noHitBonus;
+  const floorBonus = Math.max(0, rawBonus - dmgTakenPen);
+  const floorTotal = (W.eggsPts || 0) + (W.dinosPts || 0) + (W.meatPts || 0) + floorBonus;
+  let possibleDinosPts = 0, possibleDmgPts = 0;
+  W.things.forEach(function (t) {
+    if (t.kind === 'dino') {
+      possibleDinosPts += t.def.pts;
+      possibleDmgPts += Math.floor(Math.round(t.maxhp) / 2);
+    }
+  });
+  const possibleEggsPts = W.eggsTotal * 50 + (W.eggsTotal > 0 ? 500 : 0);
+  const styleTarget = 350 + (W.dinosTotal * 35) + (hasBoss ? 200 : 0);
+  const benchmark = Math.max(800, possibleEggsPts + possibleDinosPts + possibleDmgPts + styleTarget);
+  const rank = (floorTotal * 100 >= benchmark * 96 && dmgTaken <= 25) ? 'S'
+    : floorTotal * 100 >= benchmark * 80 ? 'A'
+    : floorTotal * 100 >= benchmark * 60 ? 'B'
+    : floorTotal * 100 >= benchmark * 38 ? 'C' : 'D';
+  totalScore += floorBonus;
   const last = curLevel >= LEVELS.length - 1;
   overlay(last ? 'You made it out!' : 'Floor cleared',
     last ? 'The Robo-Spinosaurus is scrap metal.' : 'Stairs down. Keep going.',
     '<div class="tally">' +
-    row('Golden eggs', W.eggs + ' / ' + W.eggsTotal) +
+    row('Rank', rank) +
+    row('Golden eggs', W.eggs + ' / ' + W.eggsTotal + (allEggsBonus ? ' (+' + allEggsBonus + ')' : '')) +
     row('Dinos scared off', W.scared + ' / ' + W.dinosTotal) +
-    row('Time', fmtTime(W.time)) +
-    (bonus ? row('Every-egg bonus', '+' + bonus) : '') +
-    row('Score', String(totalScore)) + '</div>',
+    row('Damage dealt', dmgDealt + ' (+' + dmgDealtPts + ')') +
+    row('Damage taken', dmgTaken + (dmgTakenPen ? ' (-' + dmgTakenPen + ')' : ' (No-hit +' + noHitBonus + ')')) +
+    row('Interrupts / Punish / Roar', (W.interrupts || 0) + ' / ' + (W.punishBites || 0) + ' / ' + (W.roarStuns || 0)) +
+    row('Time', fmtTime(W.time) + ' / ' + fmtTime(parSecs) + ' (+' + timePts + ')') +
+    row('Floor Score', String(floorTotal)) +
+    row('Total Score', String(totalScore)) + '</div>',
     playtesting ? [{ label: 'Back to the editor', go: function () { openLevelEditor(curLevel); } },
                    { label: 'Back to the start', ghost: true, go: titleScreen }] :
     last ? [{ label: 'Play again', go: titleScreen }] :
@@ -5262,19 +5567,22 @@ function hurtDino(t, dmg, kind, punish) {
     while (diff > Math.PI) diff -= TAU;
     if (Math.abs(diff) <= Math.PI * 0.65) finalDmg = dmg * 0.65;   // scales all round, softest from behind
   }
+  const actualDmg = Math.min(finalDmg, Math.max(0, t.hp));
   t.hp -= finalDmg;
+  W.dmgDealt = (W.dmgDealt || 0) + actualDmg;
   t.flash = 0.16;
   hitSparks(t, kind === 'bite');
   if (t.state === 'sleep') wake(t);
   if (kind === 'bite') {
     SFX.chomp(punish);
-    if (punish) rumble(0.6, 0.3, 140);
+    if (punish) { W.punishBites = (W.punishBites || 0) + 1; rumble(0.6, 0.3, 140); }
     if (punish && t.hp > 0) tip('punish', 'Caught it mid-swing — double damage!');
   } else SFX.hit();
 
   /* A claw is quick enough to knock a dino off a strike it has already begun. The cooldown
      is what keeps that from becoming a way to hold a whole pack still indefinitely. */
   if (kind === 'claw' && t.hp > 0 && !(t.intCd > 0) && t.state !== 'stun' && dinoTelegraphing(t)) {
+    W.interrupts = (W.interrupts || 0) + 1;
     t.intCd = 1.8;
     t.tell = 0; t.hitDone = true;
     t.pawing = 0; t.crouch = 0; t.coil = 0; t.rearing = 0; t.inhale = 0; t.aim = 0;
@@ -5315,6 +5623,7 @@ function scareOff(t) {
   t.state = 'poof'; t.t = 0; t.spr = 'poof'; t.frame = 0;
   t.scale = Math.min(1.3, t.def.scale) * 1.05; t.vOff = -0.12; t.flash = 0; t.sink = 0;
   W.scared++;
+  W.dinosPts = (W.dinosPts || 0) + t.def.pts;
   totalScore += t.def.pts;
   SFX.scare();
   say(t.type === 'spino' ? 'The Robo-Spinosaurus sputters and shuts down!' : t.def.name + (t.def.swims ? ' swam off!' : ' ran off!'));
@@ -5349,12 +5658,16 @@ function doRoar() {
     moveCircle(t, kx * 0.5, ky * 0.5, 0.3);
     n++;
   }
+  if (n) W.roarStuns = (W.roarStuns || 0) + n;
   say(n ? 'ROAAAR! ' + n + ' dino' + (n > 1 ? 's' : '') + ' frozen stiff' : 'ROAAAR!', true);
 }
 
 function hurtPlayer(dmg) {
   if (P.invT > 0) return;
-  P.hp -= SET.easy ? dmg * 0.6 : dmg;
+  const applied = SET.easy ? dmg * 0.6 : dmg;
+  const actual = Math.min(applied, Math.max(0, P.hp));
+  P.hp -= applied;
+  if (W) W.dmgTaken = (W.dmgTaken || 0) + actual;
   P.invT = 0.75;
   hitFx = 1; shake = Math.max(shake, 8);
   SFX.hurt(); rumble(0.35, 0.75, 250);
@@ -6161,6 +6474,21 @@ function update(dt) {
   const mx = (P.dirX * fwd + P.planeX / FOV * strafe) * speed * dt;
   const my = (P.dirY * fwd + P.planeY / FOV * strafe) * speed * dt;
   if (mx || my) moveCircle(P, mx, my, 0.26);
+  if (Math.abs(P.lavaPushX) > 0.01 || Math.abs(P.lavaPushY) > 0.01) {
+    moveCircle(P, P.lavaPushX * dt, P.lavaPushY * dt, 0.26);
+    const decay = Math.exp(-dt * 14);
+    P.lavaPushX *= decay; P.lavaPushY *= decay;
+    if (Math.hypot(P.lavaPushX, P.lavaPushY) < 0.02) { P.lavaPushX = 0; P.lavaPushY = 0; }
+  }
+  if (mode === 'play' && P.invT <= 0) {
+    const lnorm = lavaTouchNormal(P.x, P.y, 0.285);
+    if (lnorm) {
+      hurtPlayer(10);
+      P.lavaPushX = lnorm[0] * 2.0;
+      P.lavaPushY = lnorm[1] * 2.0;
+      tip('lava_wall', 'Searing lava wall!');
+    }
+  }
   P.moving = Math.min(1, Math.hypot(fwd, strafe));
 
   // going in and coming out of the deep
@@ -6235,6 +6563,10 @@ function update(dt) {
       if (Math.hypot(t.x - P.x, t.y - P.y) < 0.7) levelClear();
       continue;
     }
+    if (t.kind === 'tree') {
+      t.frame = Math.floor(W.time * 1.45 + (t.bob || 0)) % 2;
+      continue;
+    }
     if (t.spr === 'torch' || t.spr === 'exit') t.frame = (W.time * 6 | 0) % 2;
   }
   separate();
@@ -6273,11 +6605,11 @@ function pickup(t) {
   t.alive = false;
   pickupSparkle(t);
   if (t.type === 'egg') {
-    W.eggs++; P.eggs++; totalScore += 50; SFX.pick();
+    W.eggs++; P.eggs++; W.eggsPts = (W.eggsPts || 0) + 50; totalScore += 50; SFX.pick();
     if (W.eggs === W.eggsTotal) { say('Every egg on this floor. Nice.', true); SFX.big(); }
     checkGoal();
   } else if (t.type === 'meat') {
-    if (P.hp >= P.maxhp) { totalScore += 30; say('+30 (already stuffed)'); }
+    if (P.hp >= P.maxhp) { W.meatPts = (W.meatPts || 0) + 30; totalScore += 30; say('+30 (already stuffed)'); }
     else { P.hp = Math.min(P.maxhp, P.hp + 28); healFx = 1; say('Snack! Feeling better.'); }
     SFX.pick();
   } else if (t.type === 'key') {
