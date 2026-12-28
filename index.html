@@ -777,6 +777,8 @@ function notifyFrameFullscreen() {
 }
 
 // The game posts this when its level editor opens/closes or toggles/queries fullscreen.
+let frameAudioRunning = false;
+
 window.addEventListener('message', function (e) {
   const d = e.data;
   if (!d) return;
@@ -790,8 +792,21 @@ window.addEventListener('message', function (e) {
     requestBrowserFullscreen();
   } else if (d.rexRumble === 'queryFullscreen') {
     notifyFrameFullscreen();
+  } else if (d.rexRumble === 'audioRunning') {
+    frameAudioRunning = true;
   }
 });
+
+function unlockFrameAudio() {
+  if (frameAudioRunning) return;
+  const frame = document.getElementById('gameFrame');
+  if (frame && frame.contentWindow) {
+    try { frame.contentWindow.postMessage({ rexRumble: 'unlockAudio' }, '*'); } catch (err) {}
+  }
+}
+for (const evName of ['pointerdown', 'keydown', 'touchstart']) {
+  window.addEventListener(evName, unlockFrameAudio, { capture: true, passive: true });
+}
 
 function requestBrowserFullscreen() {
   const container = document.getElementById('gameContainer');

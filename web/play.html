@@ -607,11 +607,21 @@ body.touch.playing #topTouch { display: flex; }
     }
   }
 
+  function notifyAudioRunning() {
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    if (window.parent && window.parent !== window) {
+      try { window.parent.postMessage({ rexRumble: 'audioRunning' }, '*'); } catch (_) {}
+    }
+  }
+
   function initAudio() {
     if (!wasm) return;
     if (audioCtx) {
-      if (audioCtx.state === 'suspended') {
+      if (audioCtx.state === 'suspended' && !document.hidden) {
         audioCtx.resume().catch(() => {});
+      } else if (audioCtx.state === 'running') {
+        pumpAudioChunks(4096);
+        notifyAudioRunning();
       }
       return;
     }
@@ -629,8 +639,16 @@ body.touch.playing #topTouch { display: flex; }
         return;
       }
     }
-    if (audioCtx.state === 'suspended') {
+    audioCtx.addEventListener('statechange', () => {
+      if (audioCtx && audioCtx.state === 'running') {
+        pumpAudioChunks(4096);
+        notifyAudioRunning();
+      }
+    });
+    if (audioCtx.state === 'suspended' && !document.hidden) {
       audioCtx.resume().catch(() => {});
+    } else if (audioCtx.state === 'running') {
+      notifyAudioRunning();
     }
 
     if (audioCtx.audioWorklet && audioCtx.audioWorklet.addModule) {
@@ -1039,8 +1057,13 @@ body.touch.playing #topTouch { display: flex; }
     if (e.data && e.data.rexRumble === 'fullscreenState') {
       parentFullscreen = !!e.data.active;
       syncFullscreen();
+    } else if (e.data && e.data.rexRumble === 'unlockAudio') {
+      initAudio();
     }
   });
+  for (const evName of ['pointerdown', 'keydown', 'touchstart']) {
+    window.addEventListener(evName, () => initAudio(), { capture: true, passive: true });
+  }
   window.addEventListener('resize', resizeCanvas);
   window.addEventListener('orientationchange', () => {
     setTimeout(resizeCanvas, 100);
@@ -1090,6 +1113,7 @@ body.touch.playing #topTouch { display: flex; }
 
       const flags = wasm.rex_tick(0);
       handleFlags(flags);
+      initAudio();
       resizeCanvas();
       blitFrame();
       loadingEl.classList.add('hidden');

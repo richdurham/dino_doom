@@ -454,6 +454,90 @@ impl Canvas {
         }
     }
 
+    /// Blits an icon filled bottom-up by `fill` (0.0..=1.0) over the icon's tight opaque vertical bounds.
+    /// Rows below the fill line render at full alpha (with a subtle bright crest on the fill line for partial fills);
+    /// rows above render dimmed at `empty_alpha`. Single-pass so semi-transparent edges never double-blend.
+    pub fn blit_icon_meter(
+        &mut self,
+        icon: &IconImage,
+        dx: i32,
+        dy: i32,
+        dw: usize,
+        dh: usize,
+        fill: f32,
+        empty_alpha: f32,
+    ) {
+        if dw == 0 || dh == 0 || icon.w == 0 || icon.h == 0 {
+            return;
+        }
+        let mut min_y = dh;
+        let mut max_y = 0usize;
+        let mut found = false;
+        for y in 0..dh {
+            let sy = (y * icon.h / dh).min(icon.h - 1);
+            let row = sy * icon.w;
+            if (0..icon.w).any(|sx| (icon.px[row + sx] >> 24) & 0xff > 0) {
+                if !found {
+                    min_y = y;
+                    found = true;
+                }
+                max_y = y;
+            }
+        }
+        if !found {
+            return;
+        }
+        let span = max_y - min_y + 1;
+        let f = fill.clamp(0.0, 1.0);
+        let filled_rows = if f <= 0.005 {
+            0
+        } else if f >= 0.995 {
+            span
+        } else {
+            ((span as f32) * f)
+                .ceil()
+                .clamp(1.0, (span.saturating_sub(1)).max(1) as f32) as usize
+        };
+        let fill_top_y = if filled_rows == 0 {
+            dh
+        } else {
+            (max_y + 1).saturating_sub(filled_rows).max(min_y)
+        };
+        let partial = filled_rows > 0 && filled_rows < span;
+        let crest = rgba(0xff, 0xfa, 0xd4, 255);
+
+        for y in 0..dh {
+            let sy = (y * icon.h / dh).min(icon.h - 1);
+            let py = dy + y as i32;
+            if py < 0 || py >= self.h as i32 {
+                continue;
+            }
+            let lit = y >= fill_top_y;
+            let on_crest = partial && y == fill_top_y;
+            let alpha_mul = if lit { 1.0 } else { empty_alpha };
+            for x in 0..dw {
+                let sx = (x * icon.w / dw).min(icon.w - 1);
+                let px = dx + x as i32;
+                if px < 0 || px >= self.w as i32 {
+                    continue;
+                }
+                let src = icon.px[sy * icon.w + sx];
+                let sa = (src >> 24) & 0xff;
+                if sa > 0 {
+                    let i = py as usize * self.w + px as usize;
+                    let mut out = blend_u32(self.buf[i], src, alpha_mul);
+                    if on_crest && sa > 128 {
+                        let luma = (src & 0xff) + ((src >> 8) & 0xff) + ((src >> 16) & 0xff);
+                        if luma > 120 {
+                            out = blend_u32(out, crest, 0.45);
+                        }
+                    }
+                    self.buf[i] = out;
+                }
+            }
+        }
+    }
+
     pub fn fill_pixel_panel(
         &mut self,
         x: i32,
@@ -814,5 +898,46 @@ impl Canvas {
             }
         }
         let _ = PI;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{rgba, Canvas};
+    use crate::assets::IconImage;
+
+    fn solid_icon(w: usize, h: usize, col: u32) -> IconImage {
+        IconImage {
+            w,
+            h,
+            px: vec![col; w * h],
+        }
+    }
+
+    fn red(px: u32) -> u32 {
+        px & 0xff
+    }
+
+    #[test]
+    fn blit_icon_meter_fills_bottom_up() {
+        let icon = solid_icon(8, 10, rgba(200, 200, 200, 255));
+
+        let mut c_empty = Canvas::new(10, 12);
+        c_empty.blit_icon_meter(&icon, 1, 1, 8, 10, 0.0, 0.25);
+        assert!(red(c_empty.buf[1 * 10 + 4]) < 80);
+        assert!(red(c_empty.buf[10 * 10 + 4]) < 80);
+
+        let mut c_full = Canvas::new(10, 12);
+        c_full.blit_icon_meter(&icon, 1, 1, 8, 10, 1.0, 0.25);
+        assert!(red(c_full.buf[1 * 10 + 4]) > 180);
+        assert!(red(c_full.buf[10 * 10 + 4]) > 180);
+
+        let mut c_half = Canvas::new(10, 12);
+        c_half.blit_icon_meter(&icon, 1, 1, 8, 10, 0.5, 0.25);
+        let top = red(c_half.buf[2 * 10 + 4]);
+        let bot = red(c_half.buf[10 * 10 + 4]);
+        assert!(top < 80, "expected dimmed top row, got {top}");
+        assert!(bot > 180, "expected lit bottom row, got {bot}");
+        assert!(bot > top);
     }
 }

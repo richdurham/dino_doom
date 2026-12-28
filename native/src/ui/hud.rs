@@ -366,21 +366,13 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
             (20, vy + 142)
         };
         for i in 0..gs.player.max_roars {
-            let a = if i < gs.player.roars { 1.0 } else { 0.24 };
-            c.blit_icon(star, sx0 + i * 30, sy0, 28, 28, a);
-        }
-        // Combat-charged roar meter progress bar beneath the next empty star segment.
-        if gs.player.roars < gs.player.max_roars && gs.player.roar_meter > 0.01 {
-            let bx = sx0 + gs.player.roars * 30;
-            let by = sy0 + 29;
-            let bw = 28i32;
-            let bh = 5i32;
-            c.fill_rect(bx - 1, by - 1, bw + 2, bh + 2, INK);
-            c.fill_rect(bx, by, bw, bh, rgba(0x16, 0x26, 0x1e, 220));
-            let fw = ((bw as f32) * gs.player.roar_meter.clamp(0.0, 1.0)).round() as i32;
-            if fw > 0 {
-                c.fill_rect(bx, by, fw, bh, rgba(0xff, 0xd2, 0x3f, 255));
-                c.fill_rect(bx, by, fw, 2, rgba(0xff, 0xf5, 0xb8, 255));
+            let sx = sx0 + i * 30;
+            if i < gs.player.roars {
+                c.blit_icon(star, sx, sy0, 28, 28, 1.0);
+            } else if i == gs.player.roars && gs.player.roar_meter > 0.01 {
+                c.blit_icon_meter(star, sx, sy0, 28, 28, gs.player.roar_meter, 0.24);
+            } else {
+                c.blit_icon(star, sx, sy0, 28, 28, 0.24);
             }
         }
     }
