@@ -88,6 +88,7 @@ body.touch.playing #touchzone { display: block; }
   gap: 8px 10px;
   align-items: end;
   justify-items: end;
+  opacity: 0.88;
 }
 body.touch.playing #pad { display: grid; }
 .tbtn {
@@ -324,7 +325,8 @@ body.touch.playing #topTouch { display: flex; }
   const decoder = new TextDecoder();
 
   let wasm = null;
-  let imgData = ctx.createImageData(UW, UH);
+  let frameW = UW;
+  let imgData = ctx.createImageData(frameW, UH);
   let lastFrameBuf = null;
   let textInputActive = false;
   let wantsLock = false;
@@ -351,9 +353,23 @@ body.touch.playing #topTouch { display: flex; }
     const aw = Math.min(wrapEl.clientWidth || window.innerWidth, window.innerWidth);
     const ah = Math.min(wrapEl.clientHeight || window.innerHeight, window.innerHeight);
     if (aw <= 0 || ah <= 0) return;
-    const scale = Math.min(aw / 16, ah / 9);
-    const cw = Math.max(160, Math.floor(scale * 16));
-    const ch = Math.max(90, Math.floor(scale * 9));
+    const aspect = aw / ah;
+    let rw = 480;
+    if (aspect > 16 / 9) {
+      rw = clamp(Math.round(270 * aspect), 480, 768) & ~1;
+    }
+    const nextFrameW = wasm && wasm.rex_set_render_width
+      ? wasm.rex_set_render_width(rw)
+      : rw * 2;
+    if (nextFrameW !== frameW || canvas.width !== nextFrameW || canvas.height !== UH) {
+      frameW = nextFrameW;
+      canvas.width = frameW;
+      canvas.height = UH;
+      imgData = ctx.createImageData(frameW, UH);
+    }
+    const scale = Math.min(aw / frameW, ah / UH);
+    const cw = Math.max(160, Math.floor(frameW * scale));
+    const ch = Math.max(90, Math.floor(UH * scale));
     canvas.style.width = cw + 'px';
     canvas.style.height = ch + 'px';
     if (joy.active) stickPlace();
@@ -377,6 +393,7 @@ body.touch.playing #topTouch { display: flex; }
   }
 
   function setTouchMode(on) {
+    if (wasm && wasm.rex_set_touch_mode) wasm.rex_set_touch_mode(on ? 1 : 0);
     if (touchMode === on) return;
     touchMode = on;
     document.body.classList.toggle('touch', on);
@@ -467,7 +484,7 @@ body.touch.playing #topTouch { display: flex; }
   function toUiCoords(clientX, clientY) {
     const r = canvas.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return [0, 0];
-    const ux = Math.floor(((clientX - r.left) / r.width) * UW);
+    const ux = Math.floor(((clientX - r.left) / r.width) * frameW);
     const uy = Math.floor(((clientY - r.top) / r.height) * UH);
     return [ux, uy];
   }
@@ -751,10 +768,16 @@ body.touch.playing #topTouch { display: flex; }
   function blitFrame() {
     const ptr = wasm.rex_frame_ptr();
     const len = wasm.rex_frame_len();
-    if (!ptr || len !== UW * UH * 4) return;
-    if (lastFrameBuf !== wasm.memory.buffer || imgData.data.length !== len) {
+    const w = wasm.rex_frame_w ? wasm.rex_frame_w() : frameW;
+    if (!ptr || len !== w * UH * 4) return;
+    if (w !== frameW || canvas.width !== w) {
+      frameW = w;
+      canvas.width = w;
+      imgData = ctx.createImageData(w, UH);
       lastFrameBuf = wasm.memory.buffer;
-      imgData = ctx.createImageData(UW, UH);
+    } else if (lastFrameBuf !== wasm.memory.buffer || imgData.data.length !== len) {
+      lastFrameBuf = wasm.memory.buffer;
+      imgData = ctx.createImageData(w, UH);
     }
     imgData.data.set(new Uint8Array(wasm.memory.buffer, ptr, len));
     ctx.putImageData(imgData, 0, 0);
@@ -978,6 +1001,8 @@ body.touch.playing #topTouch { display: flex; }
       if (!wasm.rex_init()) {
         throw new Error('rex_init() returned 0');
       }
+      if (wasm.rex_set_touch_mode) wasm.rex_set_touch_mode(touchMode ? 1 : 0);
+      resizeCanvas();
       try {
         const savedSet = localStorage.getItem(SETTINGS_KEY);
         if (savedSet) withString(savedSet, (p, n) => wasm.rex_load_settings(p, n));

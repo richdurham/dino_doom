@@ -2,11 +2,11 @@ use std::collections::HashSet;
 
 use crate::assets::{decode_roar_mp3, load_fredoka_font, ArtBank};
 use crate::audio::AudioEngine;
-use crate::constants::{PAD_LOOK_DEAD, PAD_MOVE_DEAD, RH, RW, SENS};
+use crate::constants::{rgba, MAX_RW, PAD_LOOK_DEAD, PAD_MOVE_DEAD, RH, RW, SENS};
 use crate::events::{AudioEvent, SfxKind};
 use crate::levels::load_factory_levels;
 use crate::math::clamp;
-use crate::render::{camera, render_world, TitleShowcase};
+use crate::render::{camera, render_world_sized, TitleShowcase};
 use crate::storage::{
     custom_levels_to_json, load_custom_levels_from_str, take_levels_dirty, take_settings_dirty,
     BindAction, Settings,
@@ -14,7 +14,7 @@ use crate::storage::{
 use crate::ui::editor::{draw_editor, EditorAction, EditorConfirm, EditorFocus, EditorState};
 use crate::ui::hud::draw_hud;
 use crate::ui::menus::{draw_menu, spatial_menu_move, MenuState, UiAction};
-use crate::ui::{Canvas, FontCache, Rect, UH, UW};
+use crate::ui::{blend_u32, Canvas, FontCache, Rect, UH, UW};
 use crate::world::{AttackKind, GameMode, GameState};
 
 pub const FLAG_WANT_LOCK: u32 = 1 << 0;
@@ -139,9 +139,11 @@ pub struct WebApp {
     fonts: FontCache,
     audio: AudioEngine,
     pub gs: GameState,
+    rw: usize,
     world_buf: Vec<u32>,
-    zbuf: [f32; RW],
+    zbuf: Vec<f32>,
     pub ui_cv: Canvas,
+    menu_cv: Canvas,
     frozen_bg: Vec<u32>,
     title_bg: TitleShowcase,
     pub ms: MenuState,
@@ -199,9 +201,11 @@ impl WebApp {
             audio,
             last_mode: gs.mode,
             gs,
+            rw: RW,
             world_buf: vec![0u32; RW * RH],
-            zbuf: [0.0f32; RW],
+            zbuf: vec![0.0f32; RW],
             ui_cv: Canvas::new(UW, UH),
+            menu_cv: Canvas::new(UW, UH),
             frozen_bg: vec![0u32; UW * UH],
             title_bg,
             ms: MenuState::default(),
@@ -254,6 +258,28 @@ impl WebApp {
             self.gs.set.fullscreen = is_fs;
             self.gs.save_set();
         }
+    }
+
+    pub fn set_touch_mode(&mut self, on: bool) {
+        self.gs.touch_on = on;
+    }
+
+    pub fn set_render_width(&mut self, new_rw: usize) -> usize {
+        let rw = (new_rw.clamp(RW, MAX_RW)) & !1;
+        if rw != self.rw {
+            self.rw = rw;
+            let uw = rw * 2;
+            self.world_buf.resize(rw * RH, 0);
+            self.zbuf.resize(rw, 0.0);
+            self.ui_cv.resize(uw, UH);
+            self.frozen_bg.resize(uw * UH, 0);
+            self.frozen = false;
+        }
+        self.ui_cv.w
+    }
+
+    fn menu_offset_x(&self) -> i32 {
+        (self.ui_cv.w as i32 - UW as i32) / 2
     }
 
     pub fn wants_lock(&self) -> bool {
@@ -738,6 +764,7 @@ impl WebApp {
     }
 
     pub fn on_mouse_move(&mut self, ux: i32, uy: i32, dx: f32, dy: f32, locked: bool) {
+        let mux = ux - self.menu_offset_x();
         if self.gs.mode == GameMode::Play {
             if locked {
                 self.gs.pad_on = false;
@@ -745,7 +772,7 @@ impl WebApp {
                 self.gs.input.look_dy += clamp(dy, -150.0, 150.0);
             }
         } else if self.gs.mode == GameMode::Editor {
-            self.ed.hover = self.ed.cell_from_point(ux, uy);
+            self.ed.hover = self.ed.cell_from_point(mux, uy);
             if self.ed.drawing {
                 if let Some((gx, gy)) = self.ed.hover {
                     let ch = if self.ed.erase { '.' } else { self.ed.active_char };
@@ -763,14 +790,14 @@ impl WebApp {
                     if let Some(w) = self.ms.widgets.get(idx).cloned() {
                         if w.is_slider {
                             self.ms.focus = idx;
-                            self.apply_slider_at(&w, ux);
+                            self.apply_slider_at(&w, mux);
                         }
                     }
                     return;
                 }
             }
             for (i, w) in self.ms.widgets.iter().enumerate() {
-                if w.rect.contains(ux, uy) {
+                if w.rect.contains(mux, uy) {
                     self.ms.focus = i;
                     break;
                 }
@@ -788,6 +815,7 @@ impl WebApp {
         }
 
         self.gs.pad_on = false;
+        let mux = ux - self.menu_offset_x();
         let dismiss_blocked =
             matches!(self.gs.mode, GameMode::Clear | GameMode::Dead) && self.gs.clear_wait > 0.0;
 
@@ -797,8 +825,10 @@ impl WebApp {
                 2 => crate::combat::attack(&mut self.gs, AttackKind::Bite),
                 _ => {}
             }
+        } else if self.gs.mode == GameMode::Press && btn == 0 {
+            self.apply_menu_action(UiAction::PressStart);
         } else if self.gs.mode == GameMode::Editor {
-            if let Some((gx, gy)) = self.ed.cell_from_point(ux, uy) {
+            if let Some((gx, gy)) = self.ed.cell_from_point(mux, uy) {
                 if self.ed.confirm == EditorConfirm::None {
                     self.ed.focus = EditorFocus::Grid;
                     self.ed.cursor = (gx, gy);
@@ -814,10 +844,10 @@ impl WebApp {
                     .ed
                     .hitboxes
                     .iter()
-                    .find(|h| h.rect.contains(ux, uy))
+                    .find(|h| h.rect.contains(mux, uy))
                     .cloned();
                 if let Some(hb) = hit {
-                    self.run_editor_action(hb.action, Some((ux, hb.rect)), false);
+                    self.run_editor_action(hb.action, Some((mux, hb.rect)), false);
                 }
             }
         } else if btn == 0 && !dismiss_blocked {
@@ -829,14 +859,14 @@ impl WebApp {
                     .widgets
                     .iter()
                     .enumerate()
-                    .find(|(_, w)| w.rect.contains(ux, uy))
+                    .find(|(_, w)| w.rect.contains(mux, uy))
                     .map(|(i, w)| (i, w.clone()));
                 if let Some((i, w)) = hit {
                     self.ms.focus = i;
                     if w.is_slider {
                         self.ms.rebinding = None;
                         self.dragging_slider = Some(i);
-                        self.apply_slider_at(&w, ux);
+                        self.apply_slider_at(&w, mux);
                     } else {
                         if !matches!(w.action, UiAction::StartRebind(_)) {
                             self.ms.rebinding = None;
@@ -1360,16 +1390,16 @@ impl WebApp {
         if self.gs.mode == GameMode::Play || still {
             if let Some(ref w) = self.gs.world {
                 let cam = camera(&self.gs.player, w, self.gs.roar_fx);
-                render_world(
+                render_world_sized(
                     w,
                     &self.gs.player,
                     &cam,
                     &self.art,
-                    (&mut self.world_buf[..]).try_into().unwrap(),
+                    &mut self.world_buf,
                     &mut self.zbuf,
+                    self.rw,
                 );
-                self.ui_cv
-                    .blit_world_2x((&self.world_buf[..]).try_into().unwrap());
+                self.ui_cv.blit_world_2x_sized(&self.world_buf, self.rw);
                 draw_hud(&mut self.ui_cv, &mut self.fonts, &self.art, &self.gs);
                 if still {
                     self.frozen_bg.copy_from_slice(&self.ui_cv.buf);
@@ -1379,7 +1409,19 @@ impl WebApp {
         }
 
         if self.gs.mode == GameMode::Editor {
-            draw_editor(&mut self.ui_cv, &mut self.fonts, &self.gs, &mut self.ed);
+            if self.ui_cv.w == UW {
+                draw_editor(&mut self.ui_cv, &mut self.fonts, &self.gs, &mut self.ed);
+            } else {
+                self.ui_cv.clear(rgba(0x09, 0x14, 0x0f, 255));
+                draw_editor(&mut self.menu_cv, &mut self.fonts, &self.gs, &mut self.ed);
+                let ox = (self.ui_cv.w - UW) / 2;
+                let uw = self.ui_cv.w;
+                for y in 0..UH {
+                    let s = &self.menu_cv.buf[y * UW..(y + 1) * UW];
+                    let d = &mut self.ui_cv.buf[y * uw + ox..y * uw + ox + UW];
+                    d.copy_from_slice(s);
+                }
+            }
         } else if self.gs.mode != GameMode::Play {
             if matches!(self.gs.mode, GameMode::Paused | GameMode::Clear | GameMode::Dead)
                 && self.frozen
@@ -1395,15 +1437,43 @@ impl WebApp {
                     | GameMode::ConfirmNew
             ) {
                 self.title_bg.update(dt);
-                self.title_bg.render(
-                    &self.art,
-                    (&mut self.world_buf[..]).try_into().unwrap(),
-                    &mut self.zbuf,
-                );
-                self.ui_cv
-                    .blit_world_2x((&self.world_buf[..]).try_into().unwrap());
+                self.title_bg
+                    .render_sized(&self.art, &mut self.world_buf, &mut self.zbuf, self.rw);
+                self.ui_cv.blit_world_2x_sized(&self.world_buf, self.rw);
             }
-            draw_menu(&mut self.ui_cv, &mut self.fonts, &self.gs, &mut self.ms);
+            if self.ui_cv.w == UW {
+                draw_menu(&mut self.ui_cv, &mut self.fonts, &self.gs, &mut self.ms);
+            } else {
+                let ox = (self.ui_cv.w - UW) / 2;
+                let uw = self.ui_cv.w;
+                // Copy center strip into menu_cv before tinting wings so the center isn't double-tinted.
+                for y in 0..UH {
+                    let s = &self.ui_cv.buf[y * uw + ox..y * uw + ox + UW];
+                    let d = &mut self.menu_cv.buf[y * UW..(y + 1) * UW];
+                    d.copy_from_slice(s);
+                }
+                let wing_tint = match self.gs.mode {
+                    GameMode::Press => rgba(10, 24, 18, 64),
+                    GameMode::Title => rgba(10, 24, 18, 148),
+                    GameMode::Settings | GameMode::Controls | GameMode::Credits => rgba(13, 31, 24, 210),
+                    _ => rgba(10, 24, 18, 188),
+                };
+                for y in 0..UH {
+                    let row = &mut self.ui_cv.buf[y * uw..(y + 1) * uw];
+                    for px in &mut row[..ox] {
+                        *px = blend_u32(*px, wing_tint, 1.0);
+                    }
+                    for px in &mut row[ox + UW..] {
+                        *px = blend_u32(*px, wing_tint, 1.0);
+                    }
+                }
+                draw_menu(&mut self.menu_cv, &mut self.fonts, &self.gs, &mut self.ms);
+                for y in 0..UH {
+                    let s = &self.menu_cv.buf[y * UW..(y + 1) * UW];
+                    let d = &mut self.ui_cv.buf[y * uw + ox..y * uw + ox + UW];
+                    d.copy_from_slice(s);
+                }
+            }
         }
 
         if take_settings_dirty() {
@@ -1639,6 +1709,36 @@ mod wasm_api {
                 app.set_fullscreen_state(is_fs != 0);
             }
         });
+    }
+
+    #[no_mangle]
+    pub extern "C" fn rex_set_touch_mode(on: u32) {
+        APP.with(|cell| {
+            if let Some(app) = cell.borrow_mut().as_mut() {
+                app.set_touch_mode(on != 0);
+            }
+        });
+    }
+
+    #[no_mangle]
+    pub extern "C" fn rex_set_render_width(rw: usize) -> usize {
+        APP.with(|cell| {
+            if let Some(app) = cell.borrow_mut().as_mut() {
+                app.set_render_width(rw)
+            } else {
+                crate::ui::UW
+            }
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn rex_frame_w() -> usize {
+        APP.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map(|a| a.ui_cv.w)
+                .unwrap_or(crate::ui::UW)
+        })
     }
 
     #[no_mangle]
@@ -1904,5 +2004,36 @@ mod tests {
         assert_eq!(app.touch_strafe, 0.0);
         app.on_touch_action(3);
         assert_eq!(app.gs.mode, GameMode::Play);
+    }
+
+    #[test]
+    fn webapp_ultrawide_renders_and_translates_menu_clicks() {
+        let _guard = DIRTY_TEST_LOCK.lock().unwrap();
+        let mut app = WebApp::new().expect("WebApp init");
+        app.gs.persist_saves = false;
+        let uw = app.set_render_width(640);
+        assert_eq!(uw, 1280);
+        assert_eq!(app.ui_cv.w, 1280);
+        assert_eq!(app.ui_cv.h, UH);
+
+        // Press screen fills full ultrawide width and accepts click anywhere
+        let _ = app.tick(1.0 / 60.0);
+        assert!(app.ui_cv.buf[270 * 1280 + 10] != 0xff00_0000);
+        assert!(app.ui_cv.buf[270 * 1280 + 1270] != 0xff00_0000);
+        app.on_mouse_button(0, true, 40, 100);
+        app.on_mouse_button(0, false, 40, 100);
+        assert_eq!(app.gs.mode, GameMode::Title);
+
+        // Title click translates by menu_offset_x = 160 so clicking Start stomping enters Play
+        let _ = app.tick(1.0 / 60.0);
+        let first_rect = app.ms.widgets[0].rect;
+        let click_x = first_rect.x + first_rect.w / 2 + 160;
+        let click_y = first_rect.y + first_rect.h / 2;
+        app.on_mouse_button(0, true, click_x, click_y);
+        app.on_mouse_button(0, false, click_x, click_y);
+        assert_eq!(app.gs.mode, GameMode::Play);
+        let _ = app.tick(1.0 / 60.0);
+        assert!(app.ui_cv.buf[400 * 1280 + 5] != 0xff07_0f0b);
+        assert!(app.ui_cv.buf[400 * 1280 + 1275] != 0xff07_0f0b);
     }
 }

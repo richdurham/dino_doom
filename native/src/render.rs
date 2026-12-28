@@ -3,8 +3,8 @@ use std::sync::OnceLock;
 
 use crate::assets::{ArtBank, Texture};
 use crate::constants::{
-    rgba, DinoType, BEHIND_BACK, BEHIND_EYE, BEHIND_SWIM_EYE, BEHIND_TILT, FOV, MH, MW, REX_BITE,
-    REX_CLAW, REX_HURT, REX_ROAR, REX_SCALE, REX_SNAP, REX_SWIM_SINK, RH, RW, SHADES,
+    rgba, DinoType, BEHIND_BACK, BEHIND_EYE, BEHIND_SWIM_EYE, BEHIND_TILT, FOV, MAX_RW, MH, MW,
+    REX_BITE, REX_CLAW, REX_HURT, REX_ROAR, REX_SCALE, REX_SNAP, REX_SWIM_SINK, RH, RW, SHADES,
 };
 use crate::levels::LevelDef;
 use crate::math::{clamp, lerp, Rng};
@@ -80,7 +80,7 @@ fn blend_over_half(dst: u32, src: u32) -> u32 {
 }
 
 #[inline]
-fn blend_rgb_alpha(buf: &mut [u32; RW * RH], zbuf: &[f32; RW], gx: i32, gy: i32, col: u32, alpha: f32, swipe_z: f32) {
+fn blend_rgb_alpha(buf: &mut [u32], zbuf: &[f32], rw: usize, gx: i32, gy: i32, col: u32, alpha: f32, swipe_z: f32) {
     let a = (alpha.clamp(0.0, 1.0) * 255.0) as u32;
     if a < 5 {
         return;
@@ -94,14 +94,14 @@ fn blend_rgb_alpha(buf: &mut [u32; RW * RH], zbuf: &[f32; RW], gx: i32, gy: i32,
         }
         for dx in 0..2 {
             let px = px0 + dx;
-            if px < 0 || px >= RW as i32 {
+            if px < 0 || px >= rw as i32 {
                 continue;
             }
             let x = px as usize;
             if zbuf[x] < swipe_z {
                 continue;
             }
-            let o = py as usize * RW + x;
+            let o = py as usize * rw + x;
             buf[o] = blend_over_alpha(buf[o], col, a);
         }
     }
@@ -109,8 +109,9 @@ fn blend_rgb_alpha(buf: &mut [u32; RW * RH], zbuf: &[f32; RW], gx: i32, gy: i32,
 
 /// Chunky 16-bit claw swipe arc drawn in world space BEFORE Rex's sprite so it never paints over the avatar.
 fn draw_third_person_swipe(
-    buf: &mut [u32; RW * RH],
-    zbuf: &[f32; RW],
+    buf: &mut [u32],
+    zbuf: &[f32],
+    rw: usize,
     swing: f32,
     rex_cy: f32,
     swipe_z: f32,
@@ -119,10 +120,10 @@ fn draw_third_person_swipe(
         return;
     }
     let alpha = ((swing - 0.18) * 1.15).clamp(0.0, 1.0);
-    // Work on the 240x135 half-res grid (2x2 blocks in 480x270 = 4x4 at 960x540 HUD scale).
+    // Work on the half-res grid (2x2 blocks in rw x 270 = 4x4 at HUD scale).
     // Positioned slightly above Rex's head & centered ahead of his swinging claws so it reads
     // as a bold sweeping slash arc without hugging his crown like a halo.
-    let cx = (RW as f32 * 0.5) * 0.5 + 3.0;
+    let cx = (rw as f32 * 0.5) * 0.5 + 3.0;
     let cy = (rex_cy + 8.0) * 0.5;
     let a0 = -2.42 + swing * 0.46;
     let a1 = -1.32 + swing * 0.46;
@@ -139,11 +140,176 @@ fn draw_third_person_swipe(
             let gx = (cx + a.cos() * (r * 1.18)).round() as i32;
             let gy = (cy + a.sin() * (r * 0.92)).round() as i32;
             let thick = if t > 0.16 && t < 0.84 { 1 } else { 0 };
-            blend_rgb_alpha(buf, zbuf, gx, gy + 1 + thick, ink_col, alpha * 0.72, swipe_z);
-            blend_rgb_alpha(buf, zbuf, gx, gy - thick, gold, alpha * 0.92, swipe_z);
-            blend_rgb_alpha(buf, zbuf, gx, gy, cream, alpha, swipe_z);
+            blend_rgb_alpha(buf, zbuf, rw, gx, gy + 1 + thick, ink_col, alpha * 0.72, swipe_z);
+            blend_rgb_alpha(buf, zbuf, rw, gx, gy - thick, gold, alpha * 0.92, swipe_z);
+            blend_rgb_alpha(buf, zbuf, rw, gx, gy, cream, alpha, swipe_z);
             if thick > 0 {
-                blend_rgb_alpha(buf, zbuf, gx, gy + 1, cream, alpha, swipe_z);
+                blend_rgb_alpha(buf, zbuf, rw, gx, gy + 1, cream, alpha, swipe_z);
+            }
+        }
+    }
+}
+
+/// Animated perspective ground + wall shadow cast from Rex's active sprite frame in 3rd-person view.
+#[allow(clippy::too_many_arguments)]
+fn draw_rex_shadow(
+    buf: &mut [u32],
+    zbuf: &[f32],
+    rw: usize,
+    frame: &crate::assets::SpriteFrame,
+    flip: bool,
+    screen_x: i32,
+    y0: i32,
+    size: i32,
+    tstep: f32,
+    t_y: f32,
+    horizon: usize,
+    eye_h: f32,
+    ceil_h: f32,
+    swim: f32,
+) {
+    let shadow_vis = (1.0 - swim * 1.4).clamp(0.0, 1.0);
+    if shadow_vis <= 0.02 || size < 4 || t_y <= 0.05 || tstep <= 0.0 {
+        return;
+    }
+    let sw = frame.w;
+    let sh = frame.h;
+    if sw == 0 || sh == 0 {
+        return;
+    }
+
+    // Find the lowest opaque pixel row (Rex's feet) so the shadow anchors cleanly to the ground.
+    let mut foot_ty = 0usize;
+    let mut found = false;
+    for ty in (0..sh).rev() {
+        let row = &frame.px[ty * sw..(ty + 1) * sw];
+        if row.iter().any(|&c| c != 0) {
+            foot_ty = ty;
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        return;
+    }
+    let foot_y = (y0 as f32 + (foot_ty as f32 + 0.5) / tstep).round() as i32;
+
+    // Heap-allocated tight bounding-box alpha mask so overlapping silhouette/contact pixels never double-blend.
+    let pad_x = (size as f32 * 0.72).ceil() as i32 + 8;
+    let bb_x0 = (screen_x - pad_x).max(0);
+    let bb_x1 = (screen_x + pad_x).min(rw as i32 - 1);
+    let bb_y0 = (y0 - (size as f32 * 0.35).ceil() as i32).max(0);
+    let bb_y1 = (foot_y + (size as f32 * 0.14).ceil() as i32 + 4).min(RH as i32 - 1);
+    if bb_x0 > bb_x1 || bb_y0 > bb_y1 {
+        return;
+    }
+    let bw = (bb_x1 - bb_x0 + 1) as usize;
+    let bh = (bb_y1 - bb_y0 + 1) as usize;
+    let mut mask = vec![0u8; bw * bh];
+
+    let stamp = |mask: &mut [u8], sx: i32, sy: i32, a: u8| {
+        if a == 0 || sx < bb_x0 || sx > bb_x1 || sy < bb_y0 || sy > bb_y1 {
+            return;
+        }
+        let idx = (sy - bb_y0) as usize * bw + (sx - bb_x0) as usize;
+        if a > mask[idx] {
+            mask[idx] = a;
+        }
+    };
+
+    // 1. Soft grounded contact oval under Rex's feet.
+    let rx = (size as f32 * 0.28).max(4.0);
+    let ry = (size as f32 * 0.055).max(2.0);
+    let oy0 = (foot_y - ry.ceil() as i32).max(bb_y0);
+    let oy1 = (foot_y + ry.ceil() as i32).min(bb_y1);
+    let ox0 = (screen_x - rx.ceil() as i32).max(bb_x0);
+    let ox1 = (screen_x + rx.ceil() as i32).min(bb_x1);
+    for sy in oy0..=oy1 {
+        let ny = (sy - foot_y) as f32 / ry;
+        let ny2 = ny * ny;
+        if ny2 >= 1.0 {
+            continue;
+        }
+        for sx in ox0..=ox1 {
+            if zbuf[sx as usize] < t_y - 0.12 {
+                continue;
+            }
+            let nx = (sx - screen_x) as f32 / rx;
+            let r2 = nx * nx + ny2;
+            if r2 < 1.0 {
+                let a = ((1.0 - r2) * 92.0 * shadow_vis) as u8;
+                stamp(&mut mask, sx, sy, a);
+            }
+        }
+    }
+
+    // 2. Animated sprite silhouette skewed forward-right in perspective (climbing walls directly ahead).
+    let foot_denom = foot_ty.max(1) as f32;
+    let half_size = size as f32 * 0.5;
+    let sy_end = ((foot_ty as f32 + 1.0) / tstep).ceil() as i32;
+    for sy_src in 0..sy_end.min(size) {
+        let ty = (sy_src as f32 * tstep) as usize;
+        if ty > foot_ty || ty >= sh {
+            continue;
+        }
+        let h_norm = ((foot_ty - ty) as f32 / foot_denom).clamp(0.0, 1.0);
+        let d = t_y + h_norm * 0.72;
+        let persp = t_y / d;
+        let skew_x = h_norm * size as f32 * 0.42 * persp;
+        let a = ((94.0 - 46.0 * h_norm) * shadow_vis) as u8;
+        if a == 0 {
+            continue;
+        }
+        let row_off = ty * sw;
+        let floor_sy = (horizon as f32 + (eye_h * RH as f32) / d).round() as i32;
+        for sx_src in 0..size {
+            let raw_tx = (sx_src as f32 * tstep) as usize;
+            let tx = if flip {
+                sw.saturating_sub(1 + raw_tx)
+            } else {
+                raw_tx.min(sw - 1)
+            };
+            if frame.px[row_off + tx] == 0 {
+                continue;
+            }
+            let rel_x = (sx_src as f32 - half_size) * persp + skew_x;
+            let sx = (screen_x as f32 + rel_x).round() as i32;
+            if sx < bb_x0 || sx > bb_x1 {
+                continue;
+            }
+            let wd = zbuf[sx as usize];
+            if wd < t_y - 0.12 {
+                continue;
+            }
+            let sy = if d <= wd {
+                floor_sy
+            } else {
+                let wall_base_y = horizon as f32 + (eye_h * RH as f32) / wd;
+                let wall_top_y = horizon as f32 - ((ceil_h - eye_h) * RH as f32) / wd;
+                let sy_f = wall_base_y - (d - wd) * 1.15 * RH as f32 / wd;
+                if sy_f < wall_top_y {
+                    continue;
+                }
+                sy_f.round() as i32
+            };
+            stamp(&mut mask, sx, sy, a);
+            if sx + 1 <= bb_x1 && zbuf[(sx + 1) as usize] >= t_y - 0.12 {
+                stamp(&mut mask, sx + 1, sy, a);
+            }
+        }
+    }
+
+    // 3. Composite masked shadow once with a cool dark tone.
+    let shadow_col = rgba(0x0a, 0x10, 0x0d, 255);
+    for my in 0..bh {
+        let py = (bb_y0 + my as i32) as usize;
+        let mrow = &mask[my * bw..(my + 1) * bw];
+        let brow = py * rw;
+        for mx in 0..bw {
+            let a = mrow[mx];
+            if a != 0 {
+                let px = (bb_x0 + mx as i32) as usize;
+                buf[brow + px] = blend_over_alpha(buf[brow + px], shadow_col, a as u32);
             }
         }
     }
@@ -306,12 +472,28 @@ pub fn render_world(
     buf: &mut [u32; RW * RH],
     zbuf: &mut [f32; RW],
 ) {
+    render_world_sized(w, p, cam, art, buf, zbuf, RW);
+}
+
+pub fn render_world_sized(
+    w: &World,
+    p: &Player,
+    cam: &Camera,
+    art: &ArtBank,
+    buf: &mut [u32],
+    zbuf: &mut [f32],
+    rw: usize,
+) {
+    let rw = rw.clamp(RW, MAX_RW);
+    assert!(buf.len() >= rw * RH);
+    assert!(zbuf.len() >= rw);
+    let aspect_scale = rw as f32 / RW as f32;
     let pos_x = cam.x;
     let pos_y = cam.y;
     let dir_x = cam.dir_x;
     let dir_y = cam.dir_y;
-    let plane_x = cam.plane_x;
-    let plane_y = cam.plane_y;
+    let plane_x = cam.plane_x * aspect_scale;
+    let plane_y = cam.plane_y * aspect_scale;
     let horizon = (((RH / 2) as f32 + cam.pitch) as i32).clamp(24, RH as i32 - 24) as usize;
     let ceil_h = if w.def.ceil_h > 0.0 { w.def.ceil_h } else { 1.0 };
     let eye_h = if cam.eye_h != 0.0 { cam.eye_h } else { 0.5 };
@@ -356,11 +538,11 @@ pub fn render_world(
         let p_row = (y - horizon) as f32;
         let row_dist = (eye_h * RH as f32) / p_row;
         let shade = shade_idx(row_dist, shade_from, sky_lit);
-        let stx = row_dist * (rdx1 - rdx0) / RW as f32;
-        let sty = row_dist * (rdy1 - rdy0) / RW as f32;
+        let stx = row_dist * (rdx1 - rdx0) / rw as f32;
+        let sty = row_dist * (rdy1 - rdy0) / rw as f32;
         let mut fx = pos_x + row_dist * rdx0;
         let mut fy = pos_y + row_dist * rdy0;
-        let o = y * RW;
+        let o = y * rw;
         if w.mixed_floor {
             let banks = [
                 f_by_depth[0].shades[shade].as_slice(),
@@ -378,7 +560,7 @@ pub fn render_world(
                 (w.time * 2.0 * (dims[2].0 as f32 / 128.0)) as i32,
             ];
             let surf_bank = surf_tex.map(|t| t.shades[shade].as_slice());
-            for x in 0..RW {
+            for x in 0..rw {
                 let wx = fx + wobble[((fy * 8.0) as i32 & 63) as usize];
                 let wy = fy + wobble[((fx * 8.0) as i32 & 63) as usize];
                 let k = if wx >= 0.0 && wy >= 0.0 && wx < MW as f32 && wy < MH as f32 {
@@ -429,7 +611,7 @@ pub fn render_world(
             let hm = th as i32 - 1;
             let tsh = tw.trailing_zeros();
             let drift = (w.time * 1.0 * (tw as f32 / 128.0)) as i32;
-            for x in 0..RW {
+            for x in 0..rw {
                 let bx = (fx * tw as f32) as i32;
                 let by = (fy * th as f32) as i32;
                 let rx = ripple[((by >> 2) + rip_t) as usize & 63];
@@ -456,7 +638,7 @@ pub fn render_world(
             let wm = tw as i32 - 1;
             let hm = th as i32 - 1;
             let tsh = tw.trailing_zeros();
-            for x in 0..RW {
+            for x in 0..rw {
                 let tx = ((fx * tw as f32) as i32 & wm) as usize;
                 let ty = ((fy * th as f32) as i32 & hm) as usize;
                 buf[o + x] = bank[(ty << tsh) + tx];
@@ -472,9 +654,9 @@ pub fn render_world(
     if c_flat {
         // 360-degree seamless panoramic horizon skybox (no flat overhead tile seams)
         let bank = &c_tex.shades[SHADES - 1];
-        let mut sky_tx = [0usize; RW];
-        for x in 0..RW {
-            let cam_x = 2.0 * x as f32 / RW as f32 - 1.0;
+        let mut sky_tx = [0usize; MAX_RW];
+        for x in 0..rw {
+            let cam_x = 2.0 * x as f32 / rw as f32 - 1.0;
             let rd_x = dir_x + plane_x * cam_x;
             let rd_y = dir_y + plane_y * cam_x;
             let ang = rd_y.atan2(rd_x);
@@ -486,8 +668,8 @@ pub fn render_world(
             let v = (1.0 - (horizon - y) as f32 / span).clamp(0.0, 1.0);
             let ty = ((v * c_hm as f32) as usize).min(c_tex.h - 1);
             let row_off = ty << c_sh;
-            let o = y * RW;
-            for x in 0..RW {
+            let o = y * rw;
+            for x in 0..rw {
                 buf[o + x] = bank[row_off + sky_tx[x]];
             }
         }
@@ -496,12 +678,12 @@ pub fn render_world(
             let p_row = (horizon - y) as f32;
             let row_dist = ((ceil_h - eye_h) * RH as f32) / p_row;
             let bank = &c_tex.shades[shade_idx(row_dist, shade_from, sky_lit)];
-            let stx = row_dist * (rdx1 - rdx0) / RW as f32;
-            let sty = row_dist * (rdy1 - rdy0) / RW as f32;
+            let stx = row_dist * (rdx1 - rdx0) / rw as f32;
+            let sty = row_dist * (rdy1 - rdy0) / rw as f32;
             let mut fx = pos_x + row_dist * rdx0;
             let mut fy = pos_y + row_dist * rdy0;
-            let o = y * RW;
-            for x in 0..RW {
+            let o = y * rw;
+            for x in 0..rw {
                 let tx = ((fx * c_scale) as i32 & c_wm) as usize;
                 let ty = ((fy * c_scale) as i32 & c_hm) as usize;
                 buf[o + x] = bank[(ty << c_sh) + tx];
@@ -511,8 +693,8 @@ pub fn render_world(
         }
     }
 
-    let hline = horizon * RW;
-    for x in 0..RW {
+    let hline = horizon * rw;
+    for x in 0..rw {
         buf[hline + x] = rgba(0x1a, 0x1a, 0x1a, 255);
     }
 
@@ -520,7 +702,7 @@ pub fn render_world(
     let you_x = cam.rex.as_ref().map(|r| r.x).unwrap_or(p.x);
     let you_y = cam.rex.as_ref().map(|r| r.y).unwrap_or(p.y);
     let cam_sees_you = near > 0.0 && w.walls_clear(pos_x, pos_y, you_x, you_y);
-    let mut cutaway = [CutawayCol::default(); RW];
+    let mut cutaway = [CutawayCol::default(); MAX_RW];
     let mut rock = 0.0f32;
     let mut rock_anchor_dist = 0.0f32;
     let mut last_real_dist = 0.0f32;
@@ -528,15 +710,16 @@ pub fn render_world(
     let mut last_real_plane = 0.0f32;
     let mut last_real_tile = 0u8;
     let mut prev_col_dist = 0.0f32;
-    for n in 0..RW {
+    let half_rw = rw / 2;
+    for n in 0..rw {
         let x = if near == 0.0 {
             n
-        } else if n < RW / 2 {
-            RW / 2 + n
+        } else if n < half_rw {
+            half_rw + n
         } else {
-            RW - 1 - n
+            rw - 1 - n
         };
-        if n == 0 || n == RW / 2 {
+        if n == 0 || n == half_rw {
             rock = 0.0;
             rock_anchor_dist = 0.0;
             last_real_dist = 0.0;
@@ -545,7 +728,7 @@ pub fn render_world(
             last_real_tile = 0;
             prev_col_dist = 0.0;
         }
-        let cam_x = 2.0 * x as f32 / RW as f32 - 1.0;
+        let cam_x = 2.0 * x as f32 / rw as f32 - 1.0;
         let rd_x = dir_x + plane_x * cam_x;
         let rd_y = dir_y + plane_y * cam_x;
         let mut map_x = pos_x.floor() as isize;
@@ -656,7 +839,7 @@ pub fn render_world(
                 was = t;
                 next = sd_x.min(sd_y);
             }
-            if start_tile == 0 && cam_sees_you && x != RW / 2 {
+            if start_tile == 0 && cam_sees_you && x != half_rw {
                 if let Some((fh_d, fh_side, fh_tile, fh_door)) = first_hit {
                     // Keep intervening walls/pillars 100% opaque so nothing behind them leaks.
                     dist = fh_d;
@@ -785,7 +968,7 @@ pub fn render_world(
                         door_open = w.doors.get(&di).map(|d| d.open);
                     }
                 }
-            } else if start_tile != 0 && x != RW / 2 {
+            } else if start_tile != 0 && x != half_rw {
                 if let Some((exit_d, _, exit_tile, _)) = cut_exit {
                     if !w.walls_clear(
                         pos_x + rd_x * (exit_d + 0.02),
@@ -847,7 +1030,7 @@ pub fn render_world(
                     rock = 0.0;
                     rock_anchor_dist = 0.0;
                 }
-            } else if start_tile == 0 && !cam_sees_you && x != RW / 2 {
+            } else if start_tile == 0 && !cam_sees_you && x != half_rw {
                 if let Some((fh_d, fh_side, fh_tile, fh_door)) = first_hit {
                     if !w.walls_clear(
                         pos_x + rd_x * near,
@@ -924,7 +1107,7 @@ pub fn render_world(
             if let Some((cd, cs, ct, cdoor)) = cand {
                 if cd < pd - 0.01 && cd > 0.14 {
                     let d_fade = ((cd - 0.14) / 0.40).clamp(0.0, 1.0);
-                    let dx_center = (x as f32 - RW as f32 * 0.5).abs();
+                    let dx_center = (x as f32 - rw as f32 * 0.5).abs();
                     let center_mul = if dx_center < 56.0 {
                         lerp(0.68, 1.0, dx_center / 56.0)
                     } else {
@@ -1010,12 +1193,12 @@ pub fn render_world(
         if y1 > RH as i32 {
             y1 = RH as i32;
         }
-        let mut o = y0 as usize * RW + x;
+        let mut o = y0 as usize * rw + x;
         for _ in y0..y1 {
             let ty = ((tex_pos as i32) & hm) as usize;
             buf[o] = bank[(ty << tsh) + tx];
             tex_pos += step;
-            o += RW;
+            o += rw;
         }
     }
 
@@ -1128,7 +1311,7 @@ pub fn render_world(
         }
         let sink = t.sink;
         let v_move = (-(t.scale - 1.0) * 0.5 + t.v_off + sink + eye_h - 0.5) * RH as f32 / t_y;
-        let screen_x = ((RW as f32 / 2.0) * (1.0 + t_x / t_y)) as i32;
+        let screen_x = ((rw as f32 / 2.0) * (1.0 + t_x / t_y)) as i32;
         let cy = horizon as f32 + v_move;
         let mut y0 = (cy - size as f32 / 2.0) as i32;
         let y1 = y0 + size;
@@ -1169,12 +1352,16 @@ pub fn render_world(
         };
 
         let x_start = x0.max(0);
-        let x_end = x1.min(RW as i32);
+        let x_end = x1.min(rw as i32);
         if is_self {
+            draw_rex_shadow(
+                buf, zbuf, rw, frame, flip, screen_x, y0, size, tstep, t_y, horizon, eye_h,
+                ceil_h, p.swim,
+            );
             if let Some(a) = p.atk {
                 if a.kind == AttackKind::Claw {
                     let sw = (clamp(a.t / a.dur, 0.0, 1.0) * PI).sin();
-                    draw_third_person_swipe(buf, zbuf, sw, cy, back + 0.35);
+                    draw_third_person_swipe(buf, zbuf, rw, sw, cy, back + 0.35);
                 }
             }
         }
@@ -1191,7 +1378,7 @@ pub fn render_world(
                 raw_tex_x.min(sw - 1)
             };
             let mut tex_y = ty0;
-            let mut o = y0 as usize * RW + x;
+            let mut o = y0 as usize * rw + x;
             let mut last_c = 0u32;
             let mut last_out = 0u32;
             for yi in y0..y_end {
@@ -1215,7 +1402,7 @@ pub fn render_world(
                     }
                 }
                 tex_y += tstep;
-                o += RW;
+                o += rw;
             }
             if foam_y >= 1 {
                 let ly = (ty0 + (foam_y - 1 - y0) as f32 * tstep) as i32;
@@ -1226,8 +1413,8 @@ pub fn render_world(
                         0
                     }) as usize;
                     if fy2 < RH {
-                        buf[fy2 * RW + x] = rgba(0xe4, 0xef, 0xf4, 255);
-                        buf[(fy2 - 1) * RW + x] = rgba(0xc0, 0xcf, 0xd8, 255);
+                        buf[fy2 * rw + x] = rgba(0xe4, 0xef, 0xf4, 255);
+                        buf[(fy2 - 1) * rw + x] = rgba(0xc0, 0xcf, 0xd8, 255);
                     }
                 }
             }
@@ -1236,11 +1423,11 @@ pub fn render_world(
 
     // Translucent ghost pass for 3rd-person cutaway walls/pillars between camera and Rex.
     if near > 0.0 {
-        for (x, cut) in cutaway.iter().enumerate() {
+        for (x, cut) in cutaway[..rw].iter().enumerate() {
             if cut.alpha <= 0.02 {
                 continue;
             }
-            let cam_x = 2.0 * x as f32 / RW as f32 - 1.0;
+            let cam_x = 2.0 * x as f32 / rw as f32 - 1.0;
             let rd_x = dir_x + plane_x * cam_x;
             let rd_y = dir_y + plane_y * cam_x;
             let pd = cut.dist.max(0.02);
@@ -1297,7 +1484,7 @@ pub fn render_world(
             }
             let a = (cut.alpha * 255.0).round() as u32;
             let edge_a = ((cut.alpha * 1.65).min(0.62) * 255.0).round() as u32;
-            let mut o = y0 as usize * RW + x;
+            let mut o = y0 as usize * rw + x;
             for yi in y0..y1 {
                 if yi == orig_y0 || yi == orig_y1 - 1 {
                     buf[o] = blend_over_alpha(buf[o], crate::constants::INK, edge_a);
@@ -1306,7 +1493,7 @@ pub fn render_world(
                     buf[o] = blend_over_alpha(buf[o], bank[(ty << tsh) + tx], a);
                 }
                 tex_pos += step;
-                o += RW;
+                o += rw;
             }
         }
     }
@@ -1413,6 +1600,10 @@ impl TitleShowcase {
     }
 
     pub fn render(&mut self, art: &ArtBank, world_buf: &mut [u32; RW * RH], zbuf: &mut [f32; RW]) {
+        self.render_sized(art, world_buf, zbuf, RW);
+    }
+
+    pub fn render_sized(&mut self, art: &ArtBank, world_buf: &mut [u32], zbuf: &mut [f32], rw: usize) {
         let t = self.world.time;
         let cam_x = 8.5 + (t * 0.22).sin() * 1.1;
         let cam_y = 7.5 + (t * 0.16).cos() * 0.35;
@@ -1435,6 +1626,6 @@ impl TitleShowcase {
         self.dummy_player.y = cam_y;
         self.dummy_player.ang = ang;
         self.dummy_player.update_basis();
-        render_world(&self.world, &self.dummy_player, &cam, art, world_buf, zbuf);
+        render_world_sized(&self.world, &self.dummy_player, &cam, art, world_buf, zbuf, rw);
     }
 }

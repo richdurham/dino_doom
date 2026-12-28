@@ -4,7 +4,7 @@ use crate::assets::ArtBank;
 use crate::constants::{rgba, DEEP, INK, MH, MW, SHALLOW};
 use crate::math::{clamp, lerp};
 use crate::storage::KeyBindings;
-use crate::ui::{Canvas, FontCache, TextAlign, UH, UW};
+use crate::ui::{Canvas, FontCache, TextAlign, UH};
 use crate::world::{AttackKind, DinoState, GameState, ThingKind};
 
 const SCALE: f32 = 2.0; // logical 480x270 coordinates -> 960x540 buffer
@@ -79,7 +79,7 @@ fn draw_fp_claws(c: &mut Canvas, art: &ArtBank, gs: &GameState) {
         let ax = (-18.0 + dx).round() as i32;
         let ay = (-12.0 + (dy + punch_y).max(-8.0)).round() as i32;
         // Slightly oversized so left, right, and bottom edges stay flush while bobbing/swimming.
-        c.blit_sprite_nearest(frame, ax, ay, 996, 560);
+        c.blit_sprite_nearest(frame, ax, ay, c.w as i32 + 36, 560);
     }
 }
 
@@ -92,13 +92,14 @@ fn draw_fp_jaws(c: &mut Canvas, art: &ArtBank, gs: &GameState) {
         _ => 0.0,
     };
     if bite_close > 0.01 {
+        let cw = c.w as i32;
         if let Some(top) = art.sprites.get("fp_jaw_top").and_then(|v| v.first()) {
             let ty = lerp(-286.0, 0.0, bite_close).round() as i32;
-            c.blit_sprite_nearest(top, 0, ty, UW as i32, 286);
+            c.blit_sprite_nearest(top, 0, ty, cw, 286);
         }
         if let Some(bot) = art.sprites.get("fp_jaw_bot").and_then(|v| v.first()) {
             let by = lerp(540.0, 254.0, bite_close).round() as i32;
-            c.blit_sprite_nearest(bot, 0, by, UW as i32, 286);
+            c.blit_sprite_nearest(bot, 0, by, cw, 286);
         }
     }
 }
@@ -109,7 +110,7 @@ fn draw_minimap(c: &mut Canvas, gs: &GameState) {
     };
     let cs = 6.4f32; // 3.2 * 2
     let size = (MW as f32 * cs) as i32;
-    let ox = UW as i32 - size - 18;
+    let ox = c.w as i32 - size - 18;
     let oy = 18i32;
 
     c.fill_rect(ox - 10, oy - 10, size + 20, size + 20, rgba(13, 31, 24, 184));
@@ -198,9 +199,11 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         draw_fp_claws(c, art, gs);
     }
 
+    let cw = c.w as i32;
+    let cx = cw as f32 * 0.5;
     // Scrims
-    c.fill_gradient_v(0, 0, UW as i32, 92, rgba(10, 22, 17, 108), rgba(10, 22, 17, 0));
-    c.fill_gradient_v(0, 420, UW as i32, 120, rgba(10, 22, 17, 0), rgba(10, 22, 17, 115));
+    c.fill_gradient_v(0, 0, cw, 92, rgba(10, 22, 17, 108), rgba(10, 22, 17, 0));
+    c.fill_gradient_v(0, 420, cw, 120, rgba(10, 22, 17, 0), rgba(10, 22, 17, 115));
 
     // Pixel-retro heart containers (full / half / empty)
     let hearts = 5;
@@ -247,13 +250,16 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
     );
 
     // Roar charges
+    let roar_x = (cx as i32 + 120).min(cw - 200);
     if let Some(star) = art.icons.get("star") {
         for i in 0..gs.player.max_roars {
             let a = if i < gs.player.roars { 1.0 } else { 0.22 };
-            c.blit_icon(star, 600 + i * 52, 480, 48, 48, a);
+            c.blit_icon(star, roar_x + i * 52, 480, 48, 48, a);
         }
     }
-    let roar_label = if gs.pad_on {
+    let roar_label = if gs.touch_on {
+        "Roar".to_string()
+    } else if gs.pad_on {
         "Roar (Y)".to_string()
     } else {
         format!("Roar ({})", KeyBindings::display_key(&gs.set.keys.roar))
@@ -261,7 +267,7 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
     c.draw_text_outlined(
         fonts,
         &roar_label,
-        600.0,
+        roar_x as f32,
         466.0,
         20,
         rgba(0xff, 0xf6, 0xd8, 255),
@@ -271,34 +277,36 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         1.0,
     );
 
-    let hint = if gs.pad_on {
-        "RT/X Claw  •  LT/A Bite  •  Y Roar  •  L3 View  •  Start Pause".to_string()
-    } else {
-        format!(
-            "LMB/{} Claw  •  RMB/{} Bite  •  {} View  •  Esc Pause",
-            KeyBindings::display_key(&gs.set.keys.claw),
-            KeyBindings::display_key(&gs.set.keys.bite),
-            KeyBindings::display_key(&gs.set.keys.toggle_view),
-        )
-    };
-    c.draw_text_outlined(
-        fonts,
-        &hint,
-        395.0,
-        522.0,
-        13,
-        rgba(247, 240, 221, 225),
-        INK,
-        1,
-        TextAlign::Center,
-        1.0,
-    );
+    if !gs.touch_on {
+        let hint = if gs.pad_on {
+            "RT/X Claw  •  LT/A Bite  •  Y Roar  •  L3 View  •  Start Pause".to_string()
+        } else {
+            format!(
+                "LMB/{} Claw  •  RMB/{} Bite  •  {} View  •  Esc Pause",
+                KeyBindings::display_key(&gs.set.keys.claw),
+                KeyBindings::display_key(&gs.set.keys.bite),
+                KeyBindings::display_key(&gs.set.keys.toggle_view),
+            )
+        };
+        c.draw_text_outlined(
+            fonts,
+            &hint,
+            cx - 85.0,
+            522.0,
+            13,
+            rgba(247, 240, 221, 225),
+            INK,
+            1,
+            TextAlign::Center,
+            1.0,
+        );
+    }
 
     // Floor name (arcade outline reads cleanly over bright sky)
     c.draw_text_arcade(
         fonts,
         &w.def.name,
-        480.0,
+        cx,
         30.0,
         22,
         rgba(0xff, 0xff, 0xff, 255),
@@ -313,7 +321,7 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
     if let Some(bi) = w.active_boss_idx() {
         let boss = &w.things[bi];
         let bw = 340i32;
-        let bx = 480 - bw / 2;
+        let bx = cx as i32 - bw / 2;
         let by = 54i32;
         let f = clamp(boss.hp / boss.max_hp.max(1.0), 0.0, 1.0);
         c.fill_rect(bx - 4, by - 4, bw + 8, 20, rgba(10, 22, 17, 184));
@@ -327,7 +335,7 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
             c.draw_text_arcade(
                 fonts,
                 def.name,
-                480.0,
+                cx,
                 (by + 34) as f32,
                 20,
                 rgba(0xff, 0xf0, 0xe6, 255),
@@ -351,7 +359,7 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
             c.draw_text_arcade(
                 fonts,
                 &m.text,
-                480.0,
+                cx,
                 y,
                 sz,
                 rgba(0xff, 0xf5, 0xb8, 255),
@@ -365,7 +373,7 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
             c.draw_text_arcade(
                 fonts,
                 &m.text,
-                480.0,
+                cx,
                 y,
                 sz,
                 rgba(0xff, 0xff, 0xff, 255),
@@ -385,17 +393,17 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
 
     // Full-screen tints
     if gs.hit_fx > 0.0 {
-        c.fill_rect(0, 0, UW as i32, UH as i32, rgba(255, 60, 60, (gs.hit_fx * 82.0).clamp(0.0, 255.0) as u8));
+        c.fill_rect(0, 0, cw, UH as i32, rgba(255, 60, 60, (gs.hit_fx * 82.0).clamp(0.0, 255.0) as u8));
     }
     if gs.heal_fx > 0.0 {
-        c.fill_rect(0, 0, UW as i32, UH as i32, rgba(120, 255, 150, (gs.heal_fx * 51.0).clamp(0.0, 255.0) as u8));
+        c.fill_rect(0, 0, cw, UH as i32, rgba(120, 255, 150, (gs.heal_fx * 51.0).clamp(0.0, 255.0) as u8));
     }
     if gs.roar_fx > 0.0 {
         for k in 0..3 {
             let rx = (1.0 - gs.roar_fx) * (340.0 + k as f32 * 60.0) * SCALE;
             let ry = (1.0 - gs.roar_fx) * (200.0 + k as f32 * 40.0) * SCALE;
             c.stroke_ellipse(
-                480.0,
+                cx,
                 270.0,
                 rx,
                 ry,
@@ -407,7 +415,7 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
     }
     if gs.player.inv_t > 0.45 {
         let a = ((gs.player.inv_t - 0.45) * 0.3 * 255.0).clamp(0.0, 255.0) as u8;
-        c.fill_rect(0, 0, UW as i32, UH as i32, rgba(255, 255, 255, a));
+        c.fill_rect(0, 0, cw, UH as i32, rgba(255, 255, 255, a));
     }
     let _ = TAU;
 }

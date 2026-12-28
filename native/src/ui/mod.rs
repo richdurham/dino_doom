@@ -119,15 +119,25 @@ impl Canvas {
         self.buf[i] = blend_u32(self.buf[i], col, alpha);
     }
 
-    /// Nearest-neighbor 2× upscale of the 480×270 software raycaster output.
-    pub fn blit_world_2x(&mut self, src: &[u32; RW * RH]) {
-        debug_assert_eq!(self.w, RW * 2);
-        debug_assert_eq!(self.h, RH * 2);
+    pub fn resize(&mut self, w: usize, h: usize) {
+        if self.w != w || self.h != h {
+            self.w = w;
+            self.h = h;
+            self.buf.resize(w * h, rgba(0, 0, 0, 255));
+        }
+    }
+
+    /// Nearest-neighbor 2× upscale of a dynamic-width (`rw × RH`) raycaster output.
+    pub fn blit_world_2x_sized(&mut self, src: &[u32], rw: usize) {
+        let uw = rw * 2;
+        if self.w != uw || self.h != RH * 2 {
+            self.resize(uw, RH * 2);
+        }
         for y in 0..RH {
-            let srow = &src[y * RW..(y + 1) * RW];
-            let drow0 = (y * 2) * UW;
-            let drow1 = drow0 + UW;
-            for x in 0..RW {
+            let srow = &src[y * rw..(y + 1) * rw];
+            let drow0 = (y * 2) * uw;
+            let drow1 = drow0 + uw;
+            for x in 0..rw {
                 let p = srow[x];
                 let dx = x * 2;
                 self.buf[drow0 + dx] = p;
@@ -136,6 +146,11 @@ impl Canvas {
                 self.buf[drow1 + dx + 1] = p;
             }
         }
+    }
+
+    /// Nearest-neighbor 2× upscale of the 480×270 software raycaster output.
+    pub fn blit_world_2x(&mut self, src: &[u32; RW * RH]) {
+        self.blit_world_2x_sized(src, RW);
     }
 
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, col: u32) {

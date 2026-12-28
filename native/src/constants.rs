@@ -3,6 +3,7 @@ use std::f32::consts::{PI, TAU};
 pub const MW: usize = 24;
 pub const MH: usize = 24;
 pub const RW: usize = 480;
+pub const MAX_RW: usize = 768;
 pub const RH: usize = 270;
 pub const SHADES: usize = 8;
 pub const FOV: f32 = 0.72;

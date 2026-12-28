@@ -11,7 +11,7 @@ use rex_rumble::constants::{
 use rex_rumble::events::{AudioEvent, SfxKind};
 use rex_rumble::levels::{load_factory_levels, ExitGoal};
 use rex_rumble::math::{wrap_angle, Rng};
-use rex_rumble::render::{camera, render_world};
+use rex_rumble::render::{camera, render_world, render_world_sized};
 use rex_rumble::storage::Settings;
 use rex_rumble::validation::get_editor_validation;
 use rex_rumble::world::{AttackKind, DinoState, GameMode, GameState, ThingKind};
@@ -1728,5 +1728,138 @@ fn third_person_wall_obscures_enemies_and_renders_full_cutaway_curtain() {
     assert!(
         curtain_diff > 500,
         "expected full-column translucent cutaway curtain pixels outside Rex silhouette, got {curtain_diff}"
+    );
+}
+
+#[test]
+fn ultrawide_render_world_sized_fills_full_width() {
+    let mut gs = make_game();
+    let art = ArtBank::load_embedded().expect("art bank");
+    gs.load_level(0, false);
+    gs.player.view = 1.0;
+
+    let rw = 640usize;
+    let mut buf = vec![0u32; rw * RH];
+    let mut zbuf = vec![0.0f32; rw];
+    let w = gs.world.as_ref().unwrap();
+    let cam = camera(&gs.player, w, 0.0);
+    render_world_sized(w, &gs.player, &cam, &art, &mut buf, &mut zbuf, rw);
+
+    assert!(zbuf.iter().all(|&z| z.is_finite() && z > 0.01));
+    assert!(buf[200 * rw + 2] != 0 && buf[200 * rw + (rw - 3)] != 0);
+}
+
+#[test]
+fn third_person_rex_casts_animated_floor_and_wall_shadow() {
+    let mut gs = make_game();
+    let art = ArtBank::load_embedded().expect("art bank");
+    gs.load_level(1, false);
+    gs.player.view = 1.0;
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..(MH - 1) {
+            for x in 1..(MW - 1) {
+                w.tiles[y * MW + x] = 0;
+            }
+        }
+        w.doors.clear();
+        w.things.clear();
+        w.solid_indices.clear();
+    }
+    gs.player.x = 10.0;
+    gs.player.y = 10.5;
+    gs.player.ang = 0.0;
+    gs.player.update_basis();
+
+    let lum = |c: u32| -> u32 {
+        (c & 0xff) + ((c >> 8) & 0xff) + ((c >> 16) & 0xff)
+    };
+    let render_pair = |gs: &GameState| -> (Vec<u32>, Vec<u32>) {
+        let w = gs.world.as_ref().unwrap();
+        let cam = camera(&gs.player, w, gs.roar_fx);
+        let mut cam_no_rex = cam.clone();
+        cam_no_rex.rex = None;
+        let mut b_with = vec![0u32; RW * RH];
+        let mut z_with = [0.0f32; RW];
+        let mut b_without = vec![0u32; RW * RH];
+        let mut z_without = [0.0f32; RW];
+        render_world(w, &gs.player, &cam, &art, (&mut b_with[..]).try_into().unwrap(), &mut z_with);
+        render_world(w, &gs.player, &cam_no_rex, &art, (&mut b_without[..]).try_into().unwrap(), &mut z_without);
+        (b_with, b_without)
+    };
+
+    // 1. Open floor: darkened shadow pixels appear to the right/ahead of Rex's sprite.
+    gs.player.moving = 0.0;
+    gs.player.bob_phase = 0.0;
+    let (idle_with, open_bg) = render_pair(&gs);
+    let mut darkened_right = 0usize;
+    for y in 110..240 {
+        for x in 260..340 {
+            let idx = y * RW + x;
+            if idle_with[idx] != open_bg[idx] && lum(idle_with[idx]) + 20 < lum(open_bg[idx]) {
+                darkened_right += 1;
+            }
+        }
+    }
+    assert!(
+        darkened_right > 40,
+        "expected skewed ground shadow pixels right of Rex, got {darkened_right}"
+    );
+
+    // 2. Shadow changes when Rex's animation frame changes (idle vs roaring).
+    gs.roar_fx = 0.8;
+    let (roar_with, _) = render_pair(&gs);
+    let mut anim_shadow_diff = 0usize;
+    for y in 110..240 {
+        for x in 255..350 {
+            let idx = y * RW + x;
+            let a_dark = idle_with[idx] != open_bg[idx] && lum(idle_with[idx]) + 15 < lum(open_bg[idx]);
+            let b_dark = roar_with[idx] != open_bg[idx] && lum(roar_with[idx]) + 15 < lum(open_bg[idx]);
+            if a_dark != b_dark {
+                anim_shadow_diff += 1;
+            }
+        }
+    }
+    assert!(
+        anim_shadow_diff > 10,
+        "expected shadow silhouette to animate with Rex's frame, got diff={anim_shadow_diff}"
+    );
+    gs.roar_fx = 0.0;
+
+    // 3. Swimming fades out the shadow.
+    gs.player.swim = 1.0;
+    let (swim_with, swim_bg) = render_pair(&gs);
+    let mut swim_dark = 0usize;
+    for y in 110..240 {
+        for x in 275..340 {
+            let idx = y * RW + x;
+            if swim_with[idx] != swim_bg[idx] && lum(swim_with[idx]) + 15 < lum(swim_bg[idx]) {
+                swim_dark += 1;
+            }
+        }
+    }
+    assert!(
+        swim_dark < darkened_right / 2,
+        "expected shadow to fade when swimming (swim={swim_dark}, dry={darkened_right})"
+    );
+    gs.player.swim = 0.0;
+
+    // 4. Wall directly in front of Rex catches the upper shadow (climbing vertically).
+    // Camera is at x=8.7, wall face at x=11.0 (wd=2.3); wall_base_y ~= 232, so scan 140..230.
+    gs.world.as_mut().unwrap().tiles[10 * MW + 11] = 1;
+    gs.player.x = 10.6;
+    let (wall_with, wall_bg) = render_pair(&gs);
+    let mut wall_shadow = 0usize;
+    for y in 140..230 {
+        for x in 255..340 {
+            let idx = y * RW + x;
+            if wall_with[idx] != wall_bg[idx] && lum(wall_with[idx]) + 15 < lum(wall_bg[idx]) {
+                wall_shadow += 1;
+            }
+        }
+    }
+    assert!(
+        wall_shadow > 20,
+        "expected shadow climbing the wall directly ahead of Rex, got {wall_shadow}"
     );
 }
