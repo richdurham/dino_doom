@@ -264,6 +264,10 @@ impl WebApp {
         self.gs.touch_on = on;
     }
 
+    pub fn hud_roars(&self) -> (i32, i32) {
+        (self.gs.player.roars, self.gs.player.max_roars)
+    }
+
     pub fn set_render_width(&mut self, new_rw: usize) -> usize {
         let rw = (new_rw.clamp(RW, MAX_RW)) & !1;
         if rw != self.rw {
@@ -316,7 +320,11 @@ impl WebApp {
     fn menu_step_dir(&mut self, dir: i8) {
         match dir {
             1 | 2 => {
+                let prev = self.ms.focus;
                 self.ms.focus = spatial_menu_move(&self.ms.widgets, self.ms.focus, dir);
+                if self.ms.focus != prev {
+                    self.gs.push_sfx(SfxKind::UiMove);
+                }
             }
             3 | 4 => {
                 let sign = if dir == 3 { -1.0 } else { 1.0 };
@@ -339,7 +347,11 @@ impl WebApp {
                 if let Some(a) = adjusted {
                     self.apply_menu_action(a);
                 } else {
+                    let prev = self.ms.focus;
                     self.ms.focus = spatial_menu_move(&self.ms.widgets, self.ms.focus, dir);
+                    if self.ms.focus != prev {
+                        self.gs.push_sfx(SfxKind::UiMove);
+                    }
                 }
             }
             _ => {}
@@ -354,10 +366,12 @@ impl WebApp {
     ) {
         match action {
             EditorAction::ExportJson => {
+                self.gs.push_sfx(SfxKind::UiConfirm);
                 self.export_json_buf = self.ed.export_to_disk(&self.gs);
                 self.pending_flags |= FLAG_EXPORT_JSON;
             }
             EditorAction::ImportJson => {
+                self.gs.push_sfx(SfxKind::UiConfirm);
                 self.pending_flags |= FLAG_IMPORT_JSON;
             }
             EditorAction::AdjustCeilH(v) => {
@@ -366,17 +380,27 @@ impl WebApp {
                     self.ed
                         .apply_action(&mut self.gs, EditorAction::AdjustCeilH(1.0 + t * 3.0));
                 } else {
+                    self.gs.push_sfx(SfxKind::UiMove);
                     self.ed
                         .apply_action(&mut self.gs, EditorAction::AdjustCeilH(v + 0.25));
                 }
             }
             EditorAction::SelectTile(ch) => {
+                self.gs.push_sfx(SfxKind::UiConfirm);
                 self.ed.apply_action(&mut self.gs, EditorAction::SelectTile(ch));
                 if from_key_or_pad {
                     self.ed.focus = EditorFocus::Grid;
                 }
             }
-            other => self.ed.apply_action(&mut self.gs, other),
+            EditorAction::Close | EditorAction::CancelConfirm => {
+                self.gs.push_sfx(SfxKind::UiBack);
+                self.ed.apply_action(&mut self.gs, action);
+            }
+            EditorAction::Paint { .. } => self.ed.apply_action(&mut self.gs, action),
+            other => {
+                self.gs.push_sfx(SfxKind::UiConfirm);
+                self.ed.apply_action(&mut self.gs, other);
+            }
         }
     }
 
@@ -384,6 +408,7 @@ impl WebApp {
         if self.ed.confirm != EditorConfirm::None {
             if dir == 3 || dir == 4 {
                 self.ed.confirm_yes = !self.ed.confirm_yes;
+                self.gs.push_sfx(SfxKind::UiMove);
             }
             return;
         }
@@ -405,16 +430,30 @@ impl WebApp {
                             let delta = if dir == 3 { -0.1 } else { 0.1 };
                             self.ed
                                 .apply_action(&mut self.gs, EditorAction::AdjustCeilH(v + delta));
+                            self.gs.push_sfx(SfxKind::UiMove);
                             return;
                         }
                     }
                 }
+                let prev = self.ed.ui_focus;
                 self.ed.move_ui_focus(dir);
+                if self.ed.ui_focus != prev {
+                    self.gs.push_sfx(SfxKind::UiMove);
+                }
             }
         }
     }
 
     fn apply_menu_action(&mut self, action: UiAction) {
+        match &action {
+            UiAction::PressStart | UiAction::OpenUrl(_) | UiAction::Quit => {}
+            UiAction::Back | UiAction::ToTitle => self.gs.push_sfx(SfxKind::UiBack),
+            UiAction::AdjustLook(_)
+            | UiAction::AdjustStick(_)
+            | UiAction::AdjustMusicVol(_)
+            | UiAction::AdjustSfxVol(_) => self.gs.push_sfx(SfxKind::UiMove),
+            _ => self.gs.push_sfx(SfxKind::UiConfirm),
+        }
         match action {
             UiAction::PressStart => {
                 self.gs.push_sfx(SfxKind::Roar);
@@ -613,10 +652,13 @@ impl WebApp {
             if self.gs.mode == GameMode::Editor {
                 if self.ed.confirm != EditorConfirm::None {
                     self.ed.confirm = EditorConfirm::None;
+                    self.gs.push_sfx(SfxKind::UiBack);
                 } else if self.ed.focus == EditorFocus::Ui {
                     self.ed.focus = EditorFocus::Grid;
                     self.ed.editing_name = false;
+                    self.gs.push_sfx(SfxKind::UiMove);
                 } else {
+                    self.gs.push_sfx(SfxKind::UiBack);
                     self.ed.close(&mut self.gs);
                 }
             } else if matches!(
@@ -635,6 +677,7 @@ impl WebApp {
                 match key_name {
                     "Left" | "Right" | "A" | "D" | "Tab" => {
                         self.ed.confirm_yes = !self.ed.confirm_yes;
+                        self.gs.push_sfx(SfxKind::UiMove);
                     }
                     "Return" | "Space" => {
                         let act = match (self.ed.confirm_yes, self.ed.confirm) {
@@ -644,6 +687,11 @@ impl WebApp {
                             }
                             _ => EditorAction::CancelConfirm,
                         };
+                        self.gs.push_sfx(if matches!(act, EditorAction::CancelConfirm) {
+                            SfxKind::UiBack
+                        } else {
+                            SfxKind::UiConfirm
+                        });
                         self.ed.apply_action(&mut self.gs, act);
                     }
                     _ => {}
@@ -653,17 +701,29 @@ impl WebApp {
                 let erase_held =
                     self.held("Backspace") || self.held("Delete") || self.held("X");
                 match key_name {
-                    "Tab" => self.ed.toggle_focus(),
-                    "F5" => self.ed.apply_action(&mut self.gs, EditorAction::Playtest),
-                    "LeftBracket" | "Q" => self.ed.cycle_brush(-1),
-                    "RightBracket" | "E" => self.ed.cycle_brush(1),
-                    "0" => self.ed.apply_action(&mut self.gs, EditorAction::SelectFloor(0)),
-                    "1" => self.ed.apply_action(&mut self.gs, EditorAction::SelectFloor(1)),
-                    "2" => self.ed.apply_action(&mut self.gs, EditorAction::SelectFloor(2)),
-                    "3" => self.ed.apply_action(&mut self.gs, EditorAction::SelectFloor(3)),
-                    "4" => self.ed.apply_action(&mut self.gs, EditorAction::SelectFloor(4)),
-                    "5" => self.ed.apply_action(&mut self.gs, EditorAction::SelectFloor(5)),
-                    "6" => self.ed.apply_action(&mut self.gs, EditorAction::SelectFloor(6)),
+                    "Tab" => {
+                        self.ed.toggle_focus();
+                        self.gs.push_sfx(SfxKind::UiMove);
+                    }
+                    "F5" => {
+                        self.gs.push_sfx(SfxKind::UiConfirm);
+                        self.ed.apply_action(&mut self.gs, EditorAction::Playtest);
+                    }
+                    "LeftBracket" | "Q" => {
+                        self.ed.cycle_brush(-1);
+                        self.gs.push_sfx(SfxKind::UiMove);
+                    }
+                    "RightBracket" | "E" => {
+                        self.ed.cycle_brush(1);
+                        self.gs.push_sfx(SfxKind::UiMove);
+                    }
+                    "0" => { self.gs.push_sfx(SfxKind::UiConfirm); self.ed.apply_action(&mut self.gs, EditorAction::SelectFloor(0)); }
+                    "1" => { self.gs.push_sfx(SfxKind::UiConfirm); self.ed.apply_action(&mut self.gs, EditorAction::SelectFloor(1)); }
+                    "2" => { self.gs.push_sfx(SfxKind::UiConfirm); self.ed.apply_action(&mut self.gs, EditorAction::SelectFloor(2)); }
+                    "3" => { self.gs.push_sfx(SfxKind::UiConfirm); self.ed.apply_action(&mut self.gs, EditorAction::SelectFloor(3)); }
+                    "4" => { self.gs.push_sfx(SfxKind::UiConfirm); self.ed.apply_action(&mut self.gs, EditorAction::SelectFloor(4)); }
+                    "5" => { self.gs.push_sfx(SfxKind::UiConfirm); self.ed.apply_action(&mut self.gs, EditorAction::SelectFloor(5)); }
+                    "6" => { self.gs.push_sfx(SfxKind::UiConfirm); self.ed.apply_action(&mut self.gs, EditorAction::SelectFloor(6)); }
                     "Up" | "W" => self.step_editor_dir(1, paint_held, erase_held),
                     "Down" | "S" => self.step_editor_dir(2, paint_held, erase_held),
                     "Left" | "A" => self.step_editor_dir(3, paint_held, erase_held),
@@ -727,11 +787,15 @@ impl WebApp {
                 "Tab" => {
                     if !self.ms.widgets.is_empty() {
                         let len = self.ms.widgets.len();
+                        let prev = self.ms.focus;
                         self.ms.focus = if shift {
                             (self.ms.focus + len - 1) % len
                         } else {
                             (self.ms.focus + 1) % len
                         };
+                        if self.ms.focus != prev {
+                            self.gs.push_sfx(SfxKind::UiMove);
+                        }
                     }
                 }
                 "Left" | "A" => self.menu_step_dir(3),
@@ -798,7 +862,10 @@ impl WebApp {
             }
             for (i, w) in self.ms.widgets.iter().enumerate() {
                 if w.rect.contains(mux, uy) {
-                    self.ms.focus = i;
+                    if self.ms.focus != i {
+                        self.ms.focus = i;
+                        self.gs.push_sfx(SfxKind::UiMove);
+                    }
                     break;
                 }
             }
@@ -1036,6 +1103,7 @@ impl WebApp {
                     if self.ed.confirm != EditorConfirm::None {
                         if (pressed & (BTN_LEFT | BTN_RIGHT)) != 0 {
                             self.ed.confirm_yes = !self.ed.confirm_yes;
+                            self.gs.push_sfx(SfxKind::UiMove);
                         }
                         if (pressed & (BTN_A | BTN_START)) != 0 {
                             let act = match (self.ed.confirm_yes, self.ed.confirm) {
@@ -1045,8 +1113,14 @@ impl WebApp {
                                 }
                                 _ => EditorAction::CancelConfirm,
                             };
+                            self.gs.push_sfx(if matches!(act, EditorAction::CancelConfirm) {
+                                SfxKind::UiBack
+                            } else {
+                                SfxKind::UiConfirm
+                            });
                             self.ed.apply_action(&mut self.gs, act);
                         } else if (pressed & BTN_B) != 0 {
+                            self.gs.push_sfx(SfxKind::UiBack);
                             self.ed
                                 .apply_action(&mut self.gs, EditorAction::CancelConfirm);
                         }
@@ -1055,18 +1129,23 @@ impl WebApp {
                             if self.ed.focus == EditorFocus::Ui {
                                 self.ed.focus = EditorFocus::Grid;
                                 self.ed.editing_name = false;
+                                self.gs.push_sfx(SfxKind::UiMove);
                             } else {
+                                self.gs.push_sfx(SfxKind::UiBack);
                                 self.ed.close(&mut self.gs);
                             }
                         }
                         if (pressed & BTN_Y) != 0 {
                             self.ed.toggle_focus();
+                            self.gs.push_sfx(SfxKind::UiMove);
                         }
                         if (pressed & BTN_LB) != 0 {
                             self.ed.cycle_brush(-1);
+                            self.gs.push_sfx(SfxKind::UiMove);
                         }
                         if (pressed & BTN_RB) != 0 {
                             self.ed.cycle_brush(1);
+                            self.gs.push_sfx(SfxKind::UiMove);
                         }
                         if (pressed & BTN_START) != 0 {
                             self.ed.apply_action(&mut self.gs, EditorAction::Playtest);
@@ -1884,6 +1963,16 @@ mod wasm_api {
     pub extern "C" fn rex_rumble_ms() -> u32 {
         APP.with(|cell| cell.borrow().as_ref().map(|a| a.rumble_ms).unwrap_or(0))
     }
+
+    #[no_mangle]
+    pub extern "C" fn rex_hud_roars() -> i32 {
+        APP.with(|cell| cell.borrow().as_ref().map(|a| a.hud_roars().0).unwrap_or(0))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn rex_hud_max_roars() -> i32 {
+        APP.with(|cell| cell.borrow().as_ref().map(|a| a.hud_roars().1).unwrap_or(3))
+    }
 }
 
 #[cfg(test)]
@@ -1991,6 +2080,7 @@ mod tests {
         app.on_touch_action(1);
         assert!(app.gs.player.atk.is_some());
         let roars_before = app.gs.player.roars;
+        assert_eq!(app.hud_roars(), (roars_before, app.gs.player.max_roars));
         app.on_touch_action(2);
         assert!(app.gs.player.roars <= roars_before);
         let behind_before = app.gs.set.behind;

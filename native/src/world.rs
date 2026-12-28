@@ -1306,13 +1306,21 @@ impl GameState {
     }
 
     pub fn say(&mut self, text: impl Into<String>, big: bool) {
+        let msg = text.into();
+        let life = if big { 2.6 } else { 1.9 };
+        if let Some(existing) = self.msgs.iter_mut().find(|m| m.text == msg) {
+            existing.t = 0.0;
+            existing.life = life;
+            existing.big = big;
+            return;
+        }
         self.msgs.push(HudMessage {
-            text: text.into(),
+            text: msg,
             t: 0.0,
-            life: if big { 2.6 } else { 1.9 },
+            life,
             big,
         });
-        if self.msgs.len() > 3 {
+        if self.msgs.len() > 2 {
             self.msgs.remove(0);
         }
     }
@@ -1436,7 +1444,6 @@ impl GameState {
         self.player.ang = best_a;
         self.player.update_basis();
 
-        let name = w.def.name.clone();
         let sub = w.def.sub.clone();
         let goal_hint = if !w.goal_met {
             Some(w.goal.hint_text())
@@ -1445,9 +1452,9 @@ impl GameState {
         };
         self.world = Some(w);
         self.mode = GameMode::Play;
-        self.say(name, true);
+        // Floor title is permanently shown at top center, so only toast the subtitle & goal hint.
         if !sub.is_empty() {
-            self.say(sub, false);
+            self.say(sub, true);
         }
         if let Some(h) = goal_hint {
             if !h.is_empty() {

@@ -86,19 +86,22 @@ body {
 
 .btn-primary {
   background: var(--accent-gold);
-  color: #1a1500;
+  color: #20140f;
+  border-color: #20140f;
+  box-shadow: inset 0 2px 0 #fff1a8, inset 0 -2px 0 #c97b16, 0 3px 0 #20140f;
 }
 
 .btn-primary:hover {
   background: var(--accent-gold-hover);
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(244, 190, 56, 0.3);
+  box-shadow: inset 0 2px 0 #fff5c4, inset 0 -2px 0 #c97b16, 0 4px 0 #20140f;
 }
 
 .btn-secondary {
   background: var(--bg-card);
   color: var(--text-main);
-  border-color: var(--border-col);
+  border-color: #3b634a;
+  box-shadow: 0 2px 0 #070f0b;
 }
 
 .btn-secondary:hover {
@@ -122,10 +125,10 @@ body {
   width: 100%;
   aspect-ratio: 16 / 9;
   background: #000;
-  border-radius: 14px;
+  border-radius: 10px;
   overflow: hidden;
-  border: 2px solid #23452b;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.7), 0 0 20px rgba(74, 222, 128, 0.1);
+  border: 3px solid #3b634a;
+  box-shadow: 0 6px 0 #060b07, 0 12px 32px rgba(0, 0, 0, 0.65);
   transition: all 0.25s ease;
 }
 
@@ -150,9 +153,10 @@ body {
 .game-hint {
   font-size: 0.85rem;
   color: var(--text-muted);
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  display: block;
+  line-height: 1.5;
+  flex: 1 1 auto;
+  padding-right: 12px;
 }
 
 .game-hint kbd {
@@ -383,11 +387,9 @@ body {
   object-fit: cover;
   border-bottom: 1px solid var(--border-col);
 }
-.shot-card .html, body {
-  overflow-x: clip;
+.shot-card .body {
+  padding: 14px 18px 18px;
 }
-
-body { padding: 14px 18px 18px; }
 .shot-card p { font-size: 0.93rem; }
 
 .track-list { overflow-x: auto; }
@@ -424,13 +426,19 @@ body { padding: 14px 18px 18px; }
 @media (max-height: 500px) {
   .game-container.expanded .exit-full-btn {
     position: absolute;
-    top: 6px;
-    right: 8px;
+    top: 8px;
+    left: 112px;
+    right: auto;
+    height: 34px;
     margin: 0;
-    padding: 4px 10px;
+    padding: 0 12px;
     font-size: 0.76rem;
+    border-radius: 6px;
+    border: 2px solid #20140f;
     z-index: 1000000;
-    background: rgba(17, 24, 18, 0.78);
+    background: rgba(26, 53, 39, 0.92);
+    color: #f7f0dd;
+    box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.16), 0 2px 0 #20140f;
   }
 }
 </style>

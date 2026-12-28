@@ -29,6 +29,9 @@ pub enum SfxKind {
     TallyRow(bool), // true = positive chime, false = penalty drop
     RankSlam(u8),   // 0=S, 1=A, 2=B, 3=C, 4=D
     NewBest,
+    UiMove,
+    UiConfirm,
+    UiBack,
 }
 
 #[derive(Debug, Clone)]

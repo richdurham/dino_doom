@@ -299,6 +299,9 @@ fn all_sfx_variants_render_finite_and_balanced() {
         SfxKind::RankSlam(3),
         SfxKind::RankSlam(4),
         SfxKind::NewBest,
+        SfxKind::UiMove,
+        SfxKind::UiConfirm,
+        SfxKind::UiBack,
     ];
     for kind in kinds {
         let mut engine = make_audio();

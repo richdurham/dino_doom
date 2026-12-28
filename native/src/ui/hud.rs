@@ -24,14 +24,21 @@ const HEART_PIXELS: [&[u8; 13]; 12] = [
     b"......O......",
 ];
 
-fn draw_heart_px(c: &mut Canvas, x: i32, y: i32, fill_amt: f32) {
+fn draw_heart_px(c: &mut Canvas, x: i32, y: i32, fill_amt: f32, pulse: f32) {
     let px = 3i32;
     let empty_outline = rgba(32, 20, 15, 205);
-    let fill_hi = rgba(0xff, 0xc2, 0xc8, 255);
-    let fill_main = rgba(0xff, 0x4b, 0x5c, 255);
+    let boost = (pulse * 40.0).round() as i32;
+    let hi_r = (0xff + boost).clamp(0, 255) as u8;
+    let hi_g = (0xc2 + boost).clamp(0, 255) as u8;
+    let hi_b = (0xc8 + boost).clamp(0, 255) as u8;
+    let mn_r = 0xffu8;
+    let mn_g = (0x4b + boost).clamp(0, 255) as u8;
+    let mn_b = (0x5c + boost).clamp(0, 255) as u8;
+    let fill_hi = rgba(hi_r, hi_g, hi_b, 255);
+    let fill_main = rgba(mn_r, mn_g, mn_b, 255);
     let fill_sh = rgba(0xc8, 0x28, 0x3e, 255);
-    let slot_rim = rgba(0x4a, 0x5c, 0x52, 165);
-    let slot_bg = rgba(0x16, 0x26, 0x1e, 165);
+    let slot_rim = rgba(0x4a, 0x5c, 0x52, 175);
+    let slot_bg = rgba(0x16, 0x26, 0x1e, 175);
     for (row, line) in HEART_PIXELS.iter().enumerate() {
         for (col, &ch) in line.iter().enumerate() {
             if ch == b'.' {
@@ -74,12 +81,16 @@ fn draw_fp_claws(c: &mut Canvas, art: &ArtBank, gs: &GameState) {
         None => (0, 0.0),
     };
 
+    // Preserve exact 16:9 arm proportions on Hor+ ultrawide viewports by splitting left/right arms.
     if let Some(claws) = art.sprites.get("fp_claw") {
         let frame = &claws[frame_idx % claws.len()];
-        let ax = (-18.0 + dx).round() as i32;
+        let mid = frame.w / 2;
+        let half_w = 498i32;
         let ay = (-12.0 + (dy + punch_y).max(-8.0)).round() as i32;
-        // Slightly oversized so left, right, and bottom edges stay flush while bobbing/swimming.
-        c.blit_sprite_nearest(frame, ax, ay, c.w as i32 + 36, 560);
+        let lx = (-18.0 + dx).round() as i32;
+        let rx = c.w as i32 - half_w + 18 + dx.round() as i32;
+        c.blit_sprite_sub_nearest(frame, 0, mid, lx, ay, half_w, 560);
+        c.blit_sprite_sub_nearest(frame, mid, frame.w, rx, ay, half_w, 560);
     }
 }
 
@@ -93,28 +104,64 @@ fn draw_fp_jaws(c: &mut Canvas, art: &ArtBank, gs: &GameState) {
     };
     if bite_close > 0.01 {
         let cw = c.w as i32;
+        let s = cw as f32 / 960.0;
+        let jh = (286.0 * s).round() as i32;
         if let Some(top) = art.sprites.get("fp_jaw_top").and_then(|v| v.first()) {
-            let ty = lerp(-286.0, 0.0, bite_close).round() as i32;
-            c.blit_sprite_nearest(top, 0, ty, cw, 286);
+            let ty = lerp(-jh as f32, (286 - jh) as f32, bite_close).round() as i32;
+            c.blit_sprite_nearest(top, 0, ty, cw, jh);
         }
         if let Some(bot) = art.sprites.get("fp_jaw_bot").and_then(|v| v.first()) {
             let by = lerp(540.0, 254.0, bite_close).round() as i32;
-            c.blit_sprite_nearest(bot, 0, by, cw, 286);
+            c.blit_sprite_nearest(bot, 0, by, cw, jh);
         }
     }
 }
 
-fn draw_minimap(c: &mut Canvas, gs: &GameState) {
+fn draw_edge_vignette(c: &mut Canvas, r: u8, g: u8, b: u8, edge_a: u8, center_a: u8) {
+    let cw = c.w as i32;
+    let ch = UH as i32;
+    if center_a > 0 {
+        c.fill_rect(0, 0, cw, ch, rgba(r, g, b, center_a));
+    }
+    if edge_a == 0 {
+        return;
+    }
+    let band = 40i32;
+    c.fill_gradient_v(0, 0, cw, band, rgba(r, g, b, edge_a), rgba(r, g, b, 0));
+    c.fill_gradient_v(0, ch - band, cw, band, rgba(r, g, b, 0), rgba(r, g, b, edge_a));
+    let strips = 10i32;
+    let sw = 4i32;
+    for i in 0..strips {
+        let t = 1.0 - i as f32 / strips as f32;
+        let a = (edge_a as f32 * t) as u8;
+        if a > 0 {
+            c.fill_rect(i * sw, 0, sw, ch, rgba(r, g, b, a));
+            c.fill_rect(cw - (i + 1) * sw, 0, sw, ch, rgba(r, g, b, a));
+        }
+    }
+}
+
+fn draw_minimap(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState) {
     let Some(ref w) = gs.world else {
         return;
     };
-    let cs = 6.4f32; // 3.2 * 2
+    let cs = 5.8f32;
     let size = (MW as f32 * cs) as i32;
     let ox = c.w as i32 - size - 18;
-    let oy = 18i32;
+    let oy = 16i32;
 
-    c.fill_rect(ox - 10, oy - 10, size + 20, size + 20, rgba(13, 31, 24, 184));
-    c.stroke_rect(ox - 10, oy - 10, size + 20, size + 20, 2, rgba(240, 230, 205, 140));
+    c.fill_pixel_panel(
+        ox - 8,
+        oy - 8,
+        size + 16,
+        size + 16,
+        rgba(13, 31, 24, 210),
+        rgba(59, 99, 74, 220),
+        rgba(8, 20, 14, 240),
+        INK,
+    );
+    // Subtle inner rim
+    c.stroke_rect(ox - 2, oy - 2, size + 4, size + 4, 1, rgba(216, 204, 176, 95));
 
     for y in 0..MH {
         for x in 0..MW {
@@ -169,10 +216,10 @@ fn draw_minimap(c: &mut Canvas, gs: &GameState) {
             continue;
         };
         c.fill_rect(
-            ox + (t.x * cs - 2.8) as i32,
-            oy + (t.y * cs - 2.8) as i32,
-            6,
-            6,
+            ox + (t.x * cs - 2.6) as i32,
+            oy + (t.y * cs - 2.6) as i32,
+            5,
+            5,
             col,
         );
     }
@@ -182,10 +229,24 @@ fn draw_minimap(c: &mut Canvas, gs: &GameState) {
     let dx = gs.player.dir_x;
     let dy = gs.player.dir_y;
     c.fill_triangle(
-        (px + dx * 10.0, py + dy * 10.0),
-        (px - dx * 6.0 - dy * 6.0, py - dy * 6.0 + dx * 6.0),
-        (px - dx * 6.0 + dy * 6.0, py - dy * 6.0 - dx * 6.0),
+        (px + dx * 9.0, py + dy * 9.0),
+        (px - dx * 5.0 - dy * 5.0, py - dy * 5.0 + dx * 5.0),
+        (px - dx * 5.0 + dy * 5.0, py - dy * 5.0 - dx * 5.0),
         rgba(255, 255, 255, 255),
+    );
+
+    // Compact corner compass marker
+    c.draw_text_outlined(
+        fonts,
+        "N",
+        ox as f32 + size as f32 * 0.5,
+        (oy - 6) as f32,
+        11,
+        rgba(0xff, 0xd2, 0x3f, 220),
+        INK,
+        1,
+        TextAlign::Center,
+        1.0,
     );
 }
 
@@ -194,35 +255,45 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         return;
     };
 
-    // Draw 1st-person claws behind HUD counters/labels so "Roar (R)" and stars stay legible.
+    // Draw 1st-person claws behind HUD counters/labels so vitals and ticker stay legible.
     if gs.player.view < 0.4 {
         draw_fp_claws(c, art, gs);
     }
 
     let cw = c.w as i32;
     let cx = cw as f32 * 0.5;
-    // Scrims
+    // Soft edge scrims
     c.fill_gradient_v(0, 0, cw, 92, rgba(10, 22, 17, 108), rgba(10, 22, 17, 0));
-    c.fill_gradient_v(0, 420, cw, 120, rgba(10, 22, 17, 0), rgba(10, 22, 17, 115));
+    c.fill_gradient_v(0, 460, cw, 80, rgba(10, 22, 17, 0), rgba(10, 22, 17, 92));
 
-    // Pixel-retro heart containers (full / half / empty)
+    // Safe-zone offset: leaves y=0..64 clear for mobile landscape top utility buttons (II / View / Exit).
+    let vy = if gs.touch_on { 62 } else { 16 };
+
+    // Row 1: Pixel-retro heart containers (full / half / empty) with low-HP heartbeat pulse
     let hearts = 5;
     let per = gs.player.max_hp / hearts as f32;
+    let low_hp = gs.player.hp > 0.0 && gs.player.hp <= per * 1.5;
+    let pulse = if low_hp {
+        0.5 + 0.5 * (w.time * 9.0).sin()
+    } else {
+        0.0
+    };
     for i in 0..hearts {
         let fill_amt = clamp((gs.player.hp - i as f32 * per) / per, 0.0, 1.0);
-        draw_heart_px(c, 24 + i * 46, 20, fill_amt);
+        let hp_pulse = if fill_amt > 0.0 { pulse } else { 0.0 };
+        draw_heart_px(c, 20 + i * 42, vy, fill_amt, hp_pulse);
     }
 
-    // Eggs, Key, Score
+    // Row 2: Eggs + Key
     if let Some(egg) = art.icons.get("egg") {
-        c.blit_icon(egg, 24, 80, 48, 48, 1.0);
+        c.blit_icon(egg, 20, vy + 42, 38, 38, 1.0);
     }
     c.draw_text_arcade(
         fonts,
         &format!("{}/{}", w.eggs, w.eggs_total),
-        78.0,
-        106.0,
-        30,
+        64.0,
+        (vy + 61) as f32,
+        22,
         rgba(0xff, 0xff, 0xff, 255),
         rgba(0xff, 0xf6, 0xd8, 255),
         rgba(0xe0, 0xcf, 0xb0, 255),
@@ -232,15 +303,29 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
     );
     if gs.player.keys > 0 {
         if let Some(key) = art.icons.get("key") {
-            c.blit_icon(key, 178, 76, 52, 52, 1.0);
+            c.blit_icon(key, 152, vy + 40, 40, 40, 1.0);
         }
     }
+
+    // Row 3: Clear PTS Score readout
+    c.draw_text_outlined(
+        fonts,
+        "PTS",
+        22.0,
+        (vy + 98) as f32,
+        16,
+        rgba(0xd8, 0xc8, 0x98, 255),
+        INK,
+        2,
+        TextAlign::Left,
+        1.0,
+    );
     c.draw_text_arcade(
         fonts,
         &gs.total_score.to_string(),
-        26.0,
-        156.0,
-        30,
+        76.0,
+        (vy + 98) as f32,
+        22,
         rgba(0xff, 0xf5, 0xb8, 255),
         rgba(0xff, 0xd2, 0x3f, 255),
         rgba(0xe6, 0x9a, 0x1c, 255),
@@ -249,35 +334,47 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         1.0,
     );
 
-    // Roar charges
-    let roar_x = (cx as i32 + 120).min(cw - 200);
-    if let Some(star) = art.icons.get("star") {
-        for i in 0..gs.player.max_roars {
-            let a = if i < gs.player.roars { 1.0 } else { 0.22 };
-            c.blit_icon(star, roar_x + i * 52, 480, 48, 48, a);
-        }
-    }
+    // Row 4: Roar charges grouped cleanly with vitals (zero clash with 1P claws or touch pad)
     let roar_label = if gs.touch_on {
-        "Roar".to_string()
+        "ROAR".to_string()
     } else if gs.pad_on {
-        "Roar (Y)".to_string()
+        "ROAR (Y)".to_string()
     } else {
-        format!("Roar ({})", KeyBindings::display_key(&gs.set.keys.roar))
+        format!("ROAR ({})", KeyBindings::display_key(&gs.set.keys.roar))
     };
+    let lw = fonts.measure(&roar_label, 15).ceil() as i32;
     c.draw_text_outlined(
         fonts,
         &roar_label,
-        roar_x as f32,
-        466.0,
-        20,
+        22.0,
+        (vy + 128) as f32,
+        15,
         rgba(0xff, 0xf6, 0xd8, 255),
         INK,
         2,
         TextAlign::Left,
         1.0,
     );
+    if let Some(star) = art.icons.get("star") {
+        let stars_w = gs.player.max_roars * 30;
+        let (sx0, sy0) = if 22 + lw + 10 + stars_w <= 290 {
+            (22 + lw + 10, vy + 114)
+        } else {
+            (20, vy + 142)
+        };
+        for i in 0..gs.player.max_roars {
+            let a = if i < gs.player.roars { 1.0 } else { 0.24 };
+            c.blit_icon(star, sx0 + i * 30, sy0, 28, 28, a);
+        }
+    }
 
-    if !gs.touch_on {
+    // Desktop bottom control hint (centered, gently fades out after 8.5s of play)
+    if !gs.touch_on && w.time < 11.5 {
+        let fade = if w.time > 8.5 {
+            clamp((11.5 - w.time) / 3.0, 0.0, 1.0)
+        } else {
+            1.0
+        };
         let hint = if gs.pad_on {
             "RT/X Claw  •  LT/A Bite  •  Y Roar  •  L3 View  •  Start Pause".to_string()
         } else {
@@ -288,17 +385,23 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
                 KeyBindings::display_key(&gs.set.keys.toggle_view),
             )
         };
+        let hw = fonts.measure(&hint, 13).ceil() as i32 + 24;
+        let hx = (cx as i32 - hw / 2).max(12);
+        let bg_a = (150.0 * fade) as u8;
+        if bg_a > 4 {
+            c.fill_rect(hx, 508, hw, 22, rgba(10, 22, 17, bg_a));
+        }
         c.draw_text_outlined(
             fonts,
             &hint,
-            cx - 85.0,
-            522.0,
+            cx,
+            519.0,
             13,
-            rgba(247, 240, 221, 225),
+            rgba(247, 240, 221, 235),
             INK,
             1,
             TextAlign::Center,
-            1.0,
+            fade,
         );
     }
 
@@ -307,7 +410,7 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         fonts,
         &w.def.name,
         cx,
-        30.0,
+        24.0,
         22,
         rgba(0xff, 0xff, 0xff, 255),
         rgba(0xf7, 0xf0, 0xdd, 255),
@@ -317,30 +420,76 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         1.0,
     );
 
-    // Boss health bar
+    // Boss health bar (beveled frame + quarter ticks + overheat badge)
+    let has_boss = w.active_boss_idx().is_some();
     if let Some(bi) = w.active_boss_idx() {
         let boss = &w.things[bi];
         let bw = 340i32;
+        let bh = 18i32;
         let bx = cx as i32 - bw / 2;
-        let by = 54i32;
+        let by = 44i32;
         let f = clamp(boss.hp / boss.max_hp.max(1.0), 0.0, 1.0);
-        c.fill_rect(bx - 4, by - 4, bw + 8, 20, rgba(10, 22, 17, 184));
-        let bar_col = if boss.overheat {
-            rgba(0xff, 0x8a, 0x1f, 255)
-        } else {
-            rgba(0xff, 0x5d, 0x6c, 255)
-        };
-        c.fill_rect(bx, by, (bw as f32 * f) as i32, 12, bar_col);
+        c.fill_pixel_bevel_rect(
+            bx - 4,
+            by - 4,
+            bw + 8,
+            bh + 8,
+            rgba(12, 24, 18, 230),
+            rgba(59, 99, 74, 210),
+            rgba(8, 16, 12, 245),
+            INK,
+        );
+        let fill_w = (bw as f32 * f) as i32;
+        if fill_w > 0 {
+            let (hi, mid, lo) = if boss.overheat {
+                (
+                    rgba(0xff, 0xd4, 0x70, 255),
+                    rgba(0xff, 0x8a, 0x1f, 255),
+                    rgba(0xb8, 0x45, 0x0c, 255),
+                )
+            } else {
+                (
+                    rgba(0xff, 0x9e, 0xa8, 255),
+                    rgba(0xff, 0x5d, 0x6c, 255),
+                    rgba(0xb8, 0x28, 0x3b, 255),
+                )
+            };
+            c.fill_rect(bx, by, fill_w, 4, hi);
+            c.fill_rect(bx, by + 4, fill_w, bh - 8, mid);
+            c.fill_rect(bx, by + bh - 4, fill_w, 4, lo);
+        }
+        // Subtle quarter tick notches
+        for q in 1..4 {
+            let tx = bx + (bw * q) / 4;
+            c.fill_rect(tx, by, 2, bh, rgba(16, 10, 8, 130));
+        }
         if let Some(def) = boss.dino_def() {
+            let plate_txt = if boss.overheat {
+                format!("{} • OVERHEAT!", def.name)
+            } else {
+                def.name.to_string()
+            };
+            let pw = fonts.measure(&plate_txt, 16).ceil() as i32 + 24;
+            let px = cx as i32 - pw / 2;
+            c.fill_rect(px, by + 24, pw, 22, rgba(12, 24, 18, 200));
+            c.stroke_rect(px, by + 24, pw, 22, 1, rgba(255, 140, 120, 110));
             c.draw_text_arcade(
                 fonts,
-                def.name,
+                &plate_txt,
                 cx,
-                (by + 34) as f32,
-                20,
+                (by + 35) as f32,
+                16,
                 rgba(0xff, 0xf0, 0xe6, 255),
-                rgba(0xff, 0x9b, 0x8a, 255),
-                rgba(0xe0, 0x4f, 0x5f, 255),
+                if boss.overheat {
+                    rgba(0xff, 0xb8, 0x4d, 255)
+                } else {
+                    rgba(0xff, 0x9b, 0x8a, 255)
+                },
+                if boss.overheat {
+                    rgba(0xd9, 0x5d, 0x16, 255)
+                } else {
+                    rgba(0xe0, 0x4f, 0x5f, 255)
+                },
                 INK,
                 TextAlign::Center,
                 1.0,
@@ -348,20 +497,41 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         }
     }
 
-    draw_minimap(c, gs);
+    draw_minimap(c, fonts, gs);
 
-    // Fading messages
-    for (i, m) in gs.msgs.iter().enumerate() {
+    // Non-blocking upper-center event ticker (max 2 messages, below floor name / boss bar)
+    let ticker_base_y = if has_boss { 108.0 } else { 58.0 };
+    for (i, m) in gs.msgs.iter().rev().take(2).enumerate() {
         let fade = clamp((m.life - m.t) * 2.5, 0.0, 1.0) * clamp(m.t * 6.0, 0.0, 1.0);
-        let y = (if gs.player.view > 0.5 { 96.0 } else { 208.0 } - i as f32 * 18.0) * SCALE;
-        let sz = if m.big { 34 } else { 26 };
+        if fade <= 0.02 {
+            continue;
+        }
+        let y = ticker_base_y + i as f32 * 30.0;
+        let sz = if m.big { 18 } else { 15 };
+        let max_pill_w = (cw - 440).max(220);
+        let tw = fonts.measure(&m.text, sz).ceil() as i32;
+        let pw = (tw + 26).min(max_pill_w);
+        let px = cx as i32 - pw / 2;
+        let py = y.round() as i32 - 13;
+        c.fill_pixel_panel(
+            px,
+            py,
+            pw,
+            26,
+            rgba(12, 26, 20, (205.0 * fade) as u8),
+            rgba(59, 99, 74, (190.0 * fade) as u8),
+            rgba(8, 18, 13, (220.0 * fade) as u8),
+            rgba(32, 20, 15, (235.0 * fade) as u8),
+        );
+        // Clip text cleanly by dropping down to 13px if a long sentence would overflow max_pill_w.
+        let draw_sz = if tw + 26 > max_pill_w { 13 } else { sz };
         if m.big {
             c.draw_text_arcade(
                 fonts,
                 &m.text,
                 cx,
                 y,
-                sz,
+                draw_sz,
                 rgba(0xff, 0xf5, 0xb8, 255),
                 rgba(0xff, 0xd2, 0x3f, 255),
                 rgba(0xe6, 0x9a, 0x1c, 255),
@@ -370,16 +540,15 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
                 fade,
             );
         } else {
-            c.draw_text_arcade(
+            c.draw_text_outlined(
                 fonts,
                 &m.text,
                 cx,
                 y,
-                sz,
-                rgba(0xff, 0xff, 0xff, 255),
+                draw_sz,
                 rgba(0xf7, 0xf0, 0xdd, 255),
-                rgba(0xd4, 0xc8, 0xaf, 255),
                 INK,
+                1,
                 TextAlign::Center,
                 fade,
             );
@@ -391,12 +560,26 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         draw_fp_jaws(c, art, gs);
     }
 
-    // Full-screen tints
+    // Tactile edge vignettes instead of blinding solid screen washes
     if gs.hit_fx > 0.0 {
-        c.fill_rect(0, 0, cw, UH as i32, rgba(255, 60, 60, (gs.hit_fx * 82.0).clamp(0.0, 255.0) as u8));
+        draw_edge_vignette(
+            c,
+            255,
+            52,
+            52,
+            (gs.hit_fx * 155.0).clamp(0.0, 255.0) as u8,
+            (gs.hit_fx * 28.0).clamp(0.0, 255.0) as u8,
+        );
     }
     if gs.heal_fx > 0.0 {
-        c.fill_rect(0, 0, cw, UH as i32, rgba(120, 255, 150, (gs.heal_fx * 51.0).clamp(0.0, 255.0) as u8));
+        draw_edge_vignette(
+            c,
+            110,
+            255,
+            148,
+            (gs.heal_fx * 115.0).clamp(0.0, 255.0) as u8,
+            (gs.heal_fx * 20.0).clamp(0.0, 255.0) as u8,
+        );
     }
     if gs.roar_fx > 0.0 {
         for k in 0..3 {
@@ -414,7 +597,7 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         }
     }
     if gs.player.inv_t > 0.45 {
-        let a = ((gs.player.inv_t - 0.45) * 0.3 * 255.0).clamp(0.0, 255.0) as u8;
+        let a = ((gs.player.inv_t - 0.45) * 0.22 * 255.0).clamp(0.0, 255.0) as u8;
         c.fill_rect(0, 0, cw, UH as i32, rgba(255, 255, 255, a));
     }
     let _ = TAU;

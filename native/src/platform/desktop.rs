@@ -309,7 +309,11 @@ fn menu_step_dir(
 ) {
     match dir {
         1 | 2 => {
+            let prev = ms.focus;
             ms.focus = crate::ui::menus::spatial_menu_move(&ms.widgets, ms.focus, dir);
+            if ms.focus != prev {
+                gs.push_sfx(crate::events::SfxKind::UiMove);
+            }
         }
         3 | 4 => {
             let sign = if dir == 3 { -1.0 } else { 1.0 };
@@ -332,7 +336,11 @@ fn menu_step_dir(
             if let Some(a) = adjusted {
                 apply_menu_action(gs, ms, ed, window, a);
             } else {
+                let prev = ms.focus;
                 ms.focus = crate::ui::menus::spatial_menu_move(&ms.widgets, ms.focus, dir);
+                if ms.focus != prev {
+                    gs.push_sfx(crate::events::SfxKind::UiMove);
+                }
             }
         }
         _ => {}
@@ -349,32 +357,46 @@ fn run_editor_action(
 ) {
     match action {
         EditorAction::ExportJson => {
+            gs.push_sfx(crate::events::SfxKind::UiConfirm);
             let json = ed.export_to_disk(gs);
             let _ = video.clipboard().set_clipboard_text(&json);
         }
-        EditorAction::ImportJson => match video.clipboard().clipboard_text() {
-            Ok(txt) => {
-                if let Err(err) = ed.import_from_str(gs, &txt) {
-                    ed.note = err.to_string();
+        EditorAction::ImportJson => {
+            gs.push_sfx(crate::events::SfxKind::UiConfirm);
+            match video.clipboard().clipboard_text() {
+                Ok(txt) => {
+                    if let Err(err) = ed.import_from_str(gs, &txt) {
+                        ed.note = err.to_string();
+                    }
                 }
+                Err(_) => ed.note = "Could not read clipboard.".to_string(),
             }
-            Err(_) => ed.note = "Could not read clipboard.".to_string(),
-        },
+        }
         EditorAction::AdjustCeilH(v) => {
             if let Some((ux, rect)) = ux_opt {
                 let t = ((ux - rect.x) as f32 / rect.w.max(1) as f32).clamp(0.0, 1.0);
                 ed.apply_action(gs, EditorAction::AdjustCeilH(1.0 + t * 3.0));
             } else {
+                gs.push_sfx(crate::events::SfxKind::UiMove);
                 ed.apply_action(gs, EditorAction::AdjustCeilH(v + 0.25));
             }
         }
         EditorAction::SelectTile(ch) => {
+            gs.push_sfx(crate::events::SfxKind::UiConfirm);
             ed.apply_action(gs, EditorAction::SelectTile(ch));
             if from_key_or_pad {
                 ed.focus = EditorFocus::Grid;
             }
         }
-        other => ed.apply_action(gs, other),
+        EditorAction::Close | EditorAction::CancelConfirm => {
+            gs.push_sfx(crate::events::SfxKind::UiBack);
+            ed.apply_action(gs, action);
+        }
+        EditorAction::Paint { .. } => ed.apply_action(gs, action),
+        other => {
+            gs.push_sfx(crate::events::SfxKind::UiConfirm);
+            ed.apply_action(gs, other);
+        }
     }
 }
 
@@ -388,6 +410,7 @@ fn step_editor_dir(
     if ed.confirm != EditorConfirm::None {
         if dir == 3 || dir == 4 {
             ed.confirm_yes = !ed.confirm_yes;
+            gs.push_sfx(crate::events::SfxKind::UiMove);
         }
         return;
     }
@@ -408,11 +431,16 @@ fn step_editor_dir(
                     if let EditorAction::AdjustCeilH(v) = hb.action {
                         let delta = if dir == 3 { -0.1 } else { 0.1 };
                         ed.apply_action(gs, EditorAction::AdjustCeilH(v + delta));
+                        gs.push_sfx(crate::events::SfxKind::UiMove);
                         return;
                     }
                 }
             }
+            let prev = ed.ui_focus;
             ed.move_ui_focus(dir);
+            if ed.ui_focus != prev {
+                gs.push_sfx(crate::events::SfxKind::UiMove);
+            }
         }
     }
 }
@@ -424,6 +452,15 @@ fn apply_menu_action(
     window: &mut sdl2::video::Window,
     action: UiAction,
 ) {
+    match &action {
+        UiAction::PressStart | UiAction::OpenUrl(_) | UiAction::Quit => {}
+        UiAction::Back | UiAction::ToTitle => gs.push_sfx(crate::events::SfxKind::UiBack),
+        UiAction::AdjustLook(_)
+        | UiAction::AdjustStick(_)
+        | UiAction::AdjustMusicVol(_)
+        | UiAction::AdjustSfxVol(_) => gs.push_sfx(crate::events::SfxKind::UiMove),
+        _ => gs.push_sfx(crate::events::SfxKind::UiConfirm),
+    }
     match action {
         UiAction::PressStart => {
             gs.push_sfx(crate::events::SfxKind::Roar);
@@ -778,16 +815,28 @@ pub fn run_app() -> Result<(), String> {
                         GameMode::Editor => {
                             if ed.confirm != EditorConfirm::None {
                                 match button {
-                                    Button::DPadLeft | Button::DPadRight => ed.confirm_yes = !ed.confirm_yes,
+                                    Button::DPadLeft | Button::DPadRight => {
+                                        ed.confirm_yes = !ed.confirm_yes;
+                                        gs.push_sfx(crate::events::SfxKind::UiMove);
+                                    }
                                     Button::A | Button::Start => {
                                         let act = match (ed.confirm_yes, ed.confirm) {
                                             (true, EditorConfirm::Reset) => EditorAction::ConfirmReset,
                                             (true, EditorConfirm::PlaytestWithErrors) => EditorAction::ConfirmPlaytest,
                                             _ => EditorAction::CancelConfirm,
                                         };
+                                        let sfx = if matches!(act, EditorAction::CancelConfirm) {
+                                            crate::events::SfxKind::UiBack
+                                        } else {
+                                            crate::events::SfxKind::UiConfirm
+                                        };
+                                        gs.push_sfx(sfx);
                                         ed.apply_action(&mut gs, act);
                                     }
-                                    Button::B => ed.apply_action(&mut gs, EditorAction::CancelConfirm),
+                                    Button::B => {
+                                        gs.push_sfx(crate::events::SfxKind::UiBack);
+                                        ed.apply_action(&mut gs, EditorAction::CancelConfirm);
+                                    }
                                     _ => {}
                                 }
                             } else {
@@ -796,13 +845,24 @@ pub fn run_app() -> Result<(), String> {
                                         if ed.focus == EditorFocus::Ui {
                                             ed.focus = EditorFocus::Grid;
                                             ed.editing_name = false;
+                                            gs.push_sfx(crate::events::SfxKind::UiMove);
                                         } else {
+                                            gs.push_sfx(crate::events::SfxKind::UiBack);
                                             ed.close(&mut gs);
                                         }
                                     }
-                                    Button::Y => ed.toggle_focus(),
-                                    Button::LeftShoulder => ed.cycle_brush(-1),
-                                    Button::RightShoulder => ed.cycle_brush(1),
+                                    Button::Y => {
+                                        ed.toggle_focus();
+                                        gs.push_sfx(crate::events::SfxKind::UiMove);
+                                    }
+                                    Button::LeftShoulder => {
+                                        ed.cycle_brush(-1);
+                                        gs.push_sfx(crate::events::SfxKind::UiMove);
+                                    }
+                                    Button::RightShoulder => {
+                                        ed.cycle_brush(1);
+                                        gs.push_sfx(crate::events::SfxKind::UiMove);
+                                    }
                                     Button::Start => ed.apply_action(&mut gs, EditorAction::Playtest),
                                     Button::RightStick => ed.pick_under_cursor(),
                                     Button::DPadUp => step_editor_dir(&mut gs, &mut ed, 1, false, false),
@@ -932,10 +992,13 @@ pub fn run_app() -> Result<(), String> {
                         if gs.mode == GameMode::Editor {
                             if ed.confirm != EditorConfirm::None {
                                 ed.confirm = EditorConfirm::None;
+                                gs.push_sfx(crate::events::SfxKind::UiBack);
                             } else if ed.focus == EditorFocus::Ui {
                                 ed.focus = EditorFocus::Grid;
                                 ed.editing_name = false;
+                                gs.push_sfx(crate::events::SfxKind::UiMove);
                             } else {
+                                gs.push_sfx(crate::events::SfxKind::UiBack);
                                 ed.close(&mut gs);
                             }
                         } else if matches!(gs.mode, GameMode::Settings | GameMode::Controls | GameMode::Credits) {
@@ -951,6 +1014,7 @@ pub fn run_app() -> Result<(), String> {
                             match kc {
                                 Keycode::Left | Keycode::Right | Keycode::A | Keycode::D | Keycode::Tab => {
                                     ed.confirm_yes = !ed.confirm_yes;
+                                    gs.push_sfx(crate::events::SfxKind::UiMove);
                                 }
                                 Keycode::Return | Keycode::Space => {
                                     let act = match (ed.confirm_yes, ed.confirm) {
@@ -958,6 +1022,12 @@ pub fn run_app() -> Result<(), String> {
                                         (true, EditorConfirm::PlaytestWithErrors) => EditorAction::ConfirmPlaytest,
                                         _ => EditorAction::CancelConfirm,
                                     };
+                                    let sfx = if matches!(act, EditorAction::CancelConfirm) {
+                                        crate::events::SfxKind::UiBack
+                                    } else {
+                                        crate::events::SfxKind::UiConfirm
+                                    };
+                                    gs.push_sfx(sfx);
                                     ed.apply_action(&mut gs, act);
                                 }
                                 _ => {}
@@ -968,17 +1038,29 @@ pub fn run_app() -> Result<(), String> {
                                 || *held_keys.get(&Keycode::Delete).unwrap_or(&false)
                                 || *held_keys.get(&Keycode::X).unwrap_or(&false);
                             match kc {
-                                Keycode::Tab => ed.toggle_focus(),
-                                Keycode::F5 => ed.apply_action(&mut gs, EditorAction::Playtest),
-                                Keycode::LeftBracket | Keycode::Q => ed.cycle_brush(-1),
-                                Keycode::RightBracket | Keycode::E => ed.cycle_brush(1),
-                                Keycode::Num0 => ed.apply_action(&mut gs, EditorAction::SelectFloor(0)),
-                                Keycode::Num1 => ed.apply_action(&mut gs, EditorAction::SelectFloor(1)),
-                                Keycode::Num2 => ed.apply_action(&mut gs, EditorAction::SelectFloor(2)),
-                                Keycode::Num3 => ed.apply_action(&mut gs, EditorAction::SelectFloor(3)),
-                                Keycode::Num4 => ed.apply_action(&mut gs, EditorAction::SelectFloor(4)),
-                                Keycode::Num5 => ed.apply_action(&mut gs, EditorAction::SelectFloor(5)),
-                                Keycode::Num6 => ed.apply_action(&mut gs, EditorAction::SelectFloor(6)),
+                                Keycode::Tab => {
+                                    ed.toggle_focus();
+                                    gs.push_sfx(crate::events::SfxKind::UiMove);
+                                }
+                                Keycode::F5 => {
+                                    gs.push_sfx(crate::events::SfxKind::UiConfirm);
+                                    ed.apply_action(&mut gs, EditorAction::Playtest);
+                                }
+                                Keycode::LeftBracket | Keycode::Q => {
+                                    ed.cycle_brush(-1);
+                                    gs.push_sfx(crate::events::SfxKind::UiMove);
+                                }
+                                Keycode::RightBracket | Keycode::E => {
+                                    ed.cycle_brush(1);
+                                    gs.push_sfx(crate::events::SfxKind::UiMove);
+                                }
+                                Keycode::Num0 => { gs.push_sfx(crate::events::SfxKind::UiConfirm); ed.apply_action(&mut gs, EditorAction::SelectFloor(0)); }
+                                Keycode::Num1 => { gs.push_sfx(crate::events::SfxKind::UiConfirm); ed.apply_action(&mut gs, EditorAction::SelectFloor(1)); }
+                                Keycode::Num2 => { gs.push_sfx(crate::events::SfxKind::UiConfirm); ed.apply_action(&mut gs, EditorAction::SelectFloor(2)); }
+                                Keycode::Num3 => { gs.push_sfx(crate::events::SfxKind::UiConfirm); ed.apply_action(&mut gs, EditorAction::SelectFloor(3)); }
+                                Keycode::Num4 => { gs.push_sfx(crate::events::SfxKind::UiConfirm); ed.apply_action(&mut gs, EditorAction::SelectFloor(4)); }
+                                Keycode::Num5 => { gs.push_sfx(crate::events::SfxKind::UiConfirm); ed.apply_action(&mut gs, EditorAction::SelectFloor(5)); }
+                                Keycode::Num6 => { gs.push_sfx(crate::events::SfxKind::UiConfirm); ed.apply_action(&mut gs, EditorAction::SelectFloor(6)); }
                                 Keycode::Up | Keycode::W => step_editor_dir(&mut gs, &mut ed, 1, paint_held, erase_held),
                                 Keycode::Down | Keycode::S => step_editor_dir(&mut gs, &mut ed, 2, paint_held, erase_held),
                                 Keycode::Left | Keycode::A => step_editor_dir(&mut gs, &mut ed, 3, paint_held, erase_held),
@@ -1041,11 +1123,15 @@ pub fn run_app() -> Result<(), String> {
                                     if !ms.widgets.is_empty() {
                                         let len = ms.widgets.len();
                                         let back = keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+                                        let prev = ms.focus;
                                         ms.focus = if back {
                                             (ms.focus + len - 1) % len
                                         } else {
                                             (ms.focus + 1) % len
                                         };
+                                        if ms.focus != prev {
+                                            gs.push_sfx(crate::events::SfxKind::UiMove);
+                                        }
                                     }
                                 }
                                 Keycode::Left | Keycode::A => menu_step_dir(&mut gs, &mut ms, &mut ed, canvas.window_mut(), 3),
@@ -1110,7 +1196,10 @@ pub fn run_app() -> Result<(), String> {
                         }
                         for (i, w) in ms.widgets.iter().enumerate() {
                             if w.rect.contains(ux, uy) {
-                                ms.focus = i;
+                                if ms.focus != i {
+                                    ms.focus = i;
+                                    gs.push_sfx(crate::events::SfxKind::UiMove);
+                                }
                                 break;
                             }
                         }

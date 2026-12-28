@@ -92,57 +92,82 @@ body.touch.playing #touchzone { display: block; }
 }
 body.touch.playing #pad { display: grid; }
 .tbtn {
-  width: clamp(48px, 17vmin, 88px);
-  height: clamp(48px, 17vmin, 88px);
-  border-radius: 50%;
+  width: clamp(48px, 16vmin, 84px);
+  height: clamp(48px, 16vmin, 84px);
+  border-radius: 12px;
   border: 3px solid #20140f;
   font-family: inherit;
   font-weight: 800;
-  font-size: clamp(11px, 3vmin, 17px);
+  font-size: clamp(11px, 2.9vmin, 16px);
   color: #20140f;
   background: #8be04e;
-  box-shadow: 0 3px 0 #20140f;
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.42), inset 0 -4px 0 rgba(0, 0, 0, 0.22), 0 4px 0 #20140f;
   touch-action: none;
   -webkit-touch-callout: none;
   cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
 }
 .tbtn:active {
-  transform: translateY(2px);
-  box-shadow: 0 1px 0 #20140f;
+  transform: translateY(3px);
+  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.16), 0 1px 0 #20140f;
 }
 #bRoar { grid-area: roar; background: #e85d3f; color: #f7f0dd; }
+#bRoar.empty {
+  background: #3d2c28;
+  color: rgba(247, 240, 221, 0.52);
+  border-color: rgba(32, 20, 15, 0.85);
+}
+.roar-pips {
+  display: flex;
+  gap: 3px;
+  pointer-events: none;
+}
+.roar-pip {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  border: 1px solid #20140f;
+  background: rgba(16, 10, 8, 0.45);
+}
+.roar-pip.on {
+  background: #ffd23f;
+}
 #bClaw { grid-area: claw; }
 #bBite {
   grid-area: bite;
-  width: clamp(58px, 21vmin, 108px);
-  height: clamp(58px, 21vmin, 108px);
-  font-size: clamp(12px, 3.4vmin, 19px);
+  width: clamp(58px, 20vmin, 104px);
+  height: clamp(58px, 20vmin, 104px);
+  font-size: clamp(12px, 3.3vmin, 18px);
   background: #f4be38;
 }
 
-/* Top-left compact touch bar (Pause + 1st/3rd-person View) */
+/* Top-left compact touch bar (Pause + 1st/3rd-person View) docked cleanly above HUD vitals */
 #topTouch {
   position: absolute;
-  top: 10px;
-  left: 12px;
+  top: 8px;
+  left: 10px;
   z-index: 20;
   display: none;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
 }
 body.touch.playing #topTouch { display: flex; }
 .tmini {
-  min-width: clamp(36px, 9vmin, 52px);
-  height: clamp(34px, 8.5vmin, 48px);
+  min-width: 38px;
+  height: 34px;
   padding: 0 10px;
-  border-radius: 10px;
-  border: 3px solid #20140f;
-  background: rgba(247, 240, 221, 0.9);
-  color: #20140f;
-  font-size: clamp(12px, 2.8vmin, 15px);
+  border-radius: 6px;
+  border: 2px solid #20140f;
+  background: #1a3527;
+  color: #f7f0dd;
+  font-size: 13px;
   font-weight: 800;
   font-family: inherit;
-  box-shadow: 0 2px 0 #20140f;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.18), inset 0 -2px 0 rgba(0, 0, 0, 0.35), 0 2px 0 #20140f;
   touch-action: none;
   -webkit-touch-callout: none;
   cursor: pointer;
@@ -176,7 +201,7 @@ body.touch.playing #topTouch { display: flex; }
 #loading {
   position: fixed;
   inset: 0;
-  background: #070f0b;
+  background: radial-gradient(circle at 50% 40%, #163024 0%, #070f0b 75%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -190,16 +215,24 @@ body.touch.playing #topTouch { display: flex; }
   pointer-events: none;
 }
 #loading h1 {
-  font-size: 1.8rem;
-  color: #f4be38;
-  letter-spacing: 0.02em;
+  font-size: 2rem;
+  font-weight: 900;
+  color: #ffd23f;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-shadow: 0 4px 0 #20140f, 0 6px 0 #4a230b;
 }
 #loading p {
   font-size: 0.95rem;
-  color: #94a3b8;
+  color: #c9d8cc;
+  background: rgba(16, 36, 27, 0.85);
+  border: 2px solid #3b634a;
+  padding: 6px 14px;
+  border-radius: 6px;
 }
+#loading #err:empty { display: none; }
 #err {
-  color: #f87171;
+  color: #ff9e9e;
   max-width: 480px;
   text-align: center;
   font-size: 0.9rem;
@@ -215,7 +248,12 @@ body.touch.playing #topTouch { display: flex; }
     <button id="bView" class="tmini" type="button" aria-label="Change view">View</button>
   </div>
   <div id="pad">
-    <button id="bRoar" class="tbtn" type="button">Roar</button>
+    <button id="bRoar" class="tbtn" type="button">
+      <span>Roar</span>
+      <span class="roar-pips" id="roarPips" aria-hidden="true">
+        <span class="roar-pip"></span><span class="roar-pip"></span><span class="roar-pip"></span>
+      </span>
+    </button>
     <button id="bClaw" class="tbtn" type="button">Claw</button>
     <button id="bBite" class="tbtn" type="button">Bite</button>
   </div>
@@ -320,6 +358,32 @@ body.touch.playing #topTouch { display: flex; }
   const loadingEl = document.getElementById('loading');
   const statusEl = document.getElementById('status');
   const errEl = document.getElementById('err');
+  const bRoarEl = document.getElementById('bRoar');
+  const roarPipsEl = document.getElementById('roarPips');
+  let lastRoars = -1;
+  let lastMaxRoars = -1;
+
+  function syncTouchHud() {
+    if (!wasm || !touchMode || !bRoarEl || !roarPipsEl) return;
+    if (!wasm.rex_hud_roars || !wasm.rex_hud_max_roars) return;
+    const roars = wasm.rex_hud_roars();
+    const maxR = Math.max(1, wasm.rex_hud_max_roars());
+    if (roars === lastRoars && maxR === lastMaxRoars) return;
+    lastRoars = roars;
+    lastMaxRoars = maxR;
+    bRoarEl.classList.toggle('empty', roars <= 0);
+    if (roarPipsEl.children.length !== maxR) {
+      roarPipsEl.innerHTML = '';
+      for (let i = 0; i < maxR; i++) {
+        const s = document.createElement('span');
+        s.className = 'roar-pip';
+        roarPipsEl.appendChild(s);
+      }
+    }
+    for (let i = 0; i < maxR; i++) {
+      roarPipsEl.children[i].classList.toggle('on', i < roars);
+    }
+  }
 
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
@@ -790,6 +854,7 @@ body.touch.playing #topTouch { display: flex; }
       pollGamepad();
       const flags = wasm.rex_tick(dt);
       handleFlags(flags);
+      syncTouchHud();
       blitFrame();
       pumpAudioChunks(3072);
     }

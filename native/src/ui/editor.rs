@@ -137,7 +137,7 @@ impl EditorState {
         if self.listen_track.is_some() {
             self.listen_track = TRACKS.iter().find(|t| t.id == lvl.music).map(|t| t.id);
         }
-        self.note = format!("Editing Floor {idx}: {}", lvl.name);
+        self.note = format!("Editing Floor {}: {}", idx + 1, lvl.name);
     }
 
     pub fn move_cursor(&mut self, dir: i8) {
@@ -421,7 +421,7 @@ impl EditorState {
         if gs.persist_saves {
             save_custom_levels(&gs.levels, &gs.factory_levels);
         }
-        self.note = format!("Floor {} reset to default.", self.floor_idx);
+        self.note = format!("Floor {} reset to default.", self.floor_idx + 1);
         self.confirm = EditorConfirm::None;
     }
 
@@ -583,6 +583,15 @@ fn draw_tile_pattern(c: &mut Canvas, px: i32, py: i32, w: i32, h: i32, info: &Ed
     }
 }
 
+fn category_accent(ch: char) -> u32 {
+    match ch {
+        '#' | '%' | 'B' | 'L' | 'G' | 'W' | 'R' | 'M' | 'I' | '=' | 'K' => rgba(0xe0, 0xa4, 0x4a, 255),
+        '.' | '~' | 'D' | 'T' => rgba(0x4f, 0x9c, 0xb4, 255),
+        'r' | 't' | 'p' | 'c' | 'b' | 'v' | 'C' | 'X' | 'S' => rgba(0xff, 0x6b, 0x6b, 255),
+        _ => rgba(0xa8, 0xdd, 0x6a, 255),
+    }
+}
+
 fn ed_btn(
     c: &mut Canvas,
     fonts: &mut FontCache,
@@ -597,8 +606,13 @@ fn ed_btn(
     action: EditorAction,
 ) {
     let rect = Rect::new(x, y, w, h);
-    c.fill_rounded_rect(x, y, w, h, 6, bg);
-    c.stroke_rounded_rect(x, y, w, h, 6, 1, rgba(255, 255, 255, 65));
+    let r = (bg & 0xff) as i32;
+    let g = ((bg >> 8) & 0xff) as i32;
+    let b = ((bg >> 16) & 0xff) as i32;
+    let hi = rgba((r + 36).min(255) as u8, (g + 36).min(255) as u8, (b + 36).min(255) as u8, 255);
+    let lo = rgba((r - 36).max(0) as u8, (g - 36).max(0) as u8, (b - 36).max(0) as u8, 255);
+    let border = if bg == rgba(0xff, 0xd2, 0x3f, 255) { INK } else { rgba(216, 204, 176, 120) };
+    c.fill_pixel_bevel_rect(x, y, w, h, bg, hi, lo, border);
     c.draw_text(
         fonts,
         label,
@@ -626,11 +640,12 @@ pub fn draw_editor(
 
     // Top bar
     c.fill_rect(0, 0, UW as i32, 36, rgba(0x13, 0x2b, 0x1f, 255));
-    c.draw_text(fonts, "Level Editor", 16.0, 18.0, 18, rgba(0xff, 0xd2, 0x3f, 255), TextAlign::Left, 1.0);
+    c.fill_rect(0, 34, UW as i32, 2, rgba(59, 99, 74, 220));
+    c.draw_text_outlined(fonts, "Editor", 14.0, 18.0, 18, rgba(0xff, 0xd2, 0x3f, 255), INK, 1, TextAlign::Left, 1.0);
 
-    // Floor buttons 0..6
+    // Floor buttons 1..7 (1-indexed to match Level Clear screen)
     for i in 0..gs.levels.len() {
-        let bx = 136 + i as i32 * 30;
+        let bx = 108 + i as i32 * 28;
         let sel = i == ed.floor_idx;
         ed_btn(
             c,
@@ -638,20 +653,30 @@ pub fn draw_editor(
             &mut ed.hitboxes,
             bx,
             6,
-            26,
             24,
-            &format!("{i}"),
+            24,
+            &format!("{}", i + 1),
             if sel { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(0x1b, 0x38, 0x28, 255) },
             if sel { INK } else { rgba(0xf7, 0xf0, 0xdd, 255) },
             EditorAction::SelectFloor(i),
         );
     }
 
-    ed_btn(c, fonts, &mut ed.hitboxes, 362, 6, 86, 24, "Playtest", rgba(0x4f, 0xa6, 0x57, 255), rgba(255, 255, 255, 255), EditorAction::Playtest);
-    ed_btn(c, fonts, &mut ed.hitboxes, 456, 6, 102, 24, "Export JSON", rgba(0x20, 0x42, 0x31, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::ExportJson);
-    ed_btn(c, fonts, &mut ed.hitboxes, 566, 6, 102, 24, "Import JSON", rgba(0x20, 0x42, 0x31, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::ImportJson);
-    ed_btn(c, fonts, &mut ed.hitboxes, 676, 6, 80, 24, "Reset", rgba(0x52, 0x24, 0x24, 255), rgba(0xff, 0xc8, 0xc8, 255), EditorAction::ResetFloor);
-    ed_btn(c, fonts, &mut ed.hitboxes, 858, 6, 86, 24, "Done (Esc)", rgba(0xff, 0xd2, 0x3f, 255), INK, EditorAction::Close);
+    ed_btn(c, fonts, &mut ed.hitboxes, 316, 6, 82, 24, "Playtest", rgba(0x4f, 0xa6, 0x57, 255), rgba(255, 255, 255, 255), EditorAction::Playtest);
+    ed_btn(c, fonts, &mut ed.hitboxes, 404, 6, 74, 24, "Export", rgba(0x20, 0x42, 0x31, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::ExportJson);
+    ed_btn(c, fonts, &mut ed.hitboxes, 484, 6, 74, 24, "Import", rgba(0x20, 0x42, 0x31, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::ImportJson);
+    ed_btn(c, fonts, &mut ed.hitboxes, 564, 6, 66, 24, "Reset", rgba(0x5a, 0x26, 0x26, 255), rgba(0xff, 0xc8, 0xc8, 255), EditorAction::ResetFloor);
+
+    // Explicit focus mode pill so keyboard/gamepad users always know where Tab/Y puts them
+    let (mode_lbl, mode_bg, mode_fg) = if ed.focus == EditorFocus::Grid {
+        ("FOCUS: GRID", rgba(0x24, 0x4a, 0x2e, 255), rgba(0xa8, 0xdd, 0x6a, 255))
+    } else {
+        ("FOCUS: PANEL", rgba(0x4a, 0x3b, 0x16, 255), rgba(0xff, 0xd2, 0x3f, 255))
+    };
+    c.fill_pixel_bevel_rect(742, 6, 104, 24, mode_bg, rgba(60, 95, 70, 200), rgba(10, 20, 14, 240), mode_fg);
+    c.draw_text(fonts, mode_lbl, 794.0, 18.0, 12, mode_fg, TextAlign::Center, 1.0);
+
+    ed_btn(c, fonts, &mut ed.hitboxes, 852, 6, 94, 24, "Done (Esc)", rgba(0xff, 0xd2, 0x3f, 255), INK, EditorAction::Close);
 
     // 24x24 grid
     c.stroke_rect(GRID_X - 2, GRID_Y - 2, GRID_SIDE + 4, GRID_SIDE + 4, 2, rgba(0x4f, 0xa6, 0x57, 180));
@@ -718,31 +743,49 @@ pub fn draw_editor(
         }
     }
 
-    // Bottom status bar under grid
-    let status_text = if !val.errors.is_empty() {
+    // Bottom status bar under grid (truncated cleanly so it never collides with [x,y] readout)
+    c.fill_pixel_panel(
+        14,
+        504,
+        460,
+        28,
+        rgba(0x10, 0x22, 0x18, 245),
+        rgba(59, 99, 74, 190),
+        rgba(8, 16, 12, 245),
+        rgba(120, 140, 126, 130),
+    );
+    let raw_status = if !val.errors.is_empty() {
         format!("! {}", val.errors.join(" • "))
     } else if !val.warnings.is_empty() {
         format!("i {}", val.warnings.join(" • "))
     } else {
         format!(
-            "OK: {} eggs, {} dinos, {} trees • {}",
-            val.counts.eggs, val.counts.dinos, val.counts.trees, ed.note
+            "OK: {} eggs, {} dinos, {} trees",
+            val.counts.eggs, val.counts.dinos, val.counts.trees
         )
     };
+    let mut status_text = raw_status;
+    while fonts.measure(&status_text, 13) > 300.0 && status_text.len() > 6 {
+        status_text.pop();
+        if fonts.measure(&status_text, 13) <= 290.0 {
+            status_text.push_str("..");
+            break;
+        }
+    }
     let status_col = if !val.errors.is_empty() {
         rgba(0xff, 0x7b, 0x7b, 255)
     } else {
         rgba(0xa8, 0xdd, 0x6a, 255)
     };
-    c.draw_text(fonts, &status_text, 16.0, 514.0, 13, status_col, TextAlign::Left, 1.0);
+    c.draw_text(fonts, &status_text, 22.0, 518.0, 13, status_col, TextAlign::Left, 1.0);
     if let Some((hx, hy)) = ed.hover.or(Some(ed.cursor)) {
         if let Some(ch) = ed.grid[hy].chars().nth(hx) {
             let lbl = ed_tile_info(ch).map(|i| i.label).unwrap_or("Empty");
             c.draw_text(
                 fonts,
                 &format!("[{hx},{hy}] {lbl} ({ch})"),
-                (GRID_X + GRID_SIDE) as f32,
-                514.0,
+                466.0,
+                518.0,
                 13,
                 rgba(0xf7, 0xf0, 0xdd, 255),
                 TextAlign::Right,
@@ -754,8 +797,16 @@ pub fn draw_editor(
     // Right sidebar: properties
     let sx = 490;
     let sw = 454;
-    c.fill_rounded_rect(sx, 44, sw, 146, 8, rgba(0x13, 0x26, 0x1c, 255));
-    c.stroke_rounded_rect(sx, 44, sw, 146, 8, 1, rgba(255, 255, 255, 35));
+    c.fill_pixel_panel(
+        sx,
+        44,
+        sw,
+        146,
+        rgba(0x13, 0x26, 0x1c, 255),
+        rgba(59, 99, 74, 210),
+        rgba(8, 18, 13, 245),
+        rgba(180, 170, 145, 130),
+    );
 
     // Floor name input
     let name_rect = Rect::new(sx + 10, 52, 230, 26);
@@ -868,8 +919,16 @@ pub fn draw_editor(
     );
 
     // Palette grid (30 tiles in 3 columns x 10 rows)
-    c.fill_rounded_rect(sx, 200, sw, 302, 8, rgba(0x13, 0x26, 0x1c, 255));
-    c.stroke_rounded_rect(sx, 200, sw, 302, 8, 1, rgba(255, 255, 255, 35));
+    c.fill_pixel_panel(
+        sx,
+        200,
+        sw,
+        302,
+        rgba(0x13, 0x26, 0x1c, 255),
+        rgba(59, 99, 74, 210),
+        rgba(8, 18, 13, 245),
+        rgba(180, 170, 145, 130),
+    );
     let cols = 3usize;
     let chip_w = 140i32;
     let chip_h = 25i32;
@@ -880,26 +939,27 @@ pub fn draw_editor(
         let cy = 210 + row as i32 * (chip_h + 4);
         let sel = item.ch == ed.active_char;
         let rect = Rect::new(cx, cy, chip_w, chip_h);
-        c.fill_rounded_rect(
+        c.fill_pixel_bevel_rect(
             cx,
             cy,
             chip_w,
             chip_h,
-            5,
             if sel { rgba(0x2e, 0x5c, 0x3d, 255) } else { rgba(0x0d, 0x1c, 0x15, 255) },
+            if sel { rgba(0x4b, 0x8a, 0x5c, 255) } else { rgba(0x1d, 0x38, 0x2b, 255) },
+            rgba(0x08, 0x12, 0x0d, 255),
+            if sel { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(120, 140, 126, 110) },
         );
-        if sel {
-            c.stroke_rounded_rect(cx, cy, chip_w, chip_h, 5, 2, rgba(0xff, 0xd2, 0x3f, 255));
-        }
-        c.fill_rect(cx + 5, cy + 5, 15, 15, hex_color(item.color));
-        draw_tile_pattern(c, cx + 5, cy + 5, 15, 15, item);
-        c.stroke_rect(cx + 5, cy + 5, 15, 15, 1, rgba(255, 255, 255, 90));
+        // Subtle 3px left category accent bar (Walls / Terrain / Dinos / Pickups)
+        c.fill_rect(cx + 2, cy + 4, 3, chip_h - 8, category_accent(item.ch));
+        c.fill_rect(cx + 8, cy + 5, 15, 15, hex_color(item.color));
+        draw_tile_pattern(c, cx + 8, cy + 5, 15, 15, item);
+        c.stroke_rect(cx + 8, cy + 5, 15, 15, 1, rgba(255, 255, 255, 90));
         let mut s_buf = [0u8; 4];
         let ch_s = item.ch.encode_utf8(&mut s_buf);
         c.draw_text(
             fonts,
-            &format!("{ch_s}  {}", item.label),
-            (cx + 26) as f32,
+            &format!("{ch_s} {}", item.label),
+            (cx + 28) as f32,
             (cy + 12) as f32,
             13,
             if sel { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(0xf7, 0xf0, 0xdd, 255) },
@@ -918,14 +978,22 @@ pub fn draw_editor(
             ed.ui_focus = 0;
         }
         let r = ed.hitboxes[ed.ui_focus].rect;
-        c.stroke_rounded_rect(r.x - 2, r.y - 2, r.w + 4, r.h + 4, 7, 2, rgba(0xa8, 0xdd, 0x6a, 255));
+        c.draw_focus_brackets(r, rgba(0xa8, 0xdd, 0x6a, 255), 0.0);
     }
 
     // Confirm overlay inside editor
     if ed.confirm != EditorConfirm::None {
         c.fill_rect(0, 0, UW as i32, UH as i32, rgba(0, 0, 0, 165));
-        c.fill_rounded_rect(260, 190, 440, 160, 14, rgba(0x13, 0x2b, 0x1f, 255));
-        c.stroke_rounded_rect(260, 190, 440, 160, 14, 2, rgba(0xff, 0xd2, 0x3f, 255));
+        c.fill_pixel_panel(
+            260,
+            190,
+            440,
+            160,
+            rgba(0x13, 0x2b, 0x1f, 255),
+            rgba(59, 99, 74, 220),
+            rgba(8, 18, 13, 250),
+            rgba(0xff, 0xd2, 0x3f, 255),
+        );
         let (msg, yes_lbl, yes_act) = match ed.confirm {
             EditorConfirm::Reset => (
                 "Reset this floor to its built-in default?",
@@ -939,10 +1007,10 @@ pub fn draw_editor(
             ),
             EditorConfirm::None => unreachable!(),
         };
-        c.draw_text(fonts, msg, 480.0, 240.0, 17, rgba(0xf7, 0xf0, 0xdd, 255), TextAlign::Center, 1.0);
+        c.draw_text(fonts, msg, 480.0, 240.0, 16, rgba(0xf7, 0xf0, 0xdd, 255), TextAlign::Center, 1.0);
         ed_btn(c, fonts, &mut ed.hitboxes, 310, 286, 150, 38, yes_lbl, rgba(0xff, 0xd2, 0x3f, 255), INK, yes_act);
         ed_btn(c, fonts, &mut ed.hitboxes, 500, 286, 150, 38, "Cancel", rgba(0x20, 0x42, 0x31, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::CancelConfirm);
         let fx = if ed.confirm_yes { 310 } else { 500 };
-        c.stroke_rounded_rect(fx - 3, 283, 156, 44, 8, 3, rgba(0xa8, 0xdd, 0x6a, 255));
+        c.draw_focus_brackets(Rect::new(fx, 286, 150, 38), rgba(0xa8, 0xdd, 0x6a, 255), 0.0);
     }
 }

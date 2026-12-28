@@ -6,10 +6,19 @@ use crate::ui::{Canvas, FontCache, Rect, TextAlign, UH, UW};
 use crate::world::{GameMode, GameState};
 
 const EGG: u32 = rgba(0xff, 0xd2, 0x3f, 255);
+const EGG_HI: u32 = rgba(0xff, 0xf1, 0xa8, 255);
+const EGG_LO: u32 = rgba(0xc9, 0x7b, 0x16, 255);
 const BONE: u32 = rgba(0xf7, 0xf0, 0xdd, 255);
+const BONE_TRIM: u32 = rgba(0xc9, 0xbd, 0xa2, 210);
 const LIME: u32 = rgba(0xa8, 0xdd, 0x6a, 255);
 const MUTED: u32 = rgba(0xa9, 0xcb, 0xb4, 255);
 const BODY: u32 = rgba(0xd8, 0xe8, 0xdc, 255);
+const STONE_BG: u32 = rgba(0x10, 0x24, 0x1b, 232);
+const STONE_HI: u32 = rgba(0x3b, 0x63, 0x4a, 230);
+const STONE_LO: u32 = rgba(0x08, 0x14, 0x0e, 245);
+const BTN_GHOST_BG: u32 = rgba(0x19, 0x36, 0x28, 240);
+const BTN_GHOST_HI: u32 = rgba(0x2d, 0x59, 0x42, 240);
+const BTN_GHOST_LO: u32 = rgba(0x0d, 0x1e, 0x16, 245);
 
 #[derive(Debug, Clone)]
 pub enum UiAction {
@@ -119,29 +128,50 @@ fn draw_button(
     ghost: bool,
     small: bool,
     focused: bool,
+    time: f32,
 ) {
-    let rad = rect.h / 2;
-    let sh_col = if ghost { rgba(247, 240, 221, 56) } else { INK };
-    c.fill_rounded_rect(rect.x, rect.y + 4, rect.w, rect.h, rad, sh_col);
-    if ghost {
-        c.fill_rounded_rect(rect.x, rect.y, rect.w, rect.h, rad, rgba(13, 31, 24, 150));
-        c.stroke_rounded_rect(rect.x, rect.y, rect.w, rect.h, rad, 2, rgba(247, 240, 221, 130));
+    let r = if focused {
+        Rect::new(rect.x, rect.y - 1, rect.w, rect.h)
     } else {
-        c.fill_rounded_rect(rect.x, rect.y, rect.w, rect.h, rad, EGG);
-        c.stroke_rounded_rect(rect.x, rect.y, rect.w, rect.h, rad, 3, INK);
+        rect
+    };
+    // Hard 16-bit drop lip underneath button
+    c.fill_rect(r.x + 2, r.y + r.h, r.w - 4, 3, INK);
+    if ghost {
+        c.fill_pixel_bevel_rect(r.x, r.y, r.w, r.h, BTN_GHOST_BG, BTN_GHOST_HI, BTN_GHOST_LO, BONE_TRIM);
+    } else {
+        c.fill_pixel_bevel_rect(r.x, r.y, r.w, r.h, EGG, EGG_HI, EGG_LO, INK);
     }
     if focused {
-        c.stroke_rounded_rect(rect.x - 4, rect.y - 4, rect.w + 8, rect.h + 8, rad + 4, 3, LIME);
+        c.draw_focus_brackets(r, LIME, time);
     }
-    let fpx = if small { 17 } else { 20 };
-    let lx = rect.x as f32 + rect.w as f32 * 0.5;
-    let ly = rect.y as f32 + rect.h as f32 * 0.5;
+    let fpx = if small { 16 } else { 20 };
+    let lx = r.x as f32 + r.w as f32 * 0.5;
+    let ly = r.y as f32 + r.h as f32 * 0.5 - 1.0;
     if ghost {
-        c.draw_text(fonts, label, lx, ly + 2.0, fpx, INK, TextAlign::Center, 0.85);
+        c.draw_text(fonts, label, lx, ly + 2.0, fpx, INK, TextAlign::Center, 0.9);
         c.draw_text(fonts, label, lx, ly, fpx, BONE, TextAlign::Center, 1.0);
     } else {
         c.draw_text(fonts, label, lx, ly, fpx, INK, TextAlign::Center, 1.0);
     }
+}
+
+fn draw_nav_footer(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, extra: Option<&str>) {
+    if gs.touch_on {
+        return;
+    }
+    let text = if let Some(e) = extra {
+        e.to_string()
+    } else if gs.pad_on {
+        "D-Pad / L-Stick Move  •  A Select  •  B Back".to_string()
+    } else {
+        "Arrows / WASD Move  •  Enter Select  •  Esc Back".to_string()
+    };
+    let pw = fonts.measure(&text, 13).ceil() as i32 + 28;
+    let px = (UW as i32 - pw) / 2;
+    c.fill_rect(px, 507, pw, 22, rgba(10, 22, 17, 175));
+    c.stroke_rect(px, 507, pw, 22, 1, rgba(216, 204, 176, 80));
+    c.draw_text(fonts, &text, 480.0, 518.0, 13, MUTED, TextAlign::Center, 1.0);
 }
 
 fn draw_title_claws(c: &mut Canvas, fonts: &mut FontCache, title: &str, sub: &str, ty: f32) {
@@ -183,33 +213,46 @@ fn draw_slider_row(
     value_text: &str,
     t: f32,
     focused: bool,
+    time: f32,
 ) -> Rect {
-    let rx = 250;
-    let rw = 460;
+    let rx = 186;
+    let track = Rect::new(426, y + 7, 236, 14);
+    let row_rect = Rect::new(178, y - 2, 604, 32);
     if focused {
-        c.stroke_rounded_rect(rx - 8, y - 4, rw + 16, 36, 8, 2, LIME);
+        c.fill_rect(row_rect.x, row_rect.y, row_rect.w, row_rect.h, rgba(168, 221, 106, 26));
+        c.draw_focus_brackets(row_rect, LIME, time);
     }
-    c.draw_text(fonts, label, rx as f32, y as f32 + 14.0, 18, BONE, TextAlign::Left, 1.0);
-    let track = Rect::new(rx + 162, y + 8, 208, 12);
-    c.fill_rounded_rect(track.x, track.y, track.w, track.h, 6, rgba(255, 255, 255, 50));
-    let fw = (track.w as f32 * clamp(t, 0.0, 1.0)) as i32;
+    c.draw_text(fonts, label, rx as f32, y as f32 + 14.0, 16, BONE, TextAlign::Left, 1.0);
+    c.fill_pixel_bevel_rect(
+        track.x,
+        track.y,
+        track.w,
+        track.h,
+        rgba(8, 18, 13, 240),
+        rgba(20, 42, 31, 220),
+        rgba(4, 10, 7, 255),
+        rgba(120, 140, 126, 170),
+    );
+    let fill_max = track.w - 4;
+    let fw = (fill_max as f32 * clamp(t, 0.0, 1.0)) as i32;
     if fw > 0 {
-        c.fill_rounded_rect(track.x, track.y, fw, track.h, 6, EGG);
+        c.fill_rect(track.x + 2, track.y + 2, fw, 3, EGG_HI);
+        c.fill_rect(track.x + 2, track.y + 5, fw, track.h - 10, EGG);
+        c.fill_rect(track.x + 2, track.y + track.h - 5, fw, 3, EGG_LO);
     }
-    let kx = track.x as f32 + track.w as f32 * clamp(t, 0.0, 1.0);
-    c.fill_circle(kx, track.y as f32 + 6.0, 10.0, BONE);
-    c.fill_circle(kx, track.y as f32 + 6.0, 6.0, EGG);
+    let kx = (track.x + 2 + (fill_max as f32 * clamp(t, 0.0, 1.0)) as i32).clamp(track.x + 4, track.x + track.w - 4);
+    c.fill_pixel_bevel_rect(kx - 7, track.y - 4, 14, 22, BONE, rgba(255, 255, 255, 255), EGG, INK);
     c.draw_text(
         fonts,
         value_text,
-        (rx + rw) as f32,
+        774.0,
         y as f32 + 14.0,
-        18,
+        16,
         EGG,
         TextAlign::Right,
         1.0,
     );
-    Rect::new(track.x - 10, y, track.w + 20, 28)
+    Rect::new(track.x - 10, y, track.w + 20, 30)
 }
 
 fn draw_toggle_row(
@@ -219,21 +262,27 @@ fn draw_toggle_row(
     label: &str,
     on: bool,
     focused: bool,
+    time: f32,
 ) -> Rect {
-    let rx = 250;
-    let rw = 460;
+    let rx = 186;
+    let row_rect = Rect::new(178, y - 2, 604, 32);
     if focused {
-        c.stroke_rounded_rect(rx - 8, y - 4, rw + 16, 36, 8, 2, LIME);
+        c.fill_rect(row_rect.x, row_rect.y, row_rect.w, row_rect.h, rgba(168, 221, 106, 26));
+        c.draw_focus_brackets(row_rect, LIME, time);
     }
-    c.draw_text(fonts, label, rx as f32, y as f32 + 14.0, 18, BONE, TextAlign::Left, 1.0);
-    let bx = rx + 150;
-    c.fill_rounded_rect(bx, y + 2, 24, 24, 5, if on { EGG } else { rgba(255, 255, 255, 45) });
-    c.stroke_rounded_rect(bx, y + 2, 24, 24, 5, 2, INK);
+    c.draw_text(fonts, label, rx as f32, y as f32 + 14.0, 16, BONE, TextAlign::Left, 1.0);
+    let sx = 426;
+    let sy = y + 1;
+    let sw = 88;
+    let sh = 26;
     if on {
-        c.draw_thick_line(bx as f32 + 5.0, y as f32 + 14.0, bx as f32 + 10.0, y as f32 + 20.0, 3.0, INK, 1.0);
-        c.draw_thick_line(bx as f32 + 10.0, y as f32 + 20.0, bx as f32 + 19.0, y as f32 + 7.0, 3.0, INK, 1.0);
+        c.fill_pixel_bevel_rect(sx, sy, sw, sh, EGG, EGG_HI, EGG_LO, INK);
+        c.draw_text(fonts, "ON", (sx + sw / 2) as f32, (sy + sh / 2) as f32, 16, INK, TextAlign::Center, 1.0);
+    } else {
+        c.fill_pixel_bevel_rect(sx, sy, sw, sh, BTN_GHOST_BG, BTN_GHOST_HI, BTN_GHOST_LO, rgba(120, 140, 126, 170));
+        c.draw_text(fonts, "OFF", (sx + sw / 2) as f32, (sy + sh / 2) as f32, 16, MUTED, TextAlign::Center, 1.0);
     }
-    Rect::new(rx, y, rw, 28)
+    Rect::new(180, y, 600, 30)
 }
 
 fn layout_button_row(
@@ -247,18 +296,19 @@ fn layout_button_row(
     let widths: Vec<i32> = items
         .iter()
         .map(|(label, _, small, _)| {
-            let fpx = if *small { 17 } else { 20 };
+            let fpx = if *small { 16 } else { 20 };
             let tw = fonts.measure(label, fpx) as i32;
             (tw + if *small { 34 } else { 48 }).max(if *small { 104 } else { 150 })
         })
         .collect();
     let total_w: i32 = widths.iter().sum::<i32>() + gap * (items.len().saturating_sub(1) as i32);
     let mut x = (UW as i32 - total_w) / 2;
+    let time = ms.time;
     for (i, (label, ghost, small, action)) in items.iter().enumerate() {
         let h = if *small { 38 } else { 46 };
         let rect = Rect::new(x, y, widths[i], h);
         let idx = ms.widgets.len();
-        draw_button(c, fonts, rect, label, *ghost, *small, ms.focus == idx);
+        draw_button(c, fonts, rect, label, *ghost, *small, ms.focus == idx, time);
         ms.widgets.push(UiWidget {
             rect,
             action: action.clone(),
@@ -272,33 +322,35 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
     ms.widgets.clear();
     match gs.mode {
         GameMode::Press => {
-            c.fill_rect(0, 0, UW as i32, UH as i32, rgba(10, 24, 18, 64));
+            c.fill_rect(0, 0, UW as i32, UH as i32, rgba(10, 24, 18, 56));
             c.fill_gradient_v(0, 0, UW as i32, 120, rgba(10, 22, 17, 118), rgba(10, 22, 17, 0));
             c.fill_gradient_v(0, 390, UW as i32, 150, rgba(10, 22, 17, 0), rgba(10, 22, 17, 150));
         }
         GameMode::Title => {
-            c.fill_rect(0, 0, UW as i32, UH as i32, rgba(10, 24, 18, 148));
+            c.fill_rect(0, 0, UW as i32, UH as i32, rgba(10, 24, 18, 84));
+            c.fill_gradient_v(0, 0, UW as i32, 150, rgba(10, 22, 17, 130), rgba(10, 22, 17, 0));
+            c.fill_gradient_v(0, 300, UW as i32, 240, rgba(10, 22, 17, 0), rgba(10, 22, 17, 185));
         }
         GameMode::Paused | GameMode::Clear | GameMode::Dead => {
-            c.fill_rect(0, 0, UW as i32, UH as i32, rgba(13, 31, 24, 210));
+            c.fill_rect(0, 0, UW as i32, UH as i32, rgba(10, 24, 18, 200));
         }
         _ => {
-            c.fill_rect(0, 0, UW as i32, UH as i32, rgba(10, 24, 18, 188));
+            c.fill_rect(0, 0, UW as i32, UH as i32, rgba(10, 24, 18, 176));
         }
     }
 
     match gs.mode {
         GameMode::Press => {
             c.draw_logo(fonts, 480.0, 186.0, ms.time);
-            let pulse = 0.65 + 0.35 * (ms.time * 3.7).sin().abs();
-            let rect = Rect::new(300, 444, 360, 48);
-            c.fill_rounded_rect(rect.x, rect.y, rect.w, rect.h, 24, rgba(13, 31, 24, 198));
+            let pulse = 0.68 + 0.32 * (ms.time * 3.7).sin().abs();
+            let rect = Rect::new(296, 444, 368, 48);
+            c.fill_pixel_panel(rect.x, rect.y, rect.w, rect.h, rgba(13, 31, 24, 218), STONE_HI, STONE_LO, BONE_TRIM);
             c.draw_text(
                 fonts,
                 "Click or press any button",
                 480.0,
                 468.0,
-                24,
+                20,
                 BONE,
                 TextAlign::Center,
                 pulse,
@@ -315,64 +367,43 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 fonts,
                 "Rex Rumble",
                 "Seven floors of trouble. One very short pair of arms.",
-                90.0,
+                96.0,
             );
-            let lines = if gs.pad_on {
-                vec![
-                    "Move: Left Stick / D-Pad  •  Look: Right Stick (R3 levels)  •  L3: view".to_string(),
-                    "Claw: RT, RB or X (fast, interrupts red wind-up)".to_string(),
-                    "Bite: LT, LB or A (slow, 2x damage on committed dino)".to_string(),
-                    "Roar: Y (freezes nearby dinos)  •  Start: pause  •  Back: music".to_string(),
-                    "Dark blue water is deep: half speed, and you are not alone.".to_string(),
-                ]
-            } else {
-                let k = &gs.set.keys;
-                vec![
-                    format!(
-                        "Move: {}/{}/{}/{} or arrows  •  Look: mouse  •  {}: view from behind",
-                        KeyBindings::display_key(&k.move_forward),
-                        KeyBindings::display_key(&k.strafe_left),
-                        KeyBindings::display_key(&k.move_back),
-                        KeyBindings::display_key(&k.strafe_right),
-                        KeyBindings::display_key(&k.toggle_view),
-                    ),
-                    format!(
-                        "Claw: left click or {} (fast, interrupts red wind-up)",
-                        KeyBindings::display_key(&k.claw),
-                    ),
-                    format!(
-                        "Bite: right click or {} (slow, 2x damage on committed dino)",
-                        KeyBindings::display_key(&k.bite),
-                    ),
-                    format!(
-                        "Roar: {} (freezes nearby dinos)  •  {}/Esc: pause  •  F11: fullscreen",
-                        KeyBindings::display_key(&k.roar),
-                        KeyBindings::display_key(&k.pause),
-                    ),
-                    "Dark blue water is deep: half speed, and you are not alone.".to_string(),
-                ]
-            };
-            for (i, line) in lines.iter().enumerate() {
-                c.draw_text(fonts, line, 480.0, 178.0 + i as f32 * 26.0, 16, BODY, TextAlign::Center, 1.0);
-            }
+
             if gs.set.best > 0 {
-                c.draw_text(
-                    fonts,
-                    &format!("Best score so far: {}", gs.set.best),
-                    480.0,
-                    318.0,
-                    17,
-                    EGG,
-                    TextAlign::Center,
-                    1.0,
-                );
+                let best_txt = format!("BEST SCORE: {}", gs.set.best);
+                let bw = fonts.measure(&best_txt, 16).ceil() as i32 + 32;
+                let bx = (UW as i32 - bw) / 2;
+                c.fill_pixel_bevel_rect(bx, 254, bw, 30, rgba(16, 36, 27, 224), STONE_HI, STONE_LO, EGG);
+                c.draw_text(fonts, &best_txt, 480.0, 269.0, 16, EGG, TextAlign::Center, 1.0);
             }
 
+            // One crisp, platform- and binding-aware control line (full reference lives in Controls)
+            let one_line = if gs.touch_on {
+                "Left thumb: Move  •  Right drag: Look  •  Buttons: Claw / Bite / Roar".to_string()
+            } else if gs.pad_on {
+                "L-Stick Move  •  R-Stick Look  •  RT/X Claw  •  LT/A Bite  •  Y Roar".to_string()
+            } else {
+                let k = &gs.set.keys;
+                format!(
+                    "{}/{}/{}/{} Move  •  Mouse Look  •  LMB/{} Claw  •  RMB/{} Bite  •  {} Roar",
+                    KeyBindings::display_key(&k.move_forward),
+                    KeyBindings::display_key(&k.strafe_left),
+                    KeyBindings::display_key(&k.move_back),
+                    KeyBindings::display_key(&k.strafe_right),
+                    KeyBindings::display_key(&k.claw),
+                    KeyBindings::display_key(&k.bite),
+                    KeyBindings::display_key(&k.roar),
+                )
+            };
+            let line_sz = if fonts.measure(&one_line, 15) <= 850.0 { 15 } else { 13 };
+            let lw = (fonts.measure(&one_line, line_sz).ceil() as i32 + 32).min(912);
+            let lx = (UW as i32 - lw) / 2;
+            c.fill_pixel_panel(lx, 300, lw, 30, rgba(12, 26, 20, 210), STONE_HI, STONE_LO, rgba(180, 170, 145, 130));
+            c.draw_text(fonts, &one_line, 480.0, 315.0, line_sz, BODY, TextAlign::Center, 1.0);
+
             let mut row1 = Vec::new();
-            if let Some(ref run) = gs.set.run {
-                let cname = format!("Continue: {}", gs.levels.get(run.floor).map(|l| l.name.as_str()).unwrap_or("Floor"));
-                // Boxed string via static leak avoided by handling separately
-                let _ = cname;
+            if gs.set.run.is_some() {
                 row1.push(("Continue", false, false, UiAction::Continue));
                 row1.push(("New game", true, false, UiAction::NewGame(false)));
                 row1.push(("Easier", true, false, UiAction::NewGame(true)));
@@ -380,16 +411,18 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 row1.push(("Start stomping", false, false, UiAction::NewGame(false)));
                 row1.push(("Easier mode", true, false, UiAction::NewGame(true)));
             }
-            layout_button_row(c, fonts, ms, 354, &row1);
+            layout_button_row(c, fonts, ms, 352, &row1);
             if let Some(ref run) = gs.set.run {
                 if let Some(l) = gs.levels.get(run.floor) {
-                    c.draw_text(
+                    c.draw_text_outlined(
                         fonts,
                         &format!("Saved at {} ({} pts)", l.name, run.score),
                         480.0,
-                        414.0,
+                        412.0,
                         14,
                         MUTED,
+                        INK,
+                        1,
                         TextAlign::Center,
                         1.0,
                     );
@@ -412,35 +445,39 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 ]
             };
             layout_button_row(c, fonts, ms, 434, secondary);
+            draw_nav_footer(c, fonts, gs, None);
         }
         GameMode::ConfirmNew => {
+            c.fill_pixel_panel(140, 146, 680, 224, STONE_BG, STONE_HI, STONE_LO, EGG);
             let sub = if let Some(ref run) = gs.set.run {
                 format!(
-                    "You have a run at {} ({} pts). A new game replaces it.",
+                    "Saved at {} ({} pts). A new game replaces it.",
                     gs.levels.get(run.floor).map(|l| l.name.as_str()).unwrap_or("a floor"),
                     run.score
                 )
             } else {
                 String::new()
             };
-            draw_title_claws(c, fonts, "Start over?", &sub, 190.0);
+            draw_title_claws(c, fonts, "Start over?", &sub, 200.0);
             layout_button_row(
                 c,
                 fonts,
                 ms,
-                290,
+                292,
                 &[
                     ("Keep my run", false, false, UiAction::ToTitle),
                     ("Start a new game", true, false, UiAction::StartGame(ms.pending_easy)),
                 ],
             );
+            draw_nav_footer(c, fonts, gs, None);
         }
         GameMode::Paused => {
             let sub = gs.status_sub.as_deref().unwrap_or("Catch your breath.");
-            draw_title_claws(c, fonts, "Paused", sub, 108.0);
+            c.fill_pixel_panel(120, 158, 720, 304, STONE_BG, STONE_HI, STONE_LO, BONE_TRIM);
+            draw_title_claws(c, fonts, "Paused", sub, 80.0);
             if let Some(ref w) = gs.world {
                 let mut info = vec![
-                    format!("Eggs found: {} of {}   •   Dinos scared off: {}", w.eggs, w.eggs_total, w.scared),
+                    format!("Eggs: {}/{}   •   Dinos scared: {}", w.eggs, w.eggs_total, w.scared),
                 ];
                 if !w.goal_met {
                     info.push(format!("Exit: {}", w.goal.hint_text()));
@@ -449,13 +486,15 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     info.push(format!("Music: {}", tm.name));
                 }
                 if gs.ed_edited_running {
-                    info.push("You edited this floor. Restart to play the changes.".to_string());
+                    info.push("Floor edited — restart to play changes.".to_string());
                 }
                 for (i, line) in info.iter().enumerate() {
-                    c.draw_text(fonts, line, 480.0, 200.0 + i as f32 * 28.0, 17, BODY, TextAlign::Center, 1.0);
+                    c.draw_text(fonts, line, 480.0, 192.0 + i as f32 * 26.0, 16, BODY, TextAlign::Center, 1.0);
                 }
             }
-            let ctrl_hint = if gs.pad_on {
+            let ctrl_hint = if gs.touch_on {
+                "Left thumb: Move  •  Right drag: Look  •  Buttons: Claw / Bite / Roar".to_string()
+            } else if gs.pad_on {
                 "RT/X Claw  •  LT/A Bite  •  Y Roar  •  L3 View  •  Back Music".to_string()
             } else {
                 let k = &gs.set.keys;
@@ -468,7 +507,8 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     KeyBindings::display_key(&k.toggle_music),
                 )
             };
-            c.draw_text(fonts, &ctrl_hint, 480.0, 294.0, 14, MUTED, TextAlign::Center, 1.0);
+            let hint_sz = if fonts.measure(&ctrl_hint, 14) <= 660.0 { 14 } else { 13 };
+            c.draw_text(fonts, &ctrl_hint, 480.0, 294.0, hint_sz, MUTED, TextAlign::Center, 1.0);
             layout_button_row(
                 c,
                 fonts,
@@ -485,7 +525,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     ("Controls", true, true, UiAction::OpenControls),
                     ("Settings", true, true, UiAction::OpenSettings),
                     (
-                        if gs.set.music { "Turn music off" } else { "Turn music on" },
+                        if gs.set.music { "Music off" } else { "Music on" },
                         true,
                         true,
                         UiAction::ToggleMusic,
@@ -497,7 +537,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     ("Controls", true, true, UiAction::OpenControls),
                     ("Settings", true, true, UiAction::OpenSettings),
                     (
-                        if gs.set.music { "Turn music off" } else { "Turn music on" },
+                        if gs.set.music { "Music off" } else { "Music on" },
                         true,
                         true,
                         UiAction::ToggleMusic,
@@ -507,50 +547,53 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 ]
             };
             layout_button_row(c, fonts, ms, 396, pause_bottom);
+            draw_nav_footer(c, fonts, gs, None);
         }
         GameMode::Settings => {
-            draw_title_claws(c, fonts, "Settings", "", 54.0);
+            draw_title_claws(c, fonts, "Settings", "", 50.0);
+            c.fill_pixel_panel(160, 92, 640, 338, STONE_BG, STONE_HI, STONE_LO, BONE_TRIM);
+            let time = ms.time;
             let mut y = 104;
             let look_x = gs.set.sens / SENS;
-            let r = draw_slider_row(c, fonts, y, "Look speed", &format!("{look_x:.1}x"), (look_x - 0.3) / 3.1, ms.focus == ms.widgets.len());
+            let r = draw_slider_row(c, fonts, y, "Look speed", &format!("{look_x:.1}x"), (look_x - 0.3) / 3.1, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::AdjustLook(0.0), is_slider: true });
             y += 38;
 
-            let r = draw_slider_row(c, fonts, y, "Stick speed", &format!("{:.1}x", gs.set.pad_sens), (gs.set.pad_sens - 0.3) / 2.2, ms.focus == ms.widgets.len());
+            let r = draw_slider_row(c, fonts, y, "Stick speed", &format!("{:.1}x", gs.set.pad_sens), (gs.set.pad_sens - 0.3) / 2.2, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::AdjustStick(0.0), is_slider: true });
             y += 38;
 
-            let r = draw_toggle_row(c, fonts, y, "Rumble", gs.set.rumble, ms.focus == ms.widgets.len());
+            let r = draw_toggle_row(c, fonts, y, "Rumble", gs.set.rumble, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleRumble, is_slider: false });
             y += 36;
 
-            let r = draw_toggle_row(c, fonts, y, "See from behind", gs.set.behind, ms.focus == ms.widgets.len());
+            let r = draw_toggle_row(c, fonts, y, "See from behind", gs.set.behind, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleBehind, is_slider: false });
             y += 36;
 
-            let r = draw_toggle_row(c, fonts, y, "Flip up / down", gs.set.invert, ms.focus == ms.widgets.len());
+            let r = draw_toggle_row(c, fonts, y, "Flip up / down", gs.set.invert, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleInvert, is_slider: false });
             y += 36;
 
-            let r = draw_toggle_row(c, fonts, y, "Fullscreen (F11)", gs.set.fullscreen, ms.focus == ms.widgets.len());
+            let r = draw_toggle_row(c, fonts, y, "Fullscreen (F11)", gs.set.fullscreen, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleFullscreen, is_slider: false });
             y += 38;
 
             let mus_txt = if gs.set.music { format!("{}%", (gs.set.music_vol * 100.0).round() as i32) } else { "Off".to_string() };
-            let r = draw_slider_row(c, fonts, y, "Music", &mus_txt, gs.set.music_vol, ms.focus == ms.widgets.len());
+            let r = draw_slider_row(c, fonts, y, "Music", &mus_txt, gs.set.music_vol, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::AdjustMusicVol(0.0), is_slider: true });
             y += 38;
 
             let sfx_txt = format!("{}%", (gs.set.sfx_vol * 100.0).round() as i32);
-            let r = draw_slider_row(c, fonts, y, "Sound effects", &sfx_txt, gs.set.sfx_vol, ms.focus == ms.widgets.len());
+            let r = draw_slider_row(c, fonts, y, "Sound effects", &sfx_txt, gs.set.sfx_vol, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::AdjustSfxVol(0.0), is_slider: true });
 
             c.draw_text(
                 fonts,
                 "Gamepad plug-and-play supported  •  Keyboard controls are remappable",
                 480.0,
-                416.0,
-                14,
+                414.0,
+                13,
                 MUTED,
                 TextAlign::Center,
                 1.0,
@@ -559,32 +602,34 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 c,
                 fonts,
                 ms,
-                448,
+                444,
                 &[
                     ("Controls & Keybinds", true, false, UiAction::OpenControls),
                     ("Done", false, false, UiAction::Back),
                 ],
             );
+            draw_nav_footer(c, fonts, gs, None);
         }
         GameMode::Controls => {
-            draw_title_claws(c, fonts, "Controls", "", 52.0);
+            draw_title_claws(c, fonts, "Controls", "", 48.0);
             layout_button_row(
                 c,
                 fonts,
                 ms,
-                96,
+                90,
                 &[
                     ("Keyboard & Mouse", ms.controls_pad_tab, true, UiAction::ControlsTab(false)),
                     ("Gamepad", !ms.controls_pad_tab, true, UiAction::ControlsTab(true)),
                 ],
             );
+            c.fill_pixel_panel(48, 138, 864, 294, STONE_BG, STONE_HI, STONE_LO, BONE_TRIM);
             if !ms.controls_pad_tab {
                 if let Some(act) = ms.rebinding {
                     c.draw_text(
                         fonts,
                         &format!("Press a key for {}...  (Esc to cancel)", act.label()),
                         480.0,
-                        150.0,
+                        156.0,
                         16,
                         EGG,
                         TextAlign::Center,
@@ -593,10 +638,10 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 } else {
                     c.draw_text(
                         fonts,
-                        "Click an action (or press Enter) to rebind. Mouse: Left = Claw, Right = Bite, Move = Look.",
+                        "Click an action (or press Enter) to rebind  •  LMB = Claw  •  RMB = Bite",
                         480.0,
-                        150.0,
-                        14,
+                        156.0,
+                        13,
                         BODY,
                         TextAlign::Center,
                         1.0,
@@ -606,18 +651,25 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     let col = i / 6;
                     let row = i % 6;
                     let rx = if col == 0 { 70 } else { 500 };
-                    let ry = 172 + row as i32 * 38;
+                    let ry = 176 + row as i32 * 37;
                     let rect = Rect::new(rx, ry, 390, 32);
                     let idx = ms.widgets.len();
                     let is_rebinding = ms.rebinding == Some(act);
                     let is_focused = ms.focus == idx;
-                    c.fill_rounded_rect(rect.x, rect.y, rect.w, rect.h, 8, rgba(13, 31, 24, 170));
+                    c.fill_pixel_bevel_rect(
+                        rect.x,
+                        rect.y,
+                        rect.w,
+                        rect.h,
+                        rgba(0x16, 0x30, 0x24, 235),
+                        rgba(0x28, 0x4d, 0x3a, 220),
+                        rgba(0x0b, 0x1a, 0x13, 245),
+                        if is_rebinding { EGG } else { rgba(216, 204, 176, 100) },
+                    );
                     if is_rebinding {
-                        c.stroke_rounded_rect(rect.x - 2, rect.y - 2, rect.w + 4, rect.h + 4, 10, 3, EGG);
+                        c.draw_focus_brackets(rect, EGG, ms.time);
                     } else if is_focused {
-                        c.stroke_rounded_rect(rect.x - 2, rect.y - 2, rect.w + 4, rect.h + 4, 10, 2, LIME);
-                    } else {
-                        c.stroke_rounded_rect(rect.x, rect.y, rect.w, rect.h, 8, 1, rgba(247, 240, 221, 56));
+                        c.draw_focus_brackets(rect, LIME, ms.time);
                     }
                     c.draw_text(
                         fonts,
@@ -629,26 +681,33 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                         TextAlign::Left,
                         1.0,
                     );
-                    let pill = Rect::new(rect.x + rect.w - 122, rect.y + 3, 114, 26);
-                    c.fill_rounded_rect(
-                        pill.x,
-                        pill.y,
-                        pill.w,
-                        pill.h,
-                        6,
-                        if is_rebinding { EGG } else { rgba(255, 255, 255, 38) },
-                    );
+                    let pill = Rect::new(rect.x + rect.w - 134, rect.y + 3, 126, 26);
+                    if is_rebinding {
+                        c.fill_pixel_bevel_rect(pill.x, pill.y, pill.w, pill.h, EGG, EGG_HI, EGG_LO, INK);
+                    } else {
+                        c.fill_pixel_bevel_rect(
+                            pill.x,
+                            pill.y,
+                            pill.w,
+                            pill.h,
+                            rgba(0x22, 0x42, 0x32, 240),
+                            rgba(0x3a, 0x66, 0x4f, 230),
+                            rgba(0x10, 0x21, 0x19, 250),
+                            BONE_TRIM,
+                        );
+                    }
                     let key_label = if is_rebinding {
-                        "Press key...".to_string()
+                        "Key...".to_string()
                     } else {
                         KeyBindings::display_key(gs.set.keys.get(act))
                     };
+                    let ksz = if fonts.measure(&key_label, 16) <= 112.0 { 16 } else { 13 };
                     c.draw_text(
                         fonts,
                         &key_label,
                         (pill.x + pill.w / 2) as f32,
                         (pill.y + 13) as f32,
-                        14,
+                        ksz,
                         if is_rebinding { INK } else { EGG },
                         TextAlign::Center,
                         1.0,
@@ -663,8 +722,8 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     fonts,
                     "Also: Arrows move/turn  •  PgUp/PgDn/Home pitch  •  Esc pauses  •  F11 fullscreen",
                     480.0,
-                    416.0,
-                    14,
+                    414.0,
+                    13,
                     MUTED,
                     TextAlign::Center,
                     1.0,
@@ -673,7 +732,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     c,
                     fonts,
                     ms,
-                    450,
+                    444,
                     &[
                         ("Reset defaults", true, false, UiAction::ResetBindings),
                         ("Back", false, false, UiAction::Back),
@@ -692,81 +751,82 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                         MUTED,
                     )
                 };
-                c.draw_text(fonts, &status_text, 480.0, 152.0, 15, status_col, TextAlign::Center, 1.0);
+                c.draw_text(fonts, &status_text, 480.0, 158.0, 13, status_col, TextAlign::Center, 1.0);
                 let pad_rows = [
-                    ("Move", "Left Stick / D-Pad"),
-                    ("Look", "Right Stick"),
-                    ("Level Camera", "Click R-Stick (R3)"),
-                    ("Change View", "Click L-Stick (L3)"),
-                    ("Menus", "L-Stick / D-Pad + A/B"),
+                    ("Move", "L-Stick / D-Pad"),
+                    ("Look", "R-Stick"),
+                    ("Level View", "R3"),
+                    ("Change View", "L3"),
+                    ("Menus", "D-Pad + A/B"),
                     ("Claw (fast)", "RT / RB / X"),
                     ("Bite (heavy)", "LT / LB / A"),
                     ("Roar", "Y"),
                     ("Pause", "Start"),
-                    ("Toggle Music", "Back / Select"),
+                    ("Music", "Back / Select"),
                 ];
                 for (i, (lbl, btn)) in pad_rows.iter().enumerate() {
                     let col = i / 5;
                     let row = i % 5;
                     let rx = if col == 0 { 70 } else { 500 };
-                    let ry = 186 + row as i32 * 40;
-                    c.fill_rounded_rect(rx, ry, 390, 32, 8, rgba(13, 31, 24, 170));
-                    c.stroke_rounded_rect(rx, ry, 390, 32, 8, 1, rgba(247, 240, 221, 56));
-                    c.draw_text(fonts, lbl, (rx + 14) as f32, (ry + 16) as f32, 16, BONE, TextAlign::Left, 1.0);
-                    c.draw_text(fonts, btn, (rx + 376) as f32, (ry + 16) as f32, 15, EGG, TextAlign::Right, 1.0);
+                    let ry = 186 + row as i32 * 41;
+                    c.fill_pixel_bevel_rect(
+                        rx,
+                        ry,
+                        390,
+                        34,
+                        rgba(0x16, 0x30, 0x24, 235),
+                        rgba(0x28, 0x4d, 0x3a, 220),
+                        rgba(0x0b, 0x1a, 0x13, 245),
+                        rgba(216, 204, 176, 100),
+                    );
+                    c.draw_text(fonts, lbl, (rx + 14) as f32, (ry + 17) as f32, 16, BONE, TextAlign::Left, 1.0);
+                    c.draw_text(fonts, btn, (rx + 376) as f32, (ry + 17) as f32, 16, EGG, TextAlign::Right, 1.0);
                 }
                 c.draw_text(
                     fonts,
-                    "Adjust Stick speed & Rumble in Settings. Switching between gamepad and keyboard is automatic.",
+                    "Adjust Stick speed & Rumble in Settings. Switching input mode is automatic.",
                     480.0,
-                    416.0,
-                    14,
+                    414.0,
+                    13,
                     MUTED,
                     TextAlign::Center,
                     1.0,
                 );
-                layout_button_row(c, fonts, ms, 450, &[("Back", false, false, UiAction::Back)]);
+                layout_button_row(c, fonts, ms, 444, &[("Back", false, false, UiAction::Back)]);
             }
+            draw_nav_footer(c, fonts, gs, None);
         }
         GameMode::Credits => {
-            draw_title_claws(c, fonts, "Credits", "", 84.0);
-            c.draw_text(fonts, "Game", 480.0, 152.0, 18, LIME, TextAlign::Center, 1.0);
-            c.draw_text(fonts, "Design, code and floors by Rich Durham (Rust + SDL2 port)", 480.0, 178.0, 16, BODY, TextAlign::Center, 1.0);
-            c.draw_text(fonts, "Art, music and sound effects", 480.0, 214.0, 18, LIME, TextAlign::Center, 1.0);
-            c.draw_text(fonts, "Procedural pixel art & real-time pure-Rust audio synthesizer", 480.0, 240.0, 16, BODY, TextAlign::Center, 1.0);
-            c.draw_text(fonts, "T. rex roar (CC BY 3.0)", 480.0, 276.0, 18, LIME, TextAlign::Center, 1.0);
-            let r1 = Rect::new(310, 290, 340, 26);
-            if ms.focus == ms.widgets.len() {
-                c.stroke_rounded_rect(r1.x - 4, r1.y - 2, r1.w + 8, r1.h + 4, 8, 2, LIME);
+            draw_title_claws(c, fonts, "Credits", "", 68.0);
+            c.fill_pixel_panel(110, 122, 740, 304, STONE_BG, STONE_HI, STONE_LO, BONE_TRIM);
+            c.draw_text(fonts, "Game", 480.0, 146.0, 16, LIME, TextAlign::Center, 1.0);
+            c.draw_text(fonts, "Design, code and floors by Rich Durham (Rust + Wasm / SDL2)", 480.0, 172.0, 16, BODY, TextAlign::Center, 1.0);
+            c.draw_text(fonts, "Art, music and sound effects", 480.0, 206.0, 16, LIME, TextAlign::Center, 1.0);
+            c.draw_text(fonts, "Pixel-retro art & real-time pure-Rust audio synthesizer", 480.0, 232.0, 16, BODY, TextAlign::Center, 1.0);
+
+            let link_rows: [(&str, i32, &str, &'static str); 3] = [
+                ("T. rex roar (CC BY 3.0)", 268, "BESTROFLMAN on FreeSound >", "https://freesound.org/people/BESTROFLMAN/sounds/212433/"),
+                ("Lettering", 322, "Custom 16-bit Pixel Arcade Font >", "https://github.com/hafontia/Fredoka-One"),
+                ("Source code", 376, "GitHub (MIT License) >", "https://github.com/richdurham/dino_doom"),
+            ];
+            for (heading, y, label, url) in link_rows {
+                c.draw_text(fonts, heading, 480.0, y as f32, 16, LIME, TextAlign::Center, 1.0);
+                let lw = (fonts.measure(label, 16).ceil() as i32 + 32).max(280);
+                let r = Rect::new((UW as i32 - lw) / 2, y + 12, lw, 28);
+                let is_focused = ms.focus == ms.widgets.len();
+                c.fill_pixel_bevel_rect(r.x, r.y, r.w, r.h, BTN_GHOST_BG, BTN_GHOST_HI, BTN_GHOST_LO, if is_focused { LIME } else { EGG });
+                if is_focused {
+                    c.draw_focus_brackets(r, LIME, ms.time);
+                }
+                c.draw_text(fonts, label, 480.0, (r.y + 14) as f32, 16, EGG, TextAlign::Center, 1.0);
+                ms.widgets.push(UiWidget {
+                    rect: r,
+                    action: UiAction::OpenUrl(url),
+                    is_slider: false,
+                });
             }
-            c.draw_text(fonts, "BESTROFLMAN on FreeSound", 480.0, 303.0, 16, EGG, TextAlign::Center, 1.0);
-            ms.widgets.push(UiWidget {
-                rect: r1,
-                action: UiAction::OpenUrl("https://freesound.org/people/BESTROFLMAN/sounds/212433/"),
-                is_slider: false,
-            });
-            c.draw_text(fonts, "Lettering", 480.0, 340.0, 18, LIME, TextAlign::Center, 1.0);
-            let r2 = Rect::new(310, 354, 340, 26);
-            if ms.focus == ms.widgets.len() {
-                c.stroke_rounded_rect(r2.x - 4, r2.y - 2, r2.w + 8, r2.h + 4, 8, 2, LIME);
-            }
-            c.draw_text(fonts, "Custom 16-bit Pixel Arcade Font", 480.0, 367.0, 16, EGG, TextAlign::Center, 1.0);
-            ms.widgets.push(UiWidget {
-                rect: r2,
-                action: UiAction::OpenUrl("https://github.com/hafontia/Fredoka-One"),
-                is_slider: false,
-            });
-            let r3 = Rect::new(310, 396, 340, 26);
-            if ms.focus == ms.widgets.len() {
-                c.stroke_rounded_rect(r3.x - 4, r3.y - 2, r3.w + 8, r3.h + 4, 8, 2, LIME);
-            }
-            c.draw_text(fonts, "Source on GitHub (MIT License)", 480.0, 409.0, 16, EGG, TextAlign::Center, 1.0);
-            ms.widgets.push(UiWidget {
-                rect: r3,
-                action: UiAction::OpenUrl("https://github.com/richdurham/dino_doom"),
-                is_slider: false,
-            });
             layout_button_row(c, fonts, ms, 444, &[("Back", false, false, UiAction::Back)]);
+            draw_nav_footer(c, fonts, gs, None);
         }
         GameMode::Clear => {
             let last = gs.cur_level >= gs.levels.len() - 1;
@@ -787,9 +847,8 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
 
             // Spacious 2-column 16-bit arcade score card
             let card = Rect::new(76, 136, 808, 290);
-            c.fill_rounded_rect(card.x, card.y, card.w, card.h, 12, rgba(13, 31, 24, 224));
-            c.stroke_rounded_rect(card.x, card.y, card.w, card.h, 12, 2, rgba(247, 240, 221, 140));
-            c.fill_rect(648, card.y + 18, 2, card.h - 36, rgba(255, 255, 255, 42));
+            c.fill_pixel_panel(card.x, card.y, card.w, card.h, STONE_BG, STONE_HI, STONE_LO, EGG);
+            c.fill_rect(648, card.y + 18, 2, card.h - 36, rgba(216, 204, 176, 72));
 
             let tally = &gs.clear_tally;
             if let Some(ref r) = gs.last_report {
@@ -887,9 +946,17 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
 
                 if tally.new_best_shown {
                     let pulse = 0.85 + 0.15 * (ms.time * 6.0).sin().abs();
-                    c.fill_rounded_rect(706, 250, 120, 22, 11, rgba(0xff, 0xd2, 0x3f, (255.0 * pulse) as u8));
-                    c.stroke_rounded_rect(706, 250, 120, 22, 11, 2, INK);
-                    c.draw_text(fonts, "NEW BEST!", rcx, 261.0, 13, INK, TextAlign::Center, 1.0);
+                    c.fill_pixel_bevel_rect(
+                        704,
+                        248,
+                        124,
+                        24,
+                        rgba(0xff, 0xd2, 0x3f, (255.0 * pulse) as u8),
+                        EGG_HI,
+                        EGG_LO,
+                        INK,
+                    );
+                    c.draw_text(fonts, "NEW BEST!", rcx, 260.0, 13, INK, TextAlign::Center, 1.0);
                 }
 
                 let shown_floor = if tally.done { r.floor_total } else { tally.shown_floor_score };
@@ -952,6 +1019,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
             }
         }
         GameMode::Dead => {
+            c.fill_pixel_panel(116, 128, 728, 260, STONE_BG, STONE_HI, STONE_LO, rgba(0xff, 0x6b, 0x6b, 210));
             draw_title_claws(
                 c,
                 fonts,
@@ -961,9 +1029,9 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
             );
             c.draw_text(
                 fonts,
-                "Nothing is lost — the floor starts fresh, with the score and roars you arrived with.",
+                "Nothing is lost — the floor starts fresh with your score and roars.",
                 480.0,
-                256.0,
+                258.0,
                 16,
                 BODY,
                 TextAlign::Center,
@@ -979,6 +1047,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     ("Back to the start", true, false, UiAction::ToTitle),
                 ],
             );
+            draw_nav_footer(c, fonts, gs, None);
         }
         _ => {}
     }

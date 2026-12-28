@@ -531,5 +531,22 @@ pub fn play_sfx(
                 marimba(spawn, bus, f, if i == 3 { 0.32 } else { 0.12 }, 0.12, i as f32 * 0.06, 0.22);
             }
         }
+        // Prehistoric UI SFX: hollow woodblock/bone knock + warm marimba taps
+        SfxKind::UiMove => {
+            noise_fx(spawn, bus, 0.018, 0.001, 0.16, 1700.0, 1050.0, 3.2, FilterType::Bandpass, 0.0, 0.0, r());
+            marimba(spawn, bus, 560.0, 0.048, 0.16, 0.0, 0.0);
+        }
+        SfxKind::UiConfirm => {
+            tone_fx(spawn, bus, Wave::Sine, 150.0, 72.0, 0.08, 0.002, 0.22, 0.0, 0.0, 0.0, 0.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
+            noise_fx(spawn, bus, 0.022, 0.001, 0.15, 1900.0, 980.0, 2.8, FilterType::Bandpass, 0.0, 0.0, r());
+            marimba(spawn, bus, 587.33, 0.09, 0.18, 0.0, 0.08);
+            marimba(spawn, bus, 880.0, 0.14, 0.18, 0.048, 0.12);
+        }
+        SfxKind::UiBack => {
+            tone_fx(spawn, bus, Wave::Sine, 115.0, 60.0, 0.09, 0.002, 0.18, 0.0, 0.0, 0.0, 0.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
+            noise_fx(spawn, bus, 0.022, 0.001, 0.13, 1200.0, 640.0, 2.6, FilterType::Bandpass, 0.0, 0.0, r());
+            marimba(spawn, bus, 440.0, 0.09, 0.16, 0.0, 0.06);
+            marimba(spawn, bus, 329.63, 0.13, 0.16, 0.048, 0.08);
+        }
     }
 }

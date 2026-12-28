@@ -454,6 +454,144 @@ impl Canvas {
         }
     }
 
+    pub fn fill_pixel_panel(
+        &mut self,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        bg: u32,
+        hi: u32,
+        lo: u32,
+        border: u32,
+    ) {
+        if w < 8 || h < 8 {
+            self.fill_rect(x, y, w, h, bg);
+            return;
+        }
+        // Main fill with 3px notched corners
+        self.fill_rect(x + 3, y, w - 6, h, bg);
+        self.fill_rect(x, y + 3, w, h - 6, bg);
+        self.fill_rect(x + 1, y + 2, w - 2, h - 4, bg);
+        self.fill_rect(x + 2, y + 1, w - 4, h - 2, bg);
+
+        // Inner 2px bevel (top/left highlight, bottom/right shade)
+        self.fill_rect(x + 4, y + 2, w - 8, 2, hi);
+        self.fill_rect(x + 2, y + 4, 2, h - 8, hi);
+        self.fill_rect(x + 4, y + h - 4, w - 8, 2, lo);
+        self.fill_rect(x + w - 4, y + 4, 2, h - 8, lo);
+
+        // Crisp 2px outer border with stepped 2px corner notches
+        self.fill_rect(x + 4, y, w - 8, 2, border);
+        self.fill_rect(x + 4, y + h - 2, w - 8, 2, border);
+        self.fill_rect(x, y + 4, 2, h - 8, border);
+        self.fill_rect(x + w - 2, y + 4, 2, h - 8, border);
+        self.fill_rect(x + 2, y + 2, 2, 2, border);
+        self.fill_rect(x + w - 4, y + 2, 2, 2, border);
+        self.fill_rect(x + 2, y + h - 4, 2, 2, border);
+        self.fill_rect(x + w - 4, y + h - 4, 2, 2, border);
+    }
+
+    pub fn fill_pixel_bevel_rect(
+        &mut self,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        fill: u32,
+        hi: u32,
+        lo: u32,
+        border: u32,
+    ) {
+        if w < 6 || h < 6 {
+            self.fill_rect(x, y, w, h, fill);
+            return;
+        }
+        // Main fill with 2px notched corners
+        self.fill_rect(x + 2, y + 1, w - 4, h - 2, fill);
+        self.fill_rect(x + 1, y + 2, w - 2, h - 4, fill);
+
+        // Top highlight strip & bottom 3px shade lip
+        let hi_h = if h >= 20 { 2 } else { 1 };
+        let lo_h = if h >= 22 { 3 } else { 2 };
+        self.fill_rect(x + 2, y + 2, w - 4, hi_h, hi);
+        self.fill_rect(x + 2, y + 2, hi_h, (h - 4 - lo_h).max(0), hi);
+        self.fill_rect(x + 2, y + h - 2 - lo_h, w - 4, lo_h, lo);
+
+        // Hard 2px pixel border (1px for tiny chips < 18px tall)
+        let bt = if h >= 18 { 2 } else { 1 };
+        self.fill_rect(x + 2, y, w - 4, bt, border);
+        self.fill_rect(x + 2, y + h - bt, w - 4, bt, border);
+        self.fill_rect(x, y + 2, bt, h - 4, border);
+        self.fill_rect(x + w - bt, y + 2, bt, h - 4, border);
+        self.fill_rect(x + 1, y + 1, bt, bt, border);
+        self.fill_rect(x + w - 1 - bt, y + 1, bt, bt, border);
+        self.fill_rect(x + 1, y + h - 1 - bt, bt, bt, border);
+        self.fill_rect(x + w - 1 - bt, y + h - 1 - bt, bt, bt, border);
+    }
+
+    pub fn draw_focus_brackets(&mut self, rect: Rect, col: u32, time: f32) {
+        let p = if (time * 5.0).sin() > 0.0 { 1 } else { 0 };
+        let x0 = rect.x - 3 - p;
+        let y0 = rect.y - 3 - p;
+        let x1 = rect.x + rect.w + 3 + p;
+        let y1 = rect.y + rect.h + 3 + p;
+        let w = x1 - x0;
+        let h = y1 - y0;
+        let dim = rgba(
+            (col & 0xff) as u8,
+            ((col >> 8) & 0xff) as u8,
+            ((col >> 16) & 0xff) as u8,
+            150,
+        );
+        self.stroke_rect(x0 + 1, y0 + 1, w - 2, h - 2, 1, dim);
+        let bl = 8.min(w / 3).min(h / 2).max(4);
+        self.fill_rect(x0, y0, bl, 2, col);
+        self.fill_rect(x0, y0, 2, bl, col);
+        self.fill_rect(x1 - bl, y0, bl, 2, col);
+        self.fill_rect(x1 - 2, y0, 2, bl, col);
+        self.fill_rect(x0, y1 - 2, bl, 2, col);
+        self.fill_rect(x0, y1 - bl, 2, bl, col);
+        self.fill_rect(x1 - bl, y1 - 2, bl, 2, col);
+        self.fill_rect(x1 - 2, y1 - bl, 2, bl, col);
+    }
+
+    pub fn blit_sprite_sub_nearest(
+        &mut self,
+        frame: &crate::assets::SpriteFrame,
+        sx0: usize,
+        sx1: usize,
+        dx: i32,
+        dy: i32,
+        dw: i32,
+        dh: i32,
+    ) {
+        let sx1 = sx1.min(frame.w);
+        if dw <= 0 || dh <= 0 || frame.h == 0 || sx0 >= sx1 {
+            return;
+        }
+        let sub_w = sx1 - sx0;
+        let x0 = dx.max(0);
+        let y0 = dy.max(0);
+        let x1 = (dx + dw).min(self.w as i32);
+        let y1 = (dy + dh).min(self.h as i32);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        for py in y0..y1 {
+            let sy = (((py - dy) as usize) * frame.h / (dh as usize)).min(frame.h - 1);
+            let srow = &frame.px[sy * frame.w..(sy + 1) * frame.w];
+            let drow = &mut self.buf[py as usize * self.w..];
+            for px in x0..x1 {
+                let sx = sx0 + (((px - dx) as usize) * sub_w / (dw as usize)).min(sub_w - 1);
+                let c = srow[sx];
+                if c != 0 {
+                    drow[px as usize] = c;
+                }
+            }
+        }
+    }
+
     pub fn blit_sprite_nearest(
         &mut self,
         frame: &crate::assets::SpriteFrame,
