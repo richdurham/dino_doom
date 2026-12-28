@@ -21,7 +21,7 @@ rmp3 = "0.3"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 sdl2 = { version = "0.39", default-features = false }
-dirs = "6"
+dirs = "7"
 
 [profile.release]
 opt-level = 3
