@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Rex Rumble: play in your browser</title>
 <meta name="description" content="You are a T. rex with very short arms. A retro first-person action game in the spirit of Wolfenstein 3D and Doom, free to play in your browser, with a built-in level editor.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><g fill=%22%23f4be38%22><ellipse cx=%2250%22 cy=%2266%22 rx=%2222%22 ry=%2220%22/><ellipse cx=%2224%22 cy=%2232%22 rx=%229%22 ry=%2216%22 transform=%22rotate(-24 24 32)%22/><ellipse cx=%2250%22 cy=%2222%22 rx=%229%22 ry=%2217%22/><ellipse cx=%2276%22 cy=%2232%22 rx=%229%22 ry=%2216%22 transform=%22rotate(24 76 32)%22/></g></svg>">
@@ -20,6 +20,10 @@
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  overflow-x: clip;
+}
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -126,7 +130,9 @@ body {
 }
 
 .game-frame {
-  width: 100%;
+  width: 1px;
+  min-width: 100%;
+  max-width: 100%;
   height: 100%;
   border: none;
   display: block;
@@ -176,9 +182,8 @@ body {
 .game-container.expanded {
   position: fixed !important;
   inset: 0 !important;
-  width: 100vw !important;
-  height: 100vh !important;
-  height: 100dvh !important;   /* tablets/phones: the visible height, not the height behind the browser bars */
+  width: 100% !important;
+  height: 100% !important;
   aspect-ratio: unset !important;
   border-radius: 0 !important;
   border: none !important;
@@ -378,9 +383,14 @@ body {
   object-fit: cover;
   border-bottom: 1px solid var(--border-col);
 }
-.shot-card .body { padding: 14px 18px 18px; }
+.shot-card .html, body {
+  overflow-x: clip;
+}
+
+body { padding: 14px 18px 18px; }
 .shot-card p { font-size: 0.93rem; }
 
+.track-list { overflow-x: auto; }
 .track-list .controls-table td:first-child { white-space: nowrap; color: var(--accent-green); font-weight: 600; }
 
 .editor-shot {
@@ -413,9 +423,14 @@ body {
 
 @media (max-height: 500px) {
   .game-container.expanded .exit-full-btn {
-    margin: 2px 8px;
-    padding: 3px 10px;
-    font-size: 0.78rem;
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    margin: 0;
+    padding: 4px 10px;
+    font-size: 0.76rem;
+    z-index: 1000000;
+    background: rgba(17, 24, 18, 0.78);
   }
 }
 </style>
@@ -684,6 +699,25 @@ body {
 </main>
 
 <script>
+function syncExpandedBounds() {
+  const container = document.getElementById('gameContainer');
+  if (!container) return;
+  if (!container.classList.contains('expanded')) {
+    container.style.left = '';
+    container.style.top = '';
+    container.style.width = '';
+    container.style.height = '';
+    return;
+  }
+  const vv = window.visualViewport;
+  if (vv) {
+    container.style.left = vv.offsetLeft + 'px';
+    container.style.top = vv.offsetTop + 'px';
+    container.style.width = vv.width + 'px';
+    container.style.height = vv.height + 'px';
+  }
+}
+
 function toggleFullWindow() {
   const container = document.getElementById('gameContainer');
   const hBtn = document.getElementById('headerExpandBtn');
@@ -704,6 +738,7 @@ function toggleFullWindow() {
       try { screen.orientation.unlock(); } catch (e) {}
     }
   }
+  syncExpandedBounds();
 
   // Trigger resize inside iframe so canvas perfectly matches the new viewport
   const frame = document.getElementById('gameFrame');
@@ -759,6 +794,7 @@ function requestBrowserFullscreen() {
 
 // Forward resize & orientation changes into the game frame when expanded
 function notifyFrameResize() {
+  syncExpandedBounds();
   const container = document.getElementById('gameContainer');
   const frame = document.getElementById('gameFrame');
   if (container && frame && frame.contentWindow && container.classList.contains('expanded')) {
@@ -766,7 +802,14 @@ function notifyFrameResize() {
   }
 }
 window.addEventListener('resize', notifyFrameResize);
-window.addEventListener('orientationchange', function () { setTimeout(notifyFrameResize, 60); });
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', notifyFrameResize);
+  window.visualViewport.addEventListener('scroll', notifyFrameResize);
+}
+window.addEventListener('orientationchange', function () {
+  setTimeout(notifyFrameResize, 100);
+  setTimeout(notifyFrameResize, 300);
+});
 
 // Exit full window on Escape if triggered on parent window
 window.addEventListener('keydown', function (e) {

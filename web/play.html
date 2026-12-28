@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Rex Rumble</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -31,6 +31,8 @@ html, body {
 }
 #game {
   display: block;
+  max-width: 100%;
+  max-height: 100%;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   background: #070f0b;
@@ -77,8 +79,8 @@ body.touch.playing #touchzone { display: block; }
 /* Bottom-right thumb-arc button cluster */
 #pad {
   position: absolute;
-  right: max(10px, env(safe-area-inset-right, 0px));
-  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  right: 12px;
+  bottom: 12px;
   display: none;
   z-index: 20;
   grid-template-columns: auto auto;
@@ -89,8 +91,8 @@ body.touch.playing #touchzone { display: block; }
 }
 body.touch.playing #pad { display: grid; }
 .tbtn {
-  width: clamp(44px, 15vmin, 96px);
-  height: clamp(44px, 15vmin, 96px);
+  width: clamp(48px, 17vmin, 88px);
+  height: clamp(48px, 17vmin, 88px);
   border-radius: 50%;
   border: 3px solid #20140f;
   font-family: inherit;
@@ -111,8 +113,8 @@ body.touch.playing #pad { display: grid; }
 #bClaw { grid-area: claw; }
 #bBite {
   grid-area: bite;
-  width: clamp(54px, 19vmin, 118px);
-  height: clamp(54px, 19vmin, 118px);
+  width: clamp(58px, 21vmin, 108px);
+  height: clamp(58px, 21vmin, 108px);
   font-size: clamp(12px, 3.4vmin, 19px);
   background: #f4be38;
 }
@@ -120,8 +122,8 @@ body.touch.playing #pad { display: grid; }
 /* Top-left compact touch bar (Pause + 1st/3rd-person View) */
 #topTouch {
   position: absolute;
-  top: max(8px, env(safe-area-inset-top, 0px));
-  left: max(8px, env(safe-area-inset-left, 0px));
+  top: 10px;
+  left: 12px;
   z-index: 20;
   display: none;
   gap: 8px;
@@ -152,7 +154,7 @@ body.touch.playing #topTouch { display: flex; }
 #rotate {
   position: absolute;
   left: 50%;
-  top: max(8px, env(safe-area-inset-top, 0px));
+  top: 56px;
   transform: translateX(-50%);
   z-index: 35;
   display: none;
@@ -205,7 +207,7 @@ body.touch.playing #topTouch { display: flex; }
 </head>
 <body>
 <div id="wrap">
-  <canvas id="game" width="960" height="540" tabindex="0"></canvas>
+  <canvas id="game" width="960" height="540" tabindex="0" style="width:100%;height:100%"></canvas>
   <div id="touchzone"></div>
   <div id="topTouch">
     <button id="bPause" class="tmini" type="button" aria-label="Pause">II</button>
@@ -346,8 +348,8 @@ body.touch.playing #topTouch { display: flex; }
   let padSeen = false;
 
   function resizeCanvas() {
-    const aw = wrapEl.clientWidth || window.innerWidth;
-    const ah = wrapEl.clientHeight || window.innerHeight;
+    const aw = Math.min(wrapEl.clientWidth || window.innerWidth, window.innerWidth);
+    const ah = Math.min(wrapEl.clientHeight || window.innerHeight, window.innerHeight);
     if (aw <= 0 || ah <= 0) return;
     const scale = Math.min(aw / 16, ah / 9);
     const cw = Math.max(160, Math.floor(scale * 16));
@@ -943,7 +945,10 @@ body.touch.playing #topTouch { display: flex; }
   document.addEventListener('fullscreenchange', syncFullscreen);
   document.addEventListener('webkitfullscreenchange', syncFullscreen);
   window.addEventListener('resize', resizeCanvas);
-  window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 50));
+  window.addEventListener('orientationchange', () => {
+    setTimeout(resizeCanvas, 100);
+    setTimeout(resizeCanvas, 300);
+  });
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', resizeCanvas);
   }
