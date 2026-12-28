@@ -1523,7 +1523,7 @@ fn trees_render_multi_angle_and_animate_sway() {
 }
 
 #[test]
-fn third_person_wall_obscures_enemies_and_only_translucents_over_rex() {
+fn third_person_wall_obscures_enemies_and_renders_full_cutaway_curtain() {
     let mut gs = make_game();
     let art = ArtBank::load_embedded().expect("art bank");
 
@@ -1644,5 +1644,89 @@ fn third_person_wall_obscures_enemies_and_only_translucents_over_rex() {
     assert!(
         blended_count > 15,
         "expected translucent Rex blend pixels through intervening pillar, got {blended_count}"
+    );
+
+    // 3. Full-column translucent cutaway curtain renders across the screen (not only over Rex's
+    //    silhouette) when backed against a wall, while an enemy in an adjacent walled-off room
+    //    behind that wall leaks zero pixels.
+    gs.load_level(1, false);
+    gs.player.view = 1.0;
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..(MH - 1) {
+            for x in 1..(MW - 1) {
+                w.tiles[y * MW + x] = 0;
+            }
+        }
+        w.doors.clear();
+        w.things.clear();
+        w.solid_indices.clear();
+        // Wall at x=2 separating player's room (x>=3) from an adjacent room (x=1) with a partition
+        // at y=9 so the camera sits inside the wall at x=2 looking east at Rex (x=3.4, y=10.5).
+        for y in 1..(MH - 1) {
+            w.tiles[y * MW + 2] = 1;
+        }
+        w.tiles[9 * MW + 3] = 1;
+        w.tiles[9 * MW + 4] = 1;
+        w.spawn_dino(DinoType::Raptor, 3.6, 8.2, false, &mut gs.rng);
+    }
+    gs.player.x = 3.4;
+    gs.player.y = 10.5;
+    gs.player.ang = 0.0;
+    gs.player.update_basis();
+
+    // Adjacent-room enemy hidden behind the wall partition must leak 0 pixels.
+    assert!(
+        !gs.world.as_ref().unwrap().walls_clear(3.6, 8.2, gs.player.x, gs.player.y),
+        "adjacent-room raptor must be blocked from Rex"
+    );
+    let (buf_adj_with_enemy, _) = render(&gs);
+    gs.world.as_mut().unwrap().things[0].alive = false;
+    let (buf_adj_without_enemy, _) = render(&gs);
+    assert_eq!(
+        buf_adj_with_enemy, buf_adj_without_enemy,
+        "enemy in adjacent walled-off room must never leak through cutaway wall"
+    );
+
+    // Compare full-column cutaway (wall at x=2, cam.rex = None) vs open view (no wall at x=2, cam.rex = None).
+    let mut cam_no_rex = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    cam_no_rex.rex = None;
+    let mut buf_curtain = vec![0u32; RW * RH];
+    let mut zbuf_curtain = [0.0f32; RW];
+    render_world(
+        gs.world.as_ref().unwrap(),
+        &gs.player,
+        &cam_no_rex,
+        &art,
+        (&mut buf_curtain[..]).try_into().unwrap(),
+        &mut zbuf_curtain,
+    );
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..(MH - 1) {
+            w.tiles[y * MW + 2] = 0;
+        }
+    }
+    let mut buf_open = vec![0u32; RW * RH];
+    let mut zbuf_open = [0.0f32; RW];
+    render_world(
+        gs.world.as_ref().unwrap(),
+        &gs.player,
+        &cam_no_rex,
+        &art,
+        (&mut buf_open[..]).try_into().unwrap(),
+        &mut zbuf_open,
+    );
+    let mut curtain_diff = 0usize;
+    for y in 30..100 {
+        for x in 40..120 {
+            if buf_curtain[y * RW + x] != buf_open[y * RW + x] {
+                curtain_diff += 1;
+            }
+        }
+    }
+    assert!(
+        curtain_diff > 500,
+        "expected full-column translucent cutaway curtain pixels outside Rex silhouette, got {curtain_diff}"
     );
 }

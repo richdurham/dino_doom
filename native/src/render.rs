@@ -785,6 +785,92 @@ pub fn render_world(
                         door_open = w.doors.get(&di).map(|d| d.open);
                     }
                 }
+            } else if start_tile != 0 && x != RW / 2 {
+                if let Some((exit_d, _, exit_tile, _)) = cut_exit {
+                    if !w.walls_clear(
+                        pos_x + rd_x * (exit_d + 0.02),
+                        pos_y + rd_y * (exit_d + 0.02),
+                        you_x,
+                        you_y,
+                    ) {
+                        used_rock_fallback = true;
+                        cut_enter = None;
+                        cut_exit = None;
+                        let t_plane = if last_real_dist > 0.0 {
+                            if last_real_side == 0 {
+                                if rd_x.abs() > 1e-4 {
+                                    (last_real_plane - pos_x) / rd_x
+                                } else {
+                                    -1.0
+                                }
+                            } else if rd_y.abs() > 1e-4 {
+                                (last_real_plane - pos_y) / rd_y
+                            } else {
+                                -1.0
+                            }
+                        } else {
+                            -1.0
+                        };
+                        if t_plane.is_finite()
+                            && t_plane > 0.05
+                            && prev_col_dist > 0.0
+                            && t_plane <= prev_col_dist * 1.35 + 0.5
+                            && t_plane >= prev_col_dist * 0.5
+                        {
+                            dist = t_plane;
+                            side = last_real_side;
+                            tile = last_real_tile;
+                            rock = 0.0;
+                            rock_anchor_dist = 0.0;
+                        } else {
+                            if rock == 0.0 {
+                                rock = cam_x.abs().max(0.02);
+                                rock_anchor_dist = if prev_col_dist > 0.0 {
+                                    prev_col_dist
+                                } else {
+                                    near
+                                };
+                            }
+                            dist = rock_anchor_dist * rock / rock.max(cam_x.abs());
+                            side = 2;
+                            tile = if last_real_tile != 0 {
+                                last_real_tile
+                            } else {
+                                exit_tile
+                            };
+                        }
+                    } else {
+                        rock = 0.0;
+                        rock_anchor_dist = 0.0;
+                    }
+                } else {
+                    rock = 0.0;
+                    rock_anchor_dist = 0.0;
+                }
+            } else if start_tile == 0 && !cam_sees_you && x != RW / 2 {
+                if let Some((fh_d, fh_side, fh_tile, fh_door)) = first_hit {
+                    if !w.walls_clear(
+                        pos_x + rd_x * near,
+                        pos_y + rd_y * near,
+                        you_x,
+                        you_y,
+                    ) {
+                        dist = fh_d;
+                        side = fh_side;
+                        tile = fh_tile;
+                        door_open = fh_door;
+                        rock = 0.0;
+                        rock_anchor_dist = 0.0;
+                        hit_opaque_into = true;
+                        cut_enter = None;
+                    } else {
+                        rock = 0.0;
+                        rock_anchor_dist = 0.0;
+                    }
+                } else {
+                    rock = 0.0;
+                    rock_anchor_dist = 0.0;
+                }
             } else {
                 rock = 0.0;
                 rock_anchor_dist = 0.0;
@@ -1098,53 +1184,6 @@ pub fn render_world(
             if wall_in_front && !is_self {
                 continue;
             }
-            // Prepare back-wall ghost sampling ONLY for Rex's pixels when looking out through a cutaway wall.
-            let back_ghost = if is_self && !wall_in_front && near > 0.0 && cutaway[x].alpha > 0.02 {
-                let cut = cutaway[x];
-                let cam_x = 2.0 * x as f32 / RW as f32 - 1.0;
-                let rd_x = dir_x + plane_x * cam_x;
-                let rd_y = dir_y + plane_y * cam_x;
-                let pd = cut.dist.max(0.02);
-                let c_orig_y0 = horizon as i32 - (((ceil_h - eye_h) * RH as f32) / pd).round() as i32;
-                let c_orig_y1 = horizon as i32 + ((eye_h * RH as f32) / pd).round() as i32;
-                let c_line_h = (c_orig_y1 - c_orig_y0).max(1) as f32;
-                let mut wall_x = if cut.side == 0 {
-                    pos_y + pd * rd_y
-                } else {
-                    pos_x + pd * rd_x
-                };
-                let bank_tex = if cut.tile == 6 {
-                    art.tex(w.door_tex_key)
-                } else if cut.tile == 7 {
-                    art.tex(w.key_door_tex_key)
-                } else {
-                    art.wall_tex(cut.tile)
-                };
-                let c_tw = bank_tex.w;
-                let c_th = bank_tex.h;
-                let c_wm = c_tw as i32 - 1;
-                let c_hm = c_th as i32 - 1;
-                let c_tsh = c_tw.trailing_zeros();
-                wall_x -= wall_x.floor();
-                let mut c_tx = (wall_x * c_tw as f32) as i32 & c_wm;
-                if cut.side == 0 && rd_x > 0.0 {
-                    c_tx = c_wm - c_tx;
-                }
-                if cut.side == 1 && rd_y < 0.0 {
-                    c_tx = c_wm - c_tx;
-                }
-                if let Some(op) = cut.door_open {
-                    c_tx = (c_tx + (op * c_tw as f32) as i32) & c_wm;
-                }
-                let mut sh = shade_idx(pd, shade_from, sky_lit);
-                if cut.side != 0 && sh > 0 {
-                    sh -= 1;
-                }
-                let c_step = (c_th as f32 * ceil_h) / c_line_h;
-                Some((&bank_tex.shades[sh], c_tx as usize, c_tsh, c_hm, c_orig_y0, c_orig_y1, c_step))
-            } else {
-                None
-            };
             let raw_tex_x = ((xi - x0) as f32 * tstep) as usize;
             let tex_x = if flip {
                 sw.saturating_sub(1 + raw_tex_x)
@@ -1170,14 +1209,6 @@ pub fn render_world(
                         if is_self && wall_in_front {
                             // Opaque intervening wall stays solid; Rex peeks translucently through it.
                             buf[o] = blend_over_alpha(buf[o], last_out, 178);
-                        } else if let Some((c_bank, c_tx, c_tsh, c_hm, c_y0, c_y1, c_step)) = back_ghost {
-                            if yi >= c_y0 && yi < c_y1 {
-                                let c_ty = (((yi - c_y0) as f32 * c_step) as i32 & c_hm) as usize;
-                                let wall_col = c_bank[(c_ty << c_tsh) + c_tx];
-                                buf[o] = blend_over_alpha(last_out, wall_col, 76);
-                            } else {
-                                buf[o] = last_out;
-                            }
                         } else {
                             buf[o] = last_out;
                         }
@@ -1199,6 +1230,83 @@ pub fn render_world(
                         buf[(fy2 - 1) * RW + x] = rgba(0xc0, 0xcf, 0xd8, 255);
                     }
                 }
+            }
+        }
+    }
+
+    // Translucent ghost pass for 3rd-person cutaway walls/pillars between camera and Rex.
+    if near > 0.0 {
+        for (x, cut) in cutaway.iter().enumerate() {
+            if cut.alpha <= 0.02 {
+                continue;
+            }
+            let cam_x = 2.0 * x as f32 / RW as f32 - 1.0;
+            let rd_x = dir_x + plane_x * cam_x;
+            let rd_y = dir_y + plane_y * cam_x;
+            let pd = cut.dist.max(0.02);
+            let orig_y0 = horizon as i32 - (((ceil_h - eye_h) * RH as f32) / pd).round() as i32;
+            let orig_y1 = horizon as i32 + ((eye_h * RH as f32) / pd).round() as i32;
+            let mut y0 = orig_y0;
+            let mut y1 = orig_y1;
+            let line_h = (y1 - y0).max(1) as f32;
+            let mut wall_x = if cut.side == 0 {
+                pos_y + pd * rd_y
+            } else {
+                pos_x + pd * rd_x
+            };
+            let bank_tex = if cut.tile == 6 {
+                art.tex(w.door_tex_key)
+            } else if cut.tile == 7 {
+                art.tex(w.key_door_tex_key)
+            } else {
+                art.wall_tex(cut.tile)
+            };
+            let tw = bank_tex.w;
+            let th = bank_tex.h;
+            let wm = tw as i32 - 1;
+            let hm = th as i32 - 1;
+            let tsh = tw.trailing_zeros();
+
+            wall_x -= wall_x.floor();
+            let mut tex_x = (wall_x * tw as f32) as i32 & wm;
+            if cut.side == 0 && rd_x > 0.0 {
+                tex_x = wm - tex_x;
+            }
+            if cut.side == 1 && rd_y < 0.0 {
+                tex_x = wm - tex_x;
+            }
+            if let Some(op) = cut.door_open {
+                tex_x = (tex_x + (op * tw as f32) as i32) & wm;
+            }
+            let tx = tex_x as usize;
+
+            let mut sh = shade_idx(pd, shade_from, sky_lit);
+            if cut.side != 0 && sh > 0 {
+                sh -= 1;
+            }
+            let bank = &bank_tex.shades[sh];
+
+            let step = (th as f32 * ceil_h) / line_h;
+            let mut tex_pos = (y0 - orig_y0) as f32 * step;
+            if y0 < 0 {
+                tex_pos += (-y0) as f32 * step;
+                y0 = 0;
+            }
+            if y1 > RH as i32 {
+                y1 = RH as i32;
+            }
+            let a = (cut.alpha * 255.0).round() as u32;
+            let edge_a = ((cut.alpha * 1.65).min(0.62) * 255.0).round() as u32;
+            let mut o = y0 as usize * RW + x;
+            for yi in y0..y1 {
+                if yi == orig_y0 || yi == orig_y1 - 1 {
+                    buf[o] = blend_over_alpha(buf[o], crate::constants::INK, edge_a);
+                } else {
+                    let ty = ((tex_pos as i32) & hm) as usize;
+                    buf[o] = blend_over_alpha(buf[o], bank[(ty << tsh) + tx], a);
+                }
+                tex_pos += step;
+                o += RW;
             }
         }
     }

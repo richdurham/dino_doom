@@ -3102,7 +3102,7 @@ function renderWorld(cam) {
   const cutSide = new Int8Array(RW);
   const cutTile = new Uint8Array(RW);
   const cutOpen = new Float32Array(RW);
-  const cutHas = new Uint8Array(RW);
+  const cutAlpha = new Float32Array(RW);
   let rock = 0, rockAnchorDist = 0, lastRealDist = 0, lastRealSide = 0, lastRealPlane = 0, lastRealTile = 0, prevColDist = 0;
   for (let n = 0; n < RW; n++) {
     // left to right; from behind, from the middle out to each side, so a made-up wall can follow on from a real one
@@ -3123,6 +3123,7 @@ function renderWorld(cam) {
 
     let side = 0, tile = 0, door = null, guard = 0, dist = -1;
     let usedRock = false, hitOpaqueInto = false, startTile = 0;
+    let cEnterD = -1, cEnterS = 0, cEnterT = 0, cEnterOpen = -1;
     let cExitD = -1, cExitS = 0, cExitT = 0, cExitOpen = -1;
     if (near) {
       let into = -1, intoSide = 0, firstHit = null, was = tileFor(mapX, mapY), next = Math.min(sdX, sdY);
@@ -3146,7 +3147,15 @@ function renderWorld(cam) {
             const dObj = (t === 6 || t === 7) && W.doors ? W.doors.get(mapY * MW + mapX) : null;
             if (!dObj || dObj.open <= 0.98) firstHit = { d: next, s: side, t: t, door: dObj };
           }
-          if (!was) { into = next; intoSide = side; }
+          if (!was) {
+            into = next; intoSide = side;
+            if (!startTile && cEnterD < 0) {
+              const dObj = (t === 6 || t === 7) && W.doors ? W.doors.get(mapY * MW + mapX) : null;
+              if (!dObj || dObj.open <= 0.98) {
+                cEnterD = next; cEnterS = side; cEnterT = t; cEnterOpen = dObj ? dObj.open : -1;
+              }
+            }
+          }
         }
         was = t;
         next = Math.min(sdX, sdY);
@@ -3154,7 +3163,7 @@ function renderWorld(cam) {
       if (!startTile && camSeesYou && x !== RW / 2) {
         if (firstHit) {
           dist = firstHit.d; side = firstHit.s; tile = firstHit.t; door = firstHit.door;
-          rock = 0; rockAnchorDist = 0; hitOpaqueInto = true;
+          rock = 0; rockAnchorDist = 0; hitOpaqueInto = true; cEnterD = -1;
         } else {
           rock = 0; rockAnchorDist = 0;
         }
@@ -3172,9 +3181,13 @@ function renderWorld(cam) {
           }
           if (!t && seen(out + 0.02)) {
             rock = 0; rockAnchorDist = 0;
-            if (startTile) { cExitD = out; cExitS = outSide; cExitT = outTile; cExitOpen = -1; }
+            if (!startTile) {
+              if (cEnterD < 0) { cEnterD = out; cEnterS = outSide; cEnterT = outTile; cEnterOpen = -1; }
+            } else {
+              cExitD = out; cExitS = outSide; cExitT = outTile; cExitOpen = -1;
+            }
           } else {
-            usedRock = true; cExitD = -1;
+            usedRock = true; cEnterD = -1; cExitD = -1;
             let tPlane = -1;
             if (lastRealDist > 0) {
               if (lastRealSide === 0 && Math.abs(rdX) > 1e-4) tPlane = (lastRealPlane - posX) / rdX;
@@ -3197,6 +3210,35 @@ function renderWorld(cam) {
           tile = was;
           if (was === 6 || was === 7) door = W.doors.get(mapY * MW + mapX);
         }
+      } else if (startTile && x !== RW / 2) {
+        if (cExitD >= 0 && !wallsClear(posX + rdX * (cExitD + 0.02), posY + rdY * (cExitD + 0.02), you.x, you.y)) {
+          usedRock = true; cEnterD = -1; const fallbackTile = cExitT; cExitD = -1;
+          let tPlane = -1;
+          if (lastRealDist > 0) {
+            if (lastRealSide === 0 && Math.abs(rdX) > 1e-4) tPlane = (lastRealPlane - posX) / rdX;
+            else if (lastRealSide === 1 && Math.abs(rdY) > 1e-4) tPlane = (lastRealPlane - posY) / rdY;
+          }
+          if (isFinite(tPlane) && tPlane > 0.05 && prevColDist > 0 && tPlane <= prevColDist * 1.35 + 0.5 && tPlane >= prevColDist * 0.5) {
+            dist = tPlane; side = lastRealSide; tile = lastRealTile; rock = 0; rockAnchorDist = 0;
+          } else {
+            if (!rock) {
+              rock = Math.max(0.02, Math.abs(camX));
+              rockAnchorDist = prevColDist > 0 ? prevColDist : near;
+            }
+            dist = rockAnchorDist * rock / Math.max(rock, Math.abs(camX));
+            side = 2;
+            tile = lastRealTile || fallbackTile;
+          }
+        } else {
+          rock = 0; rockAnchorDist = 0;
+        }
+      } else if (!startTile && !camSeesYou && x !== RW / 2) {
+        if (firstHit && !wallsClear(posX + rdX * near, posY + rdY * near, you.x, you.y)) {
+          dist = firstHit.d; side = firstHit.s; tile = firstHit.t; door = firstHit.door;
+          rock = 0; rockAnchorDist = 0; hitOpaqueInto = true; cEnterD = -1;
+        } else {
+          rock = 0; rockAnchorDist = 0;
+        }
       } else { rock = 0; rockAnchorDist = 0; }
     }
     while (dist < 0 && guard++ < 64) {
@@ -3217,8 +3259,19 @@ function renderWorld(cam) {
     const pd = dist < 0.02 ? 0.02 : dist;
     zbuf[x] = pd;
     prevColDist = pd;
-    if (near > 0 && !usedRock && !hitOpaqueInto && startTile && cExitD > 0.14 && cExitD < pd - 0.01) {
-      cutHas[x] = 1; cutDist[x] = cExitD; cutSide[x] = cExitS; cutTile[x] = cExitT; cutOpen[x] = cExitOpen;
+    if (near > 0 && !usedRock && !hitOpaqueInto) {
+      const cd = startTile ? cExitD : cEnterD;
+      const baseAlpha = startTile ? 0.28 : 0.34;
+      if (cd > 0.14 && cd < pd - 0.01) {
+        const dFade = Math.max(0, Math.min(1, (cd - 0.14) / 0.40));
+        const dxCenter = Math.abs(x - RW * 0.5);
+        const centerMul = dxCenter < 56 ? 0.68 + (1.0 - 0.68) * (dxCenter / 56) : 1.0;
+        cutDist[x] = cd;
+        cutSide[x] = startTile ? cExitS : cEnterS;
+        cutTile[x] = startTile ? cExitT : cEnterT;
+        cutOpen[x] = startTile ? cExitOpen : cEnterOpen;
+        cutAlpha[x] = baseAlpha * dFade * centerMul;
+      }
     }
     if (!usedRock && (side === 0 || side === 1)) {
       lastRealDist = pd; lastRealSide = side;
@@ -3336,27 +3389,6 @@ function renderWorld(cam) {
     for (let x = x0 < 0 ? 0 : x0; x < (x1 > RW ? RW : x1); x++) {
       const wallInFront = zbuf[x] < tY;
       if (wallInFront && !self) continue;
-      let backGhost = null;
-      if (self && !wallInFront && near > 0 && cutHas[x]) {
-        const camX = 2 * x / RW - 1;
-        const rdX = dirX + planeX * camX, rdY = dirY + planeY * camX;
-        const pd = cutDist[x] < 0.02 ? 0.02 : cutDist[x];
-        const cY0 = horizon - Math.round(((ceilH - eyeH) * RH) / pd);
-        const cY1 = horizon + Math.round((eyeH * RH) / pd);
-        const cLineH = Math.max(1, cY1 - cY0);
-        let cWallX = cutSide[x] === 0 ? posY + pd * rdY : posX + pd * rdX;
-        cWallX -= Math.floor(cWallX);
-        let cTexX = (cWallX * 64) | 0;
-        if (cutSide[x] === 0 && rdX > 0) cTexX = 63 - cTexX;
-        if (cutSide[x] === 1 && rdY < 0) cTexX = 63 - cTexX;
-        if (cutOpen[x] >= 0) cTexX = (cTexX + (cutOpen[x] * 64 | 0)) & 63;
-        let cSh = shadeIdx(pd);
-        if (cutSide[x] && cSh > 0) cSh--;
-        let cBT = WALLTEX[cutTile[x]] || TEX.stone;
-        if (cutTile[x] === 6 && W && W.doorTex) cBT = W.doorTex;
-        else if (cutTile[x] === 7 && W && W.keyDoorTex) cBT = W.keyDoorTex;
-        backGhost = { bank: cBT.shades[cSh], tx: cTexX, y0: cY0, y1: cY1, step: (64 * ceilH) / cLineH };
-      }
       const rawTexX = ((x - x0) * tstep) | 0;
       const texX = flip ? (sw - 1 - rawTexX) : rawTexX;
       let texY = ty0;
@@ -3374,13 +3406,6 @@ function renderWorld(cam) {
               const g = ((((dst >> 8) & 255) * 77 + ((lastOut >> 8) & 255) * 178) >> 8);
               const b = ((((dst >> 16) & 255) * 77 + ((lastOut >> 16) & 255) * 178) >> 8);
               buf[o] = 0xff000000 | (b << 16) | (g << 8) | r;
-            } else if (backGhost && y >= backGhost.y0 && y < backGhost.y1) {
-              const cTy = (((y - backGhost.y0) * backGhost.step) | 0) & 63;
-              const wc = backGhost.bank[(cTy << 6) + backGhost.tx];
-              const r = (((lastOut & 255) * 179 + (wc & 255) * 76) >> 8);
-              const g = ((((lastOut >> 8) & 255) * 179 + ((wc >> 8) & 255) * 76) >> 8);
-              const b = ((((lastOut >> 16) & 255) * 179 + ((wc >> 16) & 255) * 76) >> 8);
-              buf[o] = 0xff000000 | (b << 16) | (g << 8) | r;
             } else {
               buf[o] = lastOut;
             }
@@ -3396,6 +3421,59 @@ function renderWorld(cam) {
           buf[fy2 * RW + x] = 0xfff4efe4;
           buf[(fy2 - 1) * RW + x] = 0xffd8cfc0;
         }
+      }
+    }
+  }
+
+  /* ---- translucent ghost pass for 3rd-person cutaway walls/pillars ---- */
+  if (near > 0) {
+    for (let x = 0; x < RW; x++) {
+      const alpha = cutAlpha[x];
+      if (alpha <= 0.02) continue;
+      const camX = 2 * x / RW - 1;
+      const rdX = dirX + planeX * camX, rdY = dirY + planeY * camX;
+      const pd = cutDist[x] < 0.02 ? 0.02 : cutDist[x];
+      const origY0 = horizon - Math.round(((ceilH - eyeH) * RH) / pd);
+      const origY1 = horizon + Math.round((eyeH * RH) / pd);
+      let y0 = origY0, y1 = origY1;
+      const lineH = Math.max(1, y1 - y0);
+      let cWallX = cutSide[x] === 0 ? posY + pd * rdY : posX + pd * rdX;
+      cWallX -= Math.floor(cWallX);
+      let cTexX = (cWallX * 64) | 0;
+      if (cutSide[x] === 0 && rdX > 0) cTexX = 63 - cTexX;
+      if (cutSide[x] === 1 && rdY < 0) cTexX = 63 - cTexX;
+      if (cutOpen[x] >= 0) cTexX = (cTexX + (cutOpen[x] * 64 | 0)) & 63;
+      let cSh = shadeIdx(pd);
+      if (cutSide[x] && cSh > 0) cSh--;
+      let cBT = WALLTEX[cutTile[x]] || TEX.stone;
+      if (cutTile[x] === 6 && W && W.doorTex) cBT = W.doorTex;
+      else if (cutTile[x] === 7 && W && W.keyDoorTex) cBT = W.keyDoorTex;
+      const bank = cBT.shades[cSh];
+      const step = (64 * ceilH) / lineH;
+      let texPos = (y0 - origY0) * step;
+      if (y0 < 0) { texPos += -y0 * step; y0 = 0; }
+      if (y1 > RH) y1 = RH;
+      const a = Math.round(alpha * 255);
+      const ia = 255 - a;
+      const edgeA = Math.round(Math.min(0.62, alpha * 1.65) * 255);
+      const edgeIa = 255 - edgeA;
+      let o = y0 * RW + x;
+      for (let y = y0; y < y1; y++) {
+        const dst = buf[o];
+        if (y === origY0 || y === origY1 - 1) {
+          const r = (((dst & 255) * edgeIa + 0x20 * edgeA) >> 8);
+          const g = ((((dst >> 8) & 255) * edgeIa + 0x14 * edgeA) >> 8);
+          const b = ((((dst >> 16) & 255) * edgeIa + 0x0f * edgeA) >> 8);
+          buf[o] = 0xff000000 | (b << 16) | (g << 8) | r;
+        } else {
+          const ty = (texPos | 0) & 63;
+          const src = bank[(ty << 6) + cTexX];
+          const r = (((dst & 255) * ia + (src & 255) * a) >> 8);
+          const g = ((((dst >> 8) & 255) * ia + ((src >> 8) & 255) * a) >> 8);
+          const b = ((((dst >> 16) & 255) * ia + ((src >> 16) & 255) * a) >> 8);
+          buf[o] = 0xff000000 | (b << 16) | (g << 8) | r;
+        }
+        texPos += step; o += RW;
       }
     }
   }
