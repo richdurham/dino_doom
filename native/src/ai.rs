@@ -24,6 +24,11 @@ pub fn dino_telegraphing(t: &Thing) -> bool {
         || (t.dino_type == Some(DinoType::Ptero) && t.swoop > 0.65)
 }
 
+#[inline]
+fn charge_hit_radius(t: &Thing) -> f32 {
+    0.26 + crate::world::dino_body_radius(t) + 0.18
+}
+
 pub fn dino_committed(t: &Thing) -> bool {
     dino_telegraphing(t)
         || t.state == DinoState::Stun
@@ -512,7 +517,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
         let (do_hit, do_bonk) = {
             let w = gs.world.as_mut().unwrap();
             let t = &mut w.things[idx];
-            t.angle += da.signum() * da.abs().min(turn_rate * 0.6 * dt);
+            t.angle += da.signum() * da.abs().min(turn_rate * 0.40 * dt);
             if dtype == DinoType::Ptero {
                 t.v_off = -0.05;
             }
@@ -522,7 +527,14 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                 t.hit_done = true;
                 let tx2 = t.x;
                 let ty2 = t.y;
-                if (gs.player.x - tx2).hypot(gs.player.y - ty2) <= d.reach + 0.45
+                let tang = t.angle;
+                let pdx = gs.player.x - tx2;
+                let pdy = gs.player.y - ty2;
+                let pdist = pdx.hypot(pdy);
+                let facing_dot = (tang.cos() * pdx + tang.sin() * pdy) / pdist.max(1e-4);
+                let in_arc = facing_dot >= 0.35 || pdist <= 0.65;
+                if pdist <= d.reach + 0.16
+                    && in_arc
                     && w.los_clear(tx2, ty2, gs.player.x, gs.player.y)
                 {
                     do_hit = true;
@@ -627,7 +639,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     t.stun = 0.8;
                     t.state = DinoState::Stun;
                     (true, false)
-                } else if post_dist <= d.reach + 0.3 && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
+                } else if post_dist <= charge_hit_radius(&w.things[idx]) && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
                     let t = &mut w.things[idx];
                     t.charging = 0.0;
                     t.state = DinoState::Rest;
@@ -696,7 +708,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     let pdy = gs.player.y - ky;
                     let post_dist = pdx.hypot(pdy);
                     let denom = if post_dist > 1e-4 { post_dist } else { 1.0 };
-                    let hit = post_dist <= 3.6 && w.los_clear(kx, ky, gs.player.x, gs.player.y);
+                    let hit = post_dist <= 2.9 && w.los_clear(kx, ky, gs.player.x, gs.player.y);
                     let t = &mut w.things[idx];
                     t.stomp_t = 0.0;
                     t.stomp_cd = if raged { 3.2 } else { 4.8 };
@@ -767,7 +779,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     t.stun = 1.2;
                     t.state = DinoState::Stun;
                     (true, false, (0.0, 0.0))
-                } else if post_dist <= d.reach + 0.35 && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
+                } else if post_dist <= charge_hit_radius(&w.things[idx]) && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
                     let t = &mut w.things[idx];
                     t.charging = 0.0;
                     t.state = DinoState::Rest;
@@ -1122,7 +1134,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     t.stun = 0.8;
                     t.state = DinoState::Stun;
                     (true, false)
-                } else if post_dist <= d.reach + 0.3 && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
+                } else if post_dist <= charge_hit_radius(&w.things[idx]) && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
                     let t = &mut w.things[idx];
                     t.trike_charging = 0.0;
                     t.state = DinoState::Rest;
@@ -1199,7 +1211,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     (t.x, t.y, t.swoop)
                 };
                 let post_dist = (gs.player.x - nx).hypot(gs.player.y - ny);
-                if post_dist <= d.reach + 0.3 && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
+                if post_dist <= charge_hit_radius(&w.things[idx]) && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
                     let t = &mut w.things[idx];
                     t.swoop = 0.0;
                     t.state = DinoState::Rest;
@@ -1277,7 +1289,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     (t.x, t.y, t.leap)
                 };
                 let post_dist = (gs.player.x - nx).hypot(gs.player.y - ny);
-                if post_dist <= d.reach + 0.25 && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
+                if post_dist <= charge_hit_radius(&w.things[idx]) && w.los_clear(nx, ny, gs.player.x, gs.player.y) {
                     let t = &mut w.things[idx];
                     t.leap = 0.0;
                     t.backoff = 0.7;
@@ -2102,7 +2114,7 @@ impl GameState {
         // while still respecting living dino/boss bodies so Rex cannot phase through them.
         if let Some((t, at)) = bite_state {
             if t < at {
-                let lunge_spd = if deep { 1.1 } else { 2.2 };
+                let lunge_spd = if deep { 0.95 } else { 1.8 };
                 let ldx = self.player.dir_x * lunge_spd * dt;
                 let ldy = self.player.dir_y * lunge_spd * dt;
                 let w = self.world.as_ref().unwrap();

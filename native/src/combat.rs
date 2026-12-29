@@ -115,8 +115,8 @@ pub fn attack(gs: &mut GameState, kind: AttackKind) {
         done: false,
         dur: if is_bite { 0.64 } else { 0.34 },
         at: if is_bite { 0.24 } else { 0.12 },
-        reach: if is_bite { 2.05 } else { 1.55 },
-        arc: if is_bite { 0.74 } else { 0.52 },
+        reach: if is_bite { 1.45 } else { 1.15 },
+        arc: if is_bite { 0.72 } else { 0.56 },
         dmg: if is_bite { 48.0 } else { 22.0 },
         max_targets: if is_bite { 2 } else { 3 },
     });
@@ -133,7 +133,7 @@ pub fn resolve_attack(gs: &mut GameState, a: AttackState) {
             let dx = t.x - gs.player.x;
             let dy = t.y - gs.player.y;
             let d = dx.hypot(dy);
-            if d > a.reach + t.scale * 0.35 {
+            if d > a.reach + t.scale * 0.28 {
                 continue;
             }
             let denom = if d > 0.0 { d } else { 1.0 };

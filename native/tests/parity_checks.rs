@@ -2043,8 +2043,8 @@ fn combat_triangle_parry_punish_lunge_and_buffer() {
         done: true,
         dur: 0.64,
         at: 0.24,
-        reach: 2.05,
-        arc: 0.74,
+        reach: 1.45,
+        arc: 0.72,
         dmg: 48.0,
         max_targets: 2,
     };
@@ -2680,6 +2680,117 @@ fn new_shore_and_container_assets_load_and_f4_uses_shore() {
         max_brown_row < span_w / 3,
         "upper forest wall must not contain a horizontal tiled brown bank band (max_brown_row={max_brown_row}/{span_w})"
     );
+}
+
+#[test]
+fn tight_melee_hitboxes_and_flank_dodge() {
+    let mut gs = make_game();
+    gs.load_level(0, false);
+    gs.mode = GameMode::Play;
+    let clear_arena = |gs: &mut GameState| {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..(w.height - 1) {
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
+            }
+        }
+        w.doors.clear();
+        w.things.clear();
+        w.solid_indices.clear();
+    };
+
+    // 1. Rex cannot air-hit a Raptor from 2.2 tiles away with Claw or Bite, but hits cleanly at 1.25 tiles.
+    clear_arena(&mut gs);
+    gs.world.as_mut().unwrap().spawn_dino(DinoType::Raptor, 10.0, 10.5, false, &mut gs.rng);
+    gs.world.as_mut().unwrap().things[0].hp = 200.0;
+    gs.world.as_mut().unwrap().things[0].max_hp = 200.0;
+    gs.world.as_mut().unwrap().things[0].state = DinoState::Stun;
+    gs.world.as_mut().unwrap().things[0].stun = 10.0;
+    gs.player.x = 7.8; // 2.2 tiles away
+    gs.player.y = 10.5;
+    gs.player.ang = 0.0;
+    gs.player.update_basis();
+    let claw_far = rex_rumble::world::AttackState {
+        kind: AttackKind::Claw,
+        t: 0.12,
+        done: true,
+        dur: 0.34,
+        at: 0.12,
+        reach: 1.15,
+        arc: 0.56,
+        dmg: 22.0,
+        max_targets: 3,
+    };
+    let bite_far = rex_rumble::world::AttackState {
+        kind: AttackKind::Bite,
+        t: 0.24,
+        done: true,
+        dur: 0.64,
+        at: 0.24,
+        reach: 1.45,
+        arc: 0.72,
+        dmg: 48.0,
+        max_targets: 2,
+    };
+    rex_rumble::combat::resolve_attack(&mut gs, claw_far);
+    rex_rumble::combat::resolve_attack(&mut gs, bite_far);
+    assert_eq!(gs.world.as_ref().unwrap().things[0].hp, 200.0, "far air-swings must miss");
+
+    gs.player.x = 8.75; // 1.25 tiles away
+    rex_rumble::combat::resolve_attack(&mut gs, claw_far);
+    assert!(gs.world.as_ref().unwrap().things[0].hp < 200.0, "close Claw must connect");
+    let hp_after_claw = gs.world.as_ref().unwrap().things[0].hp;
+    rex_rumble::combat::resolve_attack(&mut gs, bite_far);
+    assert!(gs.world.as_ref().unwrap().things[0].hp < hp_after_claw, "close Bite must connect");
+
+    // 2. Winding-up Raptor misses when Rex circles behind its flank (dist=1.0), hits when Rex stands in front.
+    clear_arena(&mut gs);
+    gs.world.as_mut().unwrap().spawn_dino(DinoType::Raptor, 10.0, 10.5, false, &mut gs.rng);
+    {
+        let t = &mut gs.world.as_mut().unwrap().things[0];
+        t.state = DinoState::Wind;
+        t.angle = 0.0; // facing east (+X)
+        t.t = DinoType::Raptor.def().wind;
+        t.hit_done = false;
+    }
+    gs.player.x = 9.0; // directly behind (-X), dist = 1.0
+    gs.player.y = 10.5;
+    gs.player.hp = gs.player.max_hp;
+    gs.player.inv_t = 0.0;
+    update_dino(&mut gs, 0, 1.0 / 60.0);
+    assert_eq!(gs.player.hp, gs.player.max_hp, "flanking behind winding-up Raptor must dodge its bite");
+
+    {
+        let t = &mut gs.world.as_mut().unwrap().things[0];
+        t.state = DinoState::Wind;
+        t.angle = 0.0;
+        t.t = DinoType::Raptor.def().wind;
+        t.hit_done = false;
+    }
+    gs.player.x = 11.0; // directly in front (+X), dist = 1.0 <= 0.98 + 0.16
+    gs.player.y = 10.5;
+    gs.player.inv_t = 0.0;
+    update_dino(&mut gs, 0, 1.0 / 60.0);
+    assert!(gs.player.hp < gs.player.max_hp, "standing directly in front within melee reach must get hit");
+
+    // 3. Charging Trike misses when Rex sidesteps 1.1 tiles laterally off its charge line.
+    clear_arena(&mut gs);
+    gs.world.as_mut().unwrap().spawn_dino(DinoType::Trike, 10.0, 10.5, false, &mut gs.rng);
+    {
+        let t = &mut gs.world.as_mut().unwrap().things[0];
+        t.state = DinoState::Chase;
+        t.trike_charging = 0.6;
+        t.charge_x = 1.0;
+        t.charge_y = 0.0;
+    }
+    gs.player.x = 10.5;
+    gs.player.y = 11.6; // 1.1 tiles lateral (> 0.88 charge hit radius)
+    gs.player.hp = gs.player.max_hp;
+    gs.player.inv_t = 0.0;
+    for _ in 0..25 {
+        update_dino(&mut gs, 0, 1.0 / 60.0);
+    }
+    assert_eq!(gs.player.hp, gs.player.max_hp, "sidestepping a Trike charge must cleanly dodge it");
 }
 
 #[test]
