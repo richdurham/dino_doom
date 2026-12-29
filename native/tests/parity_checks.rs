@@ -1042,58 +1042,160 @@ fn clear_tally_animation_emits_sfx_and_skips_cleanly() {
 }
 
 #[test]
-fn third_person_wall_cutaway_has_no_false_corner_jump() {
+fn third_person_spring_arm_stays_outside_walls_and_corners() {
     let mut gs = make_game();
     let art = ArtBank::load_embedded().expect("art bank");
-    gs.load_level(1, false);
+    gs.load_level(1, false); // Fernback Ruins
     gs.player.view = 1.0;
+
+    // 1. Exact Fernback Ruins NW corner scenario + flat walls + corridors
+    let cases: &[(f32, f32, f32, &str)] = &[
+        (1.6, 2.3, 0.72, "fernback NW corner SE"),
+        (5.5, 24.5, -0.55, "fernback south wall NE"),
+        (5.5, 24.2, -0.55, "fernback south wall inner NE"),
+        (4.5, 24.4, -0.55, "fernback south-west NE"),
+        (6.5, 24.4, -2.5, "fernback south-east NW"),
+        (2.5, 12.5, 0.0, "fernback corridor E"),
+    ];
+    let mut buf = vec![0u32; RW * RH];
+    let mut zbuf = [0.0f32; RW];
+    for &(px, py, ang, label) in cases {
+        gs.player.x = px;
+        gs.player.y = py;
+        gs.player.ang = ang;
+        gs.player.update_basis();
+        gs.player.cam_back = gs.set.behind_dist;
+        let w = gs.world.as_ref().unwrap();
+        let cam = camera(&gs.player, w, 0.0);
+        assert!(!w.solid_at(cam.x, cam.y), "{label}: camera entered solid wall at ({:.2}, {:.2})", cam.x, cam.y);
+        assert!(w.walls_clear(cam.x, cam.y, gs.player.x, gs.player.y), "{label}: wall blocks camera->Rex LOS");
+        assert!(cam.back <= gs.set.behind_dist + 1e-4, "{label}: cam.back exceeded desired distance");
+        render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+        for (i, &z) in zbuf.iter().enumerate() {
+            assert!(z.is_finite() && z > 0.01, "{label}: bad zbuf[{i}] = {z}");
+        }
+    }
+
+    // 2. Backing flat against a wall compresses boom and fades Rex smoothly out
     {
         let w = gs.world.as_mut().unwrap();
-        let gw = w.width;
         for y in 1..(w.height - 1) {
-            for x in 1..gw - 1 {
-                w.tiles[y * gw + x] = 0;
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
             }
         }
         w.doors.clear();
         w.things.clear();
         w.solid_indices.clear();
     }
+    gs.player.ang = 0.0;
+    gs.player.update_basis();
+    gs.player.cam_back = gs.set.behind_dist;
 
-    let cases: &[(f32, f32, f32, Option<std::ops::Range<usize>>, &str)] = &[
-        (5.5, 24.5, -0.55, Some(300..(RW - 1)), "fernback south wall NE"),
-        (5.5, 24.2, -0.55, Some(300..(RW - 1)), "fernback south wall inner NE"),
-        (4.5, 24.4, -0.55, Some(300..(RW - 1)), "fernback south-west NE"),
-        (6.5, 24.4, -2.5, Some(0..120), "fernback south-east NW"),
-        (2.5, 12.5, 0.0, None, "fernback corridor E"),
-    ];
-    let mut buf = vec![0u32; RW * RH];
-    let mut zbuf = [0.0f32; RW];
-    for &(px, py, ang, ref range, label) in cases {
-        gs.player.x = px;
-        gs.player.y = py;
-        gs.player.ang = ang;
-        gs.player.update_basis();
-        let w = gs.world.as_ref().unwrap();
-        let cam = camera(&gs.player, w, 0.0);
-        render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
-        for (i, &z) in zbuf.iter().enumerate() {
-            assert!(z.is_finite() && z > 0.01, "{label}: bad zbuf[{i}] = {z}");
-        }
-        // Check the outer edge where planar continuation kicks in for flat walls.
-        if let Some(cols) = range.clone() {
-            for i in cols {
-                let dz = (zbuf[i + 1] - zbuf[i]).abs();
-                assert!(
-                    dz < 1.0,
-                    "{label}: false corner jump at x={i}->{}: {:.3} -> {:.3} (dz={dz:.3})",
-                    i + 1,
-                    zbuf[i],
-                    zbuf[i + 1]
-                );
+    // Open space -> full configured 1.55 boom, opaque Rex
+    gs.player.x = 6.0;
+    gs.player.y = 6.0;
+    let cam_open = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    assert!((cam_open.back - 1.55).abs() < 0.09, "expected ~1.55 open boom, got {}", cam_open.back);
+    assert_eq!(cam_open.rex_alpha, 255);
+
+    // Mid-compression (~0.62 behind Rex) -> Rex partially faded
+    gs.player.x = 1.88;
+    let cam_mid = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    assert!(cam_mid.back < 0.75 && cam_mid.back > 0.35, "expected mid compression, got {}", cam_mid.back);
+    assert!(cam_mid.rex_alpha > 0 && cam_mid.rex_alpha < 255, "expected smooth Rex fade, got {}", cam_mid.rex_alpha);
+
+    // Pressed flat against wall -> boom < 0.35, Rex hidden cleanly so his back never fills the screen
+    gs.player.x = 1.32;
+    let cam_tight = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    assert!(cam_tight.back < 0.35, "expected tight compression, got {}", cam_tight.back);
+    assert_eq!(cam_tight.rex_alpha, 0);
+    assert!(cam_tight.rex.is_none());
+}
+
+#[test]
+fn spring_arm_closeup_raises_fp_claws_and_jaws() {
+    use rex_rumble::assets::load_fredoka_font;
+    use rex_rumble::render::is_first_person_effective;
+    use rex_rumble::ui::hud::draw_hud;
+    use rex_rumble::ui::{Canvas, FontCache, UH, UW};
+
+    let art = ArtBank::load_embedded().expect("art bank");
+    let font = load_fredoka_font().unwrap();
+    let mut fonts = FontCache::new(font);
+    let mut gs = make_game();
+    gs.load_level(1, false);
+    gs.set.behind = true;
+    gs.player.view = 1.0;
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..(w.height - 1) {
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
             }
         }
+        w.doors.clear();
+        w.things.clear();
+        w.solid_indices.clear();
     }
+    gs.player.ang = 0.0;
+    gs.player.update_basis();
+    gs.player.cam_back = gs.set.behind_dist;
+    gs.player.inv_t = 0.0;
+
+    // 1. Mid-compression (0.35 < back < 0.75): Rex is still partially visible -> NO 1st-person arms
+    gs.player.x = 1.88;
+    gs.player.y = 6.0;
+    gs.player.fp_arms = 0.0;
+    assert!(!is_first_person_effective(&gs.player, gs.world.as_ref().unwrap()));
+    for _ in 0..15 {
+        gs.update(1.0 / 60.0);
+    }
+    assert_eq!(gs.player.fp_arms, 0.0);
+    let mut cv_no_arms = Canvas::new(UW, UH);
+    draw_hud(&mut cv_no_arms, &mut fonts, &art, &gs);
+
+    // 2. Backed flat against wall (back <= 0.35): Rex gone -> 1st-person claws smoothly rise to 1.0
+    gs.player.x = 1.32;
+    gs.player.y = 6.0;
+    assert!(is_first_person_effective(&gs.player, gs.world.as_ref().unwrap()));
+    for _ in 0..15 {
+        gs.update(1.0 / 60.0);
+    }
+    assert!((gs.player.fp_arms - 1.0).abs() < 1e-4, "expected fp_arms=1.0, got {}", gs.player.fp_arms);
+    let mut cv_arms = Canvas::new(UW, UH);
+    draw_hud(&mut cv_arms, &mut fonts, &art, &gs);
+    let bottom_diff = (420..UH)
+        .flat_map(|y| (0..UW).map(move |x| y * UW + x))
+        .filter(|&i| cv_arms.buf[i] != cv_no_arms.buf[i])
+        .count();
+    assert!(
+        bottom_diff > 5000,
+        "expected 1st-person claws to render visibly at bottom (diff={bottom_diff})"
+    );
+
+    // 3. Bite attack while compressed into 1st-person slams Bite jaws visibly
+    rex_rumble::combat::attack(&mut gs, AttackKind::Bite);
+    for _ in 0..10 {
+        gs.update(1.0 / 60.0);
+    }
+    let mut cv_bite = Canvas::new(UW, UH);
+    draw_hud(&mut cv_bite, &mut fonts, &art, &gs);
+    let top_diff = (0..180)
+        .flat_map(|y| (160..800).map(move |x| y * UW + x))
+        .filter(|&i| cv_bite.buf[i] != cv_arms.buf[i])
+        .count();
+    assert!(top_diff > 3000, "expected 1st-person Bite jaws to render visibly (diff={top_diff})");
+
+    // 4. Stepping back out into open space tucks 1st-person claws cleanly away
+    gs.player.x = 6.0;
+    gs.player.y = 6.0;
+    gs.player.atk = None;
+    for _ in 0..20 {
+        gs.update(1.0 / 60.0);
+    }
+    assert!(!is_first_person_effective(&gs.player, gs.world.as_ref().unwrap()));
+    assert_eq!(gs.player.fp_arms, 0.0);
 }
 
 #[test]
@@ -1571,24 +1673,65 @@ fn trees_render_multi_angle_and_animate_sway() {
 }
 
 #[test]
-fn third_person_wall_obscures_enemies_and_renders_full_cutaway_curtain() {
+fn third_person_behind_dist_setting_and_slider() {
+    use rex_rumble::assets::load_fredoka_font;
+    use rex_rumble::constants::{BEHIND_BACK, BEHIND_BACK_MAX, BEHIND_BACK_MIN};
+    use rex_rumble::ui::menus::{draw_menu, MenuState, UiAction};
+    use rex_rumble::ui::{Canvas, FontCache, UH, UW};
+
+    assert!((BEHIND_BACK - 1.55).abs() < 1e-4);
+    assert!((BEHIND_BACK_MIN - 1.20).abs() < 1e-4);
+    assert!((BEHIND_BACK_MAX - 1.90).abs() < 1e-4);
+
+    let mut set = Settings::default();
+    assert!((set.behind_dist - 1.55).abs() < 1e-4);
+    set.behind_dist = 9.0;
+    set.sanitize(7, 3);
+    assert!((set.behind_dist - 1.90).abs() < 1e-4);
+    set.behind_dist = 0.2;
+    set.sanitize(7, 3);
+    assert!((set.behind_dist - 1.20).abs() < 1e-4);
+
+    let font = load_fredoka_font().unwrap();
+    let mut fonts = FontCache::new(font);
+    let mut gs = make_game();
+    gs.mode = GameMode::Settings;
+
+    // 1st-person: slider widget is inactive (not focusable)
+    gs.set.behind = false;
+    let mut ms_fp = MenuState::default();
+    let mut cv_fp = Canvas::new(UW, UH);
+    draw_menu(&mut cv_fp, &mut fonts, &gs, &mut ms_fp);
+    assert!(!ms_fp.widgets.iter().any(|w| matches!(w.action, UiAction::AdjustBehindDist(_))));
+
+    // 3rd-person: slider widget is active and increases widget count by 1
+    gs.set.behind = true;
+    let mut ms_tp = MenuState::default();
+    let mut cv_tp = Canvas::new(UW, UH);
+    draw_menu(&mut cv_tp, &mut fonts, &gs, &mut ms_tp);
+    assert!(ms_tp.widgets.iter().any(|w| matches!(w.action, UiAction::AdjustBehindDist(_))));
+    assert_eq!(ms_tp.widgets.len(), ms_fp.widgets.len() + 1);
+}
+
+#[test]
+fn third_person_wall_blocks_hidden_enemies_solidly() {
     let mut gs = make_game();
     let art = ArtBank::load_embedded().expect("art bank");
 
     // 1. On Bubbling Basalt, an enemy and an egg hidden behind a solid lava wall from Rex
-    //    must render ZERO differing pixels (strict Rex-LOS culling).
+    //    must render ZERO differing pixels.
     gs.load_level(4, false);
     gs.player.view = 1.0;
     gs.player.x = 5.5;
     gs.player.y = 5.5;
     gs.player.ang = PI * 0.25;
     gs.player.update_basis();
+    gs.player.cam_back = gs.set.behind_dist;
 
     let (hidden_raptor_idx, hidden_egg_idx) = {
         let w = gs.world.as_mut().unwrap();
         w.things.clear();
         w.solid_indices.clear();
-        // Place a raptor and an egg behind the lava wall block at (11,8) from spawn room!
         let rx = 11.5f32;
         let ry = 10.5f32;
         assert!(!w.walls_clear(rx, ry, gs.player.x, gs.player.y), "test raptor must be hidden");
@@ -1598,29 +1741,25 @@ fn third_person_wall_obscures_enemies_and_renders_full_cutaway_curtain() {
         (0usize, 1usize)
     };
 
-    let render = |gs: &GameState| -> (Vec<u32>, [f32; RW]) {
+    let render = |gs: &GameState| -> Vec<u32> {
         let w = gs.world.as_ref().unwrap();
         let cam = camera(&gs.player, w, 0.0);
         let mut buf = vec![0u32; RW * RH];
         let mut zbuf = [0.0f32; RW];
         render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
-        (buf, zbuf)
+        buf
     };
 
-    let (buf_with_hidden, _) = render(&gs);
+    let buf_with = render(&gs);
     {
         let w = gs.world.as_mut().unwrap();
         w.things[hidden_raptor_idx].alive = false;
         w.things[hidden_egg_idx].alive = false;
     }
-    let (buf_without_hidden, _) = render(&gs);
-    assert_eq!(
-        buf_with_hidden, buf_without_hidden,
-        "hidden enemies/eggs behind a wall from Rex must never leak into 3rd-person render"
-    );
+    let buf_without = render(&gs);
+    assert_eq!(buf_with, buf_without, "hidden enemies/eggs behind a solid wall must never leak");
 
-    // 2. When an opaque pillar/wall sits between camera and Rex (partially occluding Rex),
-    //    the pillar stays solid opaque outside Rex AND Rex blends translucently over the occluded columns.
+    // 2. Adjacent-room enemy behind a wall behind Rex cannot be seen because the spring arm stays in Rex's room.
     gs.load_level(1, false);
     gs.player.view = 1.0;
     {
@@ -1633,153 +1772,61 @@ fn third_person_wall_obscures_enemies_and_renders_full_cutaway_curtain() {
         w.doors.clear();
         w.things.clear();
         w.solid_indices.clear();
-        // Solid stone block immediately between camera (x=8.1) and Rex (x=10.0) on y=10..11,
-        // shifted slightly south so camera center ray (y=10.5) JUST clears while Rex's right half is occluded!
-        let gw = w.width;
-        w.tiles[11 * gw + 9] = 1;
-        // Hidden enemy right behind that stone block from Rex (should be culled)
-        w.spawn_dino(DinoType::Raptor, 8.5, 11.5, false, &mut gs.rng);
-    }
-    gs.player.x = 10.0;
-    gs.player.y = 10.92;
-    gs.player.ang = 0.0;
-    gs.player.update_basis();
-
-    let (buf_occluded, zbuf_occluded) = render(&gs);
-    let cam = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
-    // Confirm at least some columns have zbuf < cam.back (intervening opaque block)
-    assert!(
-        zbuf_occluded.iter().any(|&z| z < cam.back - 0.1),
-        "expected intervening opaque wall columns in front of Rex"
-    );
-
-    // Render pure wall (no Rex) by setting view=0 temporarily? No, render same camera with rex=None!
-    let mut cam_no_rex = cam.clone();
-    cam_no_rex.rex = None;
-    let mut buf_wall_only = vec![0u32; RW * RH];
-    let mut zbuf_wall = [0.0f32; RW];
-    render_world(
-        gs.world.as_ref().unwrap(),
-        &gs.player,
-        &cam_no_rex,
-        &art,
-        (&mut buf_wall_only[..]).try_into().unwrap(),
-        &mut zbuf_wall,
-    );
-    // Render without the block so we know pure Rex pixels
-    let gw = gs.world.as_ref().unwrap().width;
-    let saved_tile = gs.world.as_ref().unwrap().tiles[11 * gw + 9];
-    gs.world.as_mut().unwrap().tiles[11 * gw + 9] = 0;
-    let (buf_rex_open, _) = render(&gs);
-    gs.world.as_mut().unwrap().tiles[11 * gw + 9] = saved_tile;
-
-    // On occluded columns (zbuf < cam.back - 0.05), pixels that changed must be blended (neither pure wall nor pure Rex)
-    let mut blended_count = 0usize;
-    for y in 0..RH {
-        for x in 0..RW {
-            if zbuf_occluded[x] >= cam.back - 0.05 {
-                continue;
-            }
-            let idx = y * RW + x;
-            if buf_occluded[idx] != buf_wall_only[idx] {
-                assert_ne!(
-                    buf_occluded[idx], buf_rex_open[idx],
-                    "occluded Rex pixel at ({x},{y}) should blend with wall, not overwrite opaquely"
-                );
-                blended_count += 1;
-            }
-        }
-    }
-    assert!(
-        blended_count > 15,
-        "expected translucent Rex blend pixels through intervening pillar, got {blended_count}"
-    );
-
-    // 3. Full-column translucent cutaway curtain renders across the screen (not only over Rex's
-    //    silhouette) when backed against a wall, while an enemy in an adjacent walled-off room
-    //    behind that wall leaks zero pixels.
-    gs.load_level(1, false);
-    gs.player.view = 1.0;
-    {
-        let w = gs.world.as_mut().unwrap();
-        for y in 1..(w.height - 1) {
-            for x in 1..(w.width - 1) {
-                w.tiles[y * w.width + x] = 0;
-            }
-        }
-        w.doors.clear();
-        w.things.clear();
-        w.solid_indices.clear();
-        // Wall at x=2 separating player's room (x>=3) from an adjacent room (x=1) with a partition
-        // at y=9 so the camera sits inside the wall at x=2 looking east at Rex (x=3.4, y=10.5).
         let gw = w.width;
         for y in 1..(w.height - 1) {
             w.tiles[y * gw + 2] = 1;
         }
-        w.tiles[9 * gw + 3] = 1;
-        w.tiles[9 * gw + 4] = 1;
-        w.spawn_dino(DinoType::Raptor, 3.6, 8.2, false, &mut gs.rng);
+        w.spawn_dino(DinoType::Raptor, 1.5, 10.5, false, &mut gs.rng);
     }
     gs.player.x = 3.4;
     gs.player.y = 10.5;
     gs.player.ang = 0.0;
     gs.player.update_basis();
-
-    // Adjacent-room enemy hidden behind the wall partition must leak 0 pixels.
-    assert!(
-        !gs.world.as_ref().unwrap().walls_clear(3.6, 8.2, gs.player.x, gs.player.y),
-        "adjacent-room raptor must be blocked from Rex"
-    );
-    let (buf_adj_with_enemy, _) = render(&gs);
+    gs.player.cam_back = gs.set.behind_dist;
+    let cam = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    assert!(cam.x > 3.0, "spring-arm camera must stay on Rex's side of wall x=2..3 (cam.x={})", cam.x);
+    let buf_adj_with = render(&gs);
     gs.world.as_mut().unwrap().things[0].alive = false;
-    let (buf_adj_without_enemy, _) = render(&gs);
-    assert_eq!(
-        buf_adj_with_enemy, buf_adj_without_enemy,
-        "enemy in adjacent walled-off room must never leak through cutaway wall"
-    );
+    let buf_adj_without = render(&gs);
+    assert_eq!(buf_adj_with, buf_adj_without, "adjacent-room enemy behind solid wall must leak 0 pixels");
+}
 
-    // Compare full-column cutaway (wall at x=2, cam.rex = None) vs open view (no wall at x=2, cam.rex = None).
-    let mut cam_no_rex = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
-    cam_no_rex.rex = None;
-    let mut buf_curtain = vec![0u32; RW * RH];
-    let mut zbuf_curtain = [0.0f32; RW];
-    render_world(
-        gs.world.as_ref().unwrap(),
-        &gs.player,
-        &cam_no_rex,
-        &art,
-        (&mut buf_curtain[..]).try_into().unwrap(),
-        &mut zbuf_curtain,
-    );
-    {
-        let w = gs.world.as_mut().unwrap();
-        let gw = w.width;
-        for y in 1..(w.height - 1) {
-            w.tiles[y * gw + 2] = 0;
-        }
+#[test]
+#[ignore]
+fn export_spring_arm_preview_png() {
+    let art = ArtBank::load_embedded().expect("art bank");
+    let mut gs = make_game();
+    gs.load_level(1, false); // Fernback Ruins NW corner
+    gs.set.behind = true;
+    gs.player.view = 1.0;
+    gs.player.x = 1.65;
+    gs.player.y = 2.25;
+    gs.player.ang = 0.68;
+    gs.player.update_basis();
+    gs.player.cam_back = gs.set.behind_dist;
+    let w = gs.world.as_ref().unwrap();
+    let cam = camera(&gs.player, w, 0.0);
+    let mut buf = vec![0u32; RW * RH];
+    let mut zbuf = [0.0f32; RW];
+    render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+
+    let out_dir = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch";
+    std::fs::create_dir_all(out_dir).unwrap();
+    let out_path = format!("{out_dir}/spring_arm_preview.png");
+    let file = std::fs::File::create(&out_path).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), RW as u32, RH as u32);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().unwrap();
+    let mut rgba = Vec::with_capacity(RW * RH * 4);
+    for &px in &buf {
+        rgba.push((px & 0xff) as u8);
+        rgba.push(((px >> 8) & 0xff) as u8);
+        rgba.push(((px >> 16) & 0xff) as u8);
+        rgba.push(255);
     }
-    let mut buf_open = vec![0u32; RW * RH];
-    let mut zbuf_open = [0.0f32; RW];
-    render_world(
-        gs.world.as_ref().unwrap(),
-        &gs.player,
-        &cam_no_rex,
-        &art,
-        (&mut buf_open[..]).try_into().unwrap(),
-        &mut zbuf_open,
-    );
-    let mut curtain_diff = 0usize;
-    for y in 30..100 {
-        for x in 40..120 {
-            if buf_curtain[y * RW + x] != buf_open[y * RW + x] {
-                curtain_diff += 1;
-            }
-        }
-    }
-    assert!(
-        curtain_diff > 500,
-        "expected full-column translucent cutaway curtain pixels outside Rex silhouette, got {curtain_diff}"
-    );
+    writer.write_image_data(&rgba).unwrap();
+    println!("Wrote {out_path} (cam=({:.2},{:.2}), back={:.2}, rex_alpha={})", cam.x, cam.y, cam.back, cam.rex_alpha);
 }
 
 #[test]

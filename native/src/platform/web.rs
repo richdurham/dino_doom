@@ -319,6 +319,16 @@ impl WebApp {
         match w.action {
             UiAction::AdjustLook(_) => self.gs.set.sens = clamp((0.3 + t * 3.1) * SENS, 0.0008, 0.009),
             UiAction::AdjustStick(_) => self.gs.set.pad_sens = clamp(0.3 + t * 2.2, 0.3, 2.5),
+            UiAction::AdjustBehindDist(_) => {
+                let d = clamp(
+                    crate::constants::BEHIND_BACK_MIN
+                        + t * (crate::constants::BEHIND_BACK_MAX - crate::constants::BEHIND_BACK_MIN),
+                    crate::constants::BEHIND_BACK_MIN,
+                    crate::constants::BEHIND_BACK_MAX,
+                );
+                self.gs.set.behind_dist = d;
+                self.gs.player.cam_back = self.gs.player.cam_back.min(d);
+            }
             UiAction::AdjustMusicVol(_) => {
                 self.gs.set.music_vol = t;
                 self.gs.set.music = true;
@@ -348,6 +358,7 @@ impl WebApp {
                         match w.action {
                             UiAction::AdjustLook(_) => Some(UiAction::AdjustLook(0.1 * sign)),
                             UiAction::AdjustStick(_) => Some(UiAction::AdjustStick(0.1 * sign)),
+                            UiAction::AdjustBehindDist(_) => Some(UiAction::AdjustBehindDist(0.07 * sign)),
                             UiAction::AdjustMusicVol(_) => Some(UiAction::AdjustMusicVol(0.05 * sign)),
                             UiAction::AdjustSfxVol(_) => Some(UiAction::AdjustSfxVol(0.05 * sign)),
                             _ => None,
@@ -462,6 +473,7 @@ impl WebApp {
             UiAction::Back | UiAction::ToTitle => self.gs.push_sfx(SfxKind::UiBack),
             UiAction::AdjustLook(_)
             | UiAction::AdjustStick(_)
+            | UiAction::AdjustBehindDist(_)
             | UiAction::AdjustMusicVol(_)
             | UiAction::AdjustSfxVol(_) => self.gs.push_sfx(SfxKind::UiMove),
             _ => self.gs.push_sfx(SfxKind::UiConfirm),
@@ -545,7 +557,12 @@ impl WebApp {
                 self.gs.load_level(self.gs.cur_level, true);
             }
             UiAction::ToggleMusic => self.gs.toggle_music(),
-            UiAction::ToggleBehind => self.gs.toggle_view(),
+            UiAction::ToggleBehind => {
+                self.gs.toggle_view();
+                if !self.gs.set.behind && self.ms.widgets.len() > 1 && self.ms.focus >= self.ms.widgets.len() - 1 {
+                    self.ms.focus = self.ms.focus.saturating_sub(1);
+                }
+            }
             UiAction::ToggleInvert => {
                 self.gs.set.invert = !self.gs.set.invert;
                 self.gs.save_set();
@@ -564,6 +581,15 @@ impl WebApp {
             }
             UiAction::AdjustStick(delta) => {
                 self.gs.set.pad_sens = clamp(self.gs.set.pad_sens + delta, 0.3, 2.5);
+                self.gs.save_set();
+            }
+            UiAction::AdjustBehindDist(delta) => {
+                self.gs.set.behind_dist = clamp(
+                    self.gs.set.behind_dist + delta,
+                    crate::constants::BEHIND_BACK_MIN,
+                    crate::constants::BEHIND_BACK_MAX,
+                );
+                self.gs.player.cam_back = self.gs.set.behind_dist;
                 self.gs.save_set();
             }
             UiAction::AdjustMusicVol(delta) => {

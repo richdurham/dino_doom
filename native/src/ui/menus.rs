@@ -1,5 +1,5 @@
 use crate::audio::music::track_meta;
-use crate::constants::{rgba, INK, SENS};
+use crate::constants::{rgba, BEHIND_BACK_MAX, BEHIND_BACK_MIN, INK, SENS};
 use crate::math::clamp;
 use crate::storage::{BindAction, KeyBindings};
 use crate::ui::{Canvas, FontCache, Rect, TextAlign, UH, UW};
@@ -48,6 +48,7 @@ pub enum UiAction {
     ToggleCheckUpdates,
     AdjustLook(f32),
     AdjustStick(f32),
+    AdjustBehindDist(f32),
     AdjustMusicVol(f32),
     AdjustSfxVol(f32),
     NextFloor,
@@ -257,6 +258,70 @@ fn draw_slider_row(
         TextAlign::Right,
         1.0,
     );
+    Rect::new(track.x - 10, y, track.w + 20, 30)
+}
+
+fn draw_range_slider_row(
+    c: &mut Canvas,
+    fonts: &mut FontCache,
+    y: i32,
+    label: &str,
+    left_label: &str,
+    right_label: &str,
+    t: f32,
+    active: bool,
+    focused: bool,
+    time: f32,
+) -> Rect {
+    let rx = 186;
+    let track = Rect::new(426, y + 7, 236, 14);
+    let row_rect = Rect::new(178, y - 2, 604, 30);
+    if active && focused {
+        c.fill_rect(row_rect.x, row_rect.y, row_rect.w, row_rect.h, rgba(168, 221, 106, 26));
+        c.draw_focus_brackets(row_rect, LIME, time);
+    }
+    let label_col = if active { BONE } else { rgba(140, 158, 148, 120) };
+    let end_col = if active { MUTED } else { rgba(140, 158, 148, 100) };
+    c.draw_text(fonts, label, rx as f32, y as f32 + 14.0, 15, label_col, TextAlign::Left, 1.0);
+    c.draw_text(fonts, left_label, 418.0, y as f32 + 14.0, 13, end_col, TextAlign::Right, 1.0);
+    c.fill_pixel_bevel_rect(
+        track.x,
+        track.y,
+        track.w,
+        track.h,
+        if active { rgba(8, 18, 13, 240) } else { rgba(8, 18, 13, 130) },
+        if active { rgba(20, 42, 31, 220) } else { rgba(20, 42, 31, 110) },
+        if active { rgba(4, 10, 7, 255) } else { rgba(4, 10, 7, 130) },
+        if active { rgba(120, 140, 126, 170) } else { rgba(90, 108, 98, 90) },
+    );
+    let fill_max = track.w - 4;
+    let tc = clamp(t, 0.0, 1.0);
+    let fw = (fill_max as f32 * tc) as i32;
+    if fw > 0 {
+        if active {
+            c.fill_rect(track.x + 2, track.y + 2, fw, 3, EGG_HI);
+            c.fill_rect(track.x + 2, track.y + 5, fw, track.h - 10, EGG);
+            c.fill_rect(track.x + 2, track.y + track.h - 5, fw, 3, EGG_LO);
+        } else {
+            c.fill_rect(track.x + 2, track.y + 3, fw, track.h - 6, rgba(120, 132, 110, 110));
+        }
+    }
+    let kx = (track.x + 2 + (fill_max as f32 * tc) as i32).clamp(track.x + 4, track.x + track.w - 4);
+    if active {
+        c.fill_pixel_bevel_rect(kx - 7, track.y - 4, 14, 22, BONE, rgba(255, 255, 255, 255), EGG, INK);
+    } else {
+        c.fill_pixel_bevel_rect(
+            kx - 7,
+            track.y - 4,
+            14,
+            22,
+            rgba(110, 122, 116, 160),
+            rgba(136, 148, 142, 150),
+            rgba(74, 84, 80, 160),
+            rgba(32, 20, 15, 140),
+        );
+    }
+    c.draw_text(fonts, right_label, 672.0, y as f32 + 14.0, 13, end_col, TextAlign::Left, 1.0);
     Rect::new(track.x - 10, y, track.w + 20, 30)
 }
 
@@ -596,13 +661,13 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
             draw_nav_footer(c, fonts, gs, None);
         }
         GameMode::Settings => {
-            draw_title_claws(c, fonts, "Settings", "", 50.0);
-            c.fill_pixel_panel(160, 92, 640, 338, STONE_BG, STONE_HI, STONE_LO, BONE_TRIM);
+            draw_title_claws(c, fonts, "Settings", "", 48.0);
+            c.fill_pixel_panel(160, 84, 640, 352, STONE_BG, STONE_HI, STONE_LO, BONE_TRIM);
             let time = ms.time;
             let desktop = !cfg!(target_arch = "wasm32");
-            let mut y = if desktop { 100 } else { 104 };
-            let step_s = if desktop { 33 } else { 38 };
-            let step_t = if desktop { 33 } else { 36 };
+            let mut y = if desktop { 92 } else { 96 };
+            let step_s = if desktop { 31 } else { 34 };
+            let step_t = if desktop { 31 } else { 34 };
             let look_x = gs.set.sens / SENS;
             let r = draw_slider_row(c, fonts, y, "Look speed", &format!("{look_x:.1}x"), (look_x - 0.3) / 3.1, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::AdjustLook(0.0), is_slider: true });
@@ -619,6 +684,24 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
             let r = draw_toggle_row(c, fonts, y, "See from behind", gs.set.behind, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleBehind, is_slider: false });
             y += step_t;
+
+            let dist_t = (gs.set.behind_dist - BEHIND_BACK_MIN) / (BEHIND_BACK_MAX - BEHIND_BACK_MIN);
+            let r = draw_range_slider_row(
+                c,
+                fonts,
+                y,
+                "Camera distance",
+                "Close",
+                "Far",
+                dist_t,
+                gs.set.behind,
+                gs.set.behind && ms.focus == ms.widgets.len(),
+                time,
+            );
+            if gs.set.behind {
+                ms.widgets.push(UiWidget { rect: r, action: UiAction::AdjustBehindDist(0.0), is_slider: true });
+            }
+            y += step_s;
 
             let r = draw_toggle_row(c, fonts, y, "Flip up / down", gs.set.invert, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleInvert, is_slider: false });
@@ -647,7 +730,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 fonts,
                 "Gamepad plug-and-play supported  •  Keyboard controls are remappable",
                 480.0,
-                414.0,
+                421.0,
                 13,
                 MUTED,
                 TextAlign::Center,
@@ -665,7 +748,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     ("Done", false, false, UiAction::Back),
                 ]
             };
-            layout_button_row(c, fonts, ms, 444, btns);
+            layout_button_row(c, fonts, ms, 448, btns);
             draw_nav_footer(c, fonts, gs, None);
         }
         GameMode::Controls => {

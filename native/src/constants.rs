@@ -25,7 +25,9 @@ pub const SWIM_SPEED: f32 = 0.5;
 pub const SWIM_EYE: f32 = 0.15;
 pub const SWIM_EYE_BOB: f32 = 0.035;
 
-pub const BEHIND_BACK: f32 = 1.9;
+pub const BEHIND_BACK: f32 = 1.55;
+pub const BEHIND_BACK_MIN: f32 = 1.20;
+pub const BEHIND_BACK_MAX: f32 = 1.90;
 pub const BEHIND_EYE: f32 = 1.3;
 pub const BEHIND_SWIM_EYE: f32 = 0.95;
 pub const BEHIND_TILT: f32 = 55.0;

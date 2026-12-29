@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::constants::SENS;
+use crate::constants::{BEHIND_BACK, BEHIND_BACK_MAX, BEHIND_BACK_MIN, SENS};
 use crate::levels::{clean_level, LevelDef};
 use crate::math::clamp;
 
@@ -258,6 +258,10 @@ pub struct SavedRun {
     pub easy: bool,
 }
 
+fn default_behind_dist() -> f32 {
+    BEHIND_BACK
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -275,6 +279,8 @@ pub struct Settings {
     pub pad_sens: f32,
     pub rumble: bool,
     pub behind: bool,
+    #[serde(default = "default_behind_dist", rename = "behindDist")]
+    pub behind_dist: f32,
     pub fullscreen: bool,
     #[serde(rename = "checkUpdates")]
     pub check_updates: bool,
@@ -298,6 +304,7 @@ impl Default for Settings {
             pad_sens: 1.0,
             rumble: true,
             behind: false,
+            behind_dist: BEHIND_BACK,
             fullscreen: false,
             check_updates: true,
             keys: KeyBindings::default(),
@@ -313,6 +320,7 @@ impl Settings {
         self.music_vol = clamp(self.music_vol, 0.0, 1.0);
         self.sfx_vol = clamp(self.sfx_vol, 0.0, 1.0);
         self.pad_sens = clamp(self.pad_sens, 0.3, 2.5);
+        self.behind_dist = clamp(self.behind_dist, BEHIND_BACK_MIN, BEHIND_BACK_MAX);
         self.keys.sanitize();
         if self.floor_best.len() < level_count {
             self.floor_best.resize(level_count, FloorBest::default());

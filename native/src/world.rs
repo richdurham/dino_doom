@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 use crate::constants::{
-    char_to_wall_tile, is_boss_tile, DEEP, DRY, FOV, LAKE_FLOOR, RAPTOR_FLANK, SHALLOW,
-    DinoDef, DinoType, ItemType,
+    char_to_wall_tile, is_boss_tile, BEHIND_BACK, BEHIND_BACK_MAX, BEHIND_BACK_MIN, DEEP, DRY, FOV,
+    LAKE_FLOOR, RAPTOR_FLANK, SHALLOW, DinoDef, DinoType, ItemType,
 };
 use crate::events::AudioEvent;
 use crate::levels::{goal_of, ExitGoal, LevelDef, SpawnTrigger};
@@ -113,6 +113,8 @@ pub struct Player {
     pub moving: f32,
     pub eye: f32,
     pub view: f32,
+    pub cam_back: f32,
+    pub fp_arms: f32,
     pub swim: f32,
     pub was_deep: bool,
     pub stroke: i32,
@@ -146,6 +148,8 @@ impl Default for Player {
             moving: 0.0,
             eye: 0.5,
             view: 0.0,
+            cam_back: BEHIND_BACK,
+            fp_arms: 1.0,
             swim: 0.0,
             was_deep: false,
             stroke: 0,
@@ -1653,6 +1657,13 @@ impl GameState {
         }
         self.player.ang = best_a;
         self.player.update_basis();
+        let desired_back = self.set.behind_dist.clamp(BEHIND_BACK_MIN, BEHIND_BACK_MAX);
+        self.player.cam_back = crate::render::spring_arm_back(&self.player, &w, desired_back);
+        self.player.fp_arms = if crate::render::is_first_person_effective(&self.player, &w) {
+            1.0
+        } else {
+            0.0
+        };
 
         let sub = w.def.sub.clone();
         let goal_hint = if !w.goal_met {
@@ -1848,6 +1859,7 @@ impl GameState {
             );
         } else {
             self.player.view = if self.set.behind { 1.0 } else { 0.0 };
+            self.player.fp_arms = if self.set.behind { 0.0 } else { 1.0 };
         }
     }
 

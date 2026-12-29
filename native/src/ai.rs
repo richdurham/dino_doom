@@ -1,7 +1,8 @@
 use std::f32::consts::{PI, TAU};
 
 use crate::constants::{
-    CROC_JAWS, CROC_RECOVER, CROC_RECOVER_TURN, DEEP, DRY, FOV, MOSA_AFTER, MOSA_AFTER_TURN,
+    BEHIND_BACK_MAX, BEHIND_BACK_MIN, CROC_JAWS, CROC_RECOVER, CROC_RECOVER_TURN, DEEP, DRY, FOV,
+    MOSA_AFTER, MOSA_AFTER_TURN,
     MOSA_CLEAR, MOSA_FAN, MOSA_HOLD, MOSA_NOSE, MOSA_OVERSHOOT, MOSA_PATROL, MOSA_R,
     MOSA_RANGE_MAX, MOSA_RANGE_MIN, MOSA_SINK, MOSA_SPIN, MOSA_STRIKE, MOSA_TELL, MOSA_TELL_SPEED,
     MOSA_TELL_TURN, MOSA_TURN, MOTES_MAX, PAD_PITCH, PAD_YAW, SPINO_JAW, SWIM_EYE,
@@ -2202,6 +2203,34 @@ impl GameState {
 
         let view_dir = if self.set.behind { 1.0 } else { -1.0 };
         self.player.view = clamp(self.player.view + view_dir * dt * 3.0, 0.0, 1.0);
+        let desired_back = self.set.behind_dist.clamp(BEHIND_BACK_MIN, BEHIND_BACK_MAX);
+        let target_back = crate::render::spring_arm_back(
+            &self.player,
+            self.world.as_ref().unwrap(),
+            desired_back,
+        );
+        if target_back < self.player.cam_back {
+            // Pull in immediately so the camera never clips into a wall.
+            self.player.cam_back = target_back;
+        } else {
+            // Ease back out smoothly when stepping away from walls or doorways.
+            self.player.cam_back = (self.player.cam_back
+                + (target_back - self.player.cam_back) * (dt * 7.5).min(1.0))
+                .min(target_back);
+        }
+        let fp_target = if crate::render::is_first_person_effective(
+            &self.player,
+            self.world.as_ref().unwrap(),
+        ) {
+            1.0
+        } else {
+            0.0
+        };
+        if self.player.fp_arms < fp_target {
+            self.player.fp_arms = (self.player.fp_arms + dt * 10.0).min(fp_target);
+        } else if self.player.fp_arms > fp_target {
+            self.player.fp_arms = (self.player.fp_arms - dt * 10.0).max(fp_target);
+        }
 
         let stroke = (self.player.bob_phase / PI).floor() as i32;
         if stroke != self.player.stroke {

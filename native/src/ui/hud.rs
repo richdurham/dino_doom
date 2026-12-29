@@ -56,10 +56,12 @@ fn draw_heart_px(c: &mut Canvas, x: i32, y: i32, fill_amt: f32, pulse: f32) {
     }
 }
 
-fn draw_fp_claws(c: &mut Canvas, art: &ArtBank, gs: &GameState) {
+fn draw_fp_claws(c: &mut Canvas, art: &ArtBank, gs: &GameState, rise: f32) {
     let p = &gs.player;
     let dx = (p.bob_phase * 0.5).cos() * 7.0 * p.moving;
     let dy = p.bob_phase.sin() * 5.0 * (0.4 + p.moving) + p.swim * 56.0;
+    let ease = 1.0 - (1.0 - clamp(rise, 0.0, 1.0)).powi(2);
+    let slide_y = (1.0 - ease) * 260.0;
 
     let (frame_idx, punch_y) = match p.atk {
         Some(a) => {
@@ -86,7 +88,7 @@ fn draw_fp_claws(c: &mut Canvas, art: &ArtBank, gs: &GameState) {
         let frame = &claws[frame_idx % claws.len()];
         let mid = frame.w / 2;
         let half_w = 498i32;
-        let ay = (-12.0 + (dy + punch_y).max(-8.0)).round() as i32;
+        let ay = (-12.0 + (dy + punch_y).max(-8.0) + slide_y).round() as i32;
         let lx = (-18.0 + dx).round() as i32;
         let rx = c.w as i32 - half_w + 18 + dx.round() as i32;
         c.blit_sprite_sub_nearest(frame, 0, mid, lx, ay, half_w, 560);
@@ -258,9 +260,10 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         return;
     };
 
+    let fp_now = crate::render::is_first_person_effective(&gs.player, w);
     // Draw 1st-person claws behind HUD counters/labels so vitals and ticker stay legible.
-    if gs.player.view < 0.4 {
-        draw_fp_claws(c, art, gs);
+    if gs.player.fp_arms > 0.01 {
+        draw_fp_claws(c, art, gs, gs.player.fp_arms);
     }
 
     let cw = c.w as i32;
@@ -569,7 +572,7 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
     }
 
     // 1st-person chomping jaws slam over the viewport for maximum comic bite impact.
-    if gs.player.view < 0.4 {
+    if fp_now || gs.player.fp_arms > 0.25 {
         draw_fp_jaws(c, art, gs);
     }
 

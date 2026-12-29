@@ -96,6 +96,16 @@ fn apply_slider_at(gs: &mut GameState, w: &crate::ui::menus::UiWidget, ux: i32) 
     match w.action {
         UiAction::AdjustLook(_) => gs.set.sens = clamp((0.3 + t * 3.1) * SENS, 0.0008, 0.009),
         UiAction::AdjustStick(_) => gs.set.pad_sens = clamp(0.3 + t * 2.2, 0.3, 2.5),
+        UiAction::AdjustBehindDist(_) => {
+            let d = clamp(
+                crate::constants::BEHIND_BACK_MIN
+                    + t * (crate::constants::BEHIND_BACK_MAX - crate::constants::BEHIND_BACK_MIN),
+                crate::constants::BEHIND_BACK_MIN,
+                crate::constants::BEHIND_BACK_MAX,
+            );
+            gs.set.behind_dist = d;
+            gs.player.cam_back = gs.player.cam_back.min(d);
+        }
         UiAction::AdjustMusicVol(_) => {
             gs.set.music_vol = t;
             gs.set.music = true;
@@ -335,6 +345,7 @@ fn menu_step_dir(
                     match w.action {
                         UiAction::AdjustLook(_) => Some(UiAction::AdjustLook(0.1 * sign)),
                         UiAction::AdjustStick(_) => Some(UiAction::AdjustStick(0.1 * sign)),
+                        UiAction::AdjustBehindDist(_) => Some(UiAction::AdjustBehindDist(0.07 * sign)),
                         UiAction::AdjustMusicVol(_) => Some(UiAction::AdjustMusicVol(0.05 * sign)),
                         UiAction::AdjustSfxVol(_) => Some(UiAction::AdjustSfxVol(0.05 * sign)),
                         _ => None,
@@ -468,6 +479,7 @@ fn apply_menu_action(
         UiAction::Back | UiAction::ToTitle => gs.push_sfx(crate::events::SfxKind::UiBack),
         UiAction::AdjustLook(_)
         | UiAction::AdjustStick(_)
+        | UiAction::AdjustBehindDist(_)
         | UiAction::AdjustMusicVol(_)
         | UiAction::AdjustSfxVol(_) => gs.push_sfx(crate::events::SfxKind::UiMove),
         _ => gs.push_sfx(crate::events::SfxKind::UiConfirm),
@@ -579,7 +591,12 @@ fn apply_menu_action(
             gs.load_level(gs.cur_level, true);
         }
         UiAction::ToggleMusic => gs.toggle_music(),
-        UiAction::ToggleBehind => gs.toggle_view(),
+        UiAction::ToggleBehind => {
+            gs.toggle_view();
+            if !gs.set.behind && ms.widgets.len() > 1 && ms.focus >= ms.widgets.len() - 1 {
+                ms.focus = ms.focus.saturating_sub(1);
+            }
+        }
         UiAction::ToggleInvert => {
             gs.set.invert = !gs.set.invert;
             gs.save_set();
@@ -605,6 +622,15 @@ fn apply_menu_action(
         }
         UiAction::AdjustStick(delta) => {
             gs.set.pad_sens = clamp(gs.set.pad_sens + delta, 0.3, 2.5);
+            gs.save_set();
+        }
+        UiAction::AdjustBehindDist(delta) => {
+            gs.set.behind_dist = clamp(
+                gs.set.behind_dist + delta,
+                crate::constants::BEHIND_BACK_MIN,
+                crate::constants::BEHIND_BACK_MAX,
+            );
+            gs.player.cam_back = gs.set.behind_dist;
             gs.save_set();
         }
         UiAction::AdjustMusicVol(delta) => {
