@@ -2355,7 +2355,9 @@ impl GameState {
                 .filter(|t| t.kind == ThingKind::Dino && t.alive && t.state != DinoState::Poof)
                 .map(|t| (t.x, t.y))
                 .collect();
-            for (&i, d) in w.doors.iter_mut() {
+            let mut bump_open_seeds = Vec::new();
+            let mut bump_locked_seeds = Vec::new();
+            for (&i, d) in w.doors.iter() {
                 let gx = (i % gw) as f32;
                 let gy = (i / gw) as f32;
                 let dcx = gx + 0.5;
@@ -2372,36 +2374,102 @@ impl GameState {
                 if bumping {
                     if d.locked && !has_keys {
                         if !d.nagged {
-                            d.nagged = true;
-                            door_locked_sfx = true;
-                            let hint = if boss_key {
-                                "The boss has the bone key."
-                            } else {
-                                "Find the bone key."
-                            };
-                            door_msgs.push(if outdoor {
-                                format!("Locked bone gate. {hint}")
-                            } else {
-                                format!("Locked. {hint}")
-                            });
+                            bump_locked_seeds.push(i);
                         }
                     } else {
-                        d.moving = true;
-                        d.close_t = 0.0;
-                        door_sfx = true;
-                        if d.locked {
-                            d.locked = false;
-                            door_msgs.push(
-                                if outdoor {
-                                    "The bone gate unlatches!"
-                                } else {
-                                    "The bone key fits!"
-                                }
-                                .to_string(),
-                            );
+                        bump_open_seeds.push((i, d.locked));
+                    }
+                }
+            }
+
+            let gh = w.height;
+            for seed in bump_locked_seeds {
+                let group = linked_door_group(&w.doors, gw, gh, seed, true);
+                let mut any_new = false;
+                for gi in group {
+                    if let Some(d) = w.doors.get_mut(&gi) {
+                        if !d.nagged {
+                            d.nagged = true;
+                            any_new = true;
                         }
                     }
                 }
+                if any_new {
+                    door_locked_sfx = true;
+                    let hint = if boss_key {
+                        "The boss has the bone key."
+                    } else {
+                        "Find the bone key."
+                    };
+                    door_msgs.push(if outdoor {
+                        format!("Locked bone gate. {hint}")
+                    } else {
+                        format!("Locked. {hint}")
+                    });
+                }
+            }
+            for (seed, was_locked) in bump_open_seeds {
+                let group = linked_door_group(&w.doors, gw, gh, seed, was_locked);
+                let mut unlocked_any = false;
+                let mut started_any = false;
+                for gi in group {
+                    if let Some(d) = w.doors.get_mut(&gi) {
+                        if d.open < 1.0 && !d.moving {
+                            d.moving = true;
+                            d.close_t = 0.0;
+                            started_any = true;
+                            if d.locked {
+                                d.locked = false;
+                                unlocked_any = true;
+                            }
+                        }
+                    }
+                }
+                if started_any {
+                    door_sfx = true;
+                }
+                if unlocked_any {
+                    door_msgs.push(
+                        if outdoor {
+                            "The bone gate unlatches!"
+                        } else {
+                            "The bone key fits!"
+                        }
+                        .to_string(),
+                    );
+                }
+            }
+
+            // Compute directly-occupied door tiles, then propagate across linked door groups.
+            let mut held_open: std::collections::HashSet<usize> = std::collections::HashSet::new();
+            let direct_occ: Vec<(usize, bool)> = w
+                .doors
+                .iter()
+                .filter_map(|(&i, d)| {
+                    if d.open <= 0.0 {
+                        return None;
+                    }
+                    let dcx = (i % gw) as f32 + 0.5;
+                    let dcy = (i / gw) as f32 + 0.5;
+                    let dd = (dcx - px).hypot(dcy - py);
+                    let occupied = dd < 1.25
+                        || dino_pos
+                            .iter()
+                            .any(|&(ox, oy)| (ox - dcx).hypot(oy - dcy) < 0.95);
+                    if occupied {
+                        Some((i, d.locked))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for (oi, locked) in direct_occ {
+                for gi in linked_door_group(&w.doors, gw, gh, oi, locked) {
+                    held_open.insert(gi);
+                }
+            }
+
+            for (&i, d) in w.doors.iter_mut() {
                 if d.moving {
                     d.open = (d.open + dt * 2.2).min(1.0);
                     if d.open >= 1.0 {
@@ -2409,11 +2477,7 @@ impl GameState {
                         d.close_t = 1.6;
                     }
                 } else if d.open > 0.0 {
-                    let occupied = dd < 1.25
-                        || dino_pos
-                            .iter()
-                            .any(|&(ox, oy)| (ox - dcx).hypot(oy - dcy) < 0.95);
-                    if occupied {
+                    if held_open.contains(&i) {
                         d.close_t = 1.6;
                         if d.open < 1.0 {
                             d.moving = true;
@@ -2573,26 +2637,84 @@ impl GameState {
 }
 
 /// Attempt to open a door cell (called when the player strikes a door with Claw or Bite).
+/// Collect all orthogonally connected door tiles matching `match_locked` so multi-tile doors
+/// (`==` or `KK`) open, unlock, hold open, and close together in unison.
+fn linked_door_group(
+    doors: &std::collections::HashMap<usize, crate::world::Door>,
+    gw: usize,
+    gh: usize,
+    start: usize,
+    match_locked: bool,
+) -> Vec<usize> {
+    let mut group = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![start];
+    while let Some(idx) = stack.pop() {
+        if !seen.insert(idx) {
+            continue;
+        }
+        let Some(d) = doors.get(&idx) else {
+            continue;
+        };
+        if d.locked != match_locked {
+            continue;
+        }
+        group.push(idx);
+        let x = idx % gw;
+        let y = idx / gw;
+        if x > 0 {
+            stack.push(idx - 1);
+        }
+        if x + 1 < gw {
+            stack.push(idx + 1);
+        }
+        if y > 0 {
+            stack.push(idx - gw);
+        }
+        if y + 1 < gh {
+            stack.push(idx + gw);
+        }
+    }
+    group
+}
+
 pub fn try_open_door_cell(gs: &mut GameState, door_idx: usize) {
     let mut msg: Option<String> = None;
     let mut play_sfx = false;
+    let mut locked_sfx = false;
     {
         let Some(ref mut w) = gs.world else {
             return;
         };
+        let gw = w.width;
+        let gh = w.height;
         let outdoor = w.is_outdoor;
         let boss_key = w.boss_key;
         let has_keys = gs.player.keys > 0;
-        let Some(d) = w.doors.get_mut(&door_idx) else {
+        let Some(start_d) = w.doors.get(&door_idx).cloned() else {
             return;
         };
-        if d.open >= 1.0 {
-            d.close_t = 1.6;
+        let group = linked_door_group(&w.doors, gw, gh, door_idx, start_d.locked);
+        if start_d.open >= 1.0 {
+            for gi in group {
+                if let Some(d) = w.doors.get_mut(&gi) {
+                    d.close_t = 1.6;
+                }
+            }
             return;
         }
-        if d.locked && !has_keys {
-            if !d.nagged {
-                d.nagged = true;
+        if start_d.locked && !has_keys {
+            let mut any_new = false;
+            for gi in group {
+                if let Some(d) = w.doors.get_mut(&gi) {
+                    if !d.nagged {
+                        d.nagged = true;
+                        any_new = true;
+                    }
+                }
+            }
+            if any_new {
+                locked_sfx = true;
                 let hint = if boss_key {
                     "The boss has the bone key."
                 } else {
@@ -2605,11 +2727,19 @@ pub fn try_open_door_cell(gs: &mut GameState, door_idx: usize) {
                 });
             }
         } else {
-            d.moving = true;
-            d.close_t = 0.0;
-            play_sfx = true;
-            if d.locked {
-                d.locked = false;
+            let mut unlocked = false;
+            for gi in group {
+                if let Some(d) = w.doors.get_mut(&gi) {
+                    d.moving = true;
+                    d.close_t = 0.0;
+                    play_sfx = true;
+                    if d.locked {
+                        d.locked = false;
+                        unlocked = true;
+                    }
+                }
+            }
+            if unlocked {
                 msg = Some(
                     if outdoor {
                         "The bone gate unlatches!"
@@ -2623,6 +2753,9 @@ pub fn try_open_door_cell(gs: &mut GameState, door_idx: usize) {
     }
     if play_sfx {
         gs.push_sfx(SfxKind::Door);
+    }
+    if locked_sfx {
+        gs.push_sfx(SfxKind::DoorLocked);
     }
     if let Some(m) = msg {
         gs.say(m, false);

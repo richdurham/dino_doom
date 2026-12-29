@@ -3091,3 +3091,44 @@ fn export_biome_litter_preview_pngs() {
     render_world(gs.world.as_ref().unwrap(), &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
     save_png(&format!("{out_dir}/litter_forge_scrap.png"), &buf);
 }
+
+#[test]
+fn double_doors_open_together_and_factory_levels_have_no_door_gaps() {
+    let factory = load_factory_levels();
+    for (li, lvl) in factory.iter().enumerate() {
+        let val = rex_rumble::validation::get_editor_validation_with_triggers(
+            &lvl.grid,
+            rex_rumble::levels::goal_of(lvl),
+            lvl.boss_key,
+            lvl.floor == "water",
+            &lvl.triggers,
+        );
+        assert!(
+            !val.warnings.iter().any(|w| w.contains("gap")),
+            "Floor {} ({}) has gapped door warnings: {:?}",
+            li + 1,
+            lvl.name,
+            val.warnings
+        );
+        assert!(
+            !val.errors.iter().any(|e| e.contains("solid wall")),
+            "Floor {} ({}) has blocked door errors: {:?}",
+            li + 1,
+            lvl.name,
+            val.errors
+        );
+    }
+
+    // Floor 5 (Bubbling Basalt) row 8 now has a linked double door '==' at x=24,25.
+    let mut gs = make_game();
+    gs.load_level(4, false);
+    gs.mode = GameMode::Play;
+    let gw = gs.world.as_ref().unwrap().width;
+    let left_d = 8 * gw + 24;
+    let right_d = 8 * gw + 25;
+    assert!(gs.world.as_ref().unwrap().doors.contains_key(&left_d));
+    assert!(gs.world.as_ref().unwrap().doors.contains_key(&right_d));
+    rex_rumble::ai::try_open_door_cell(&mut gs, left_d);
+    assert!(gs.world.as_ref().unwrap().doors[&left_d].moving, "left half should start opening");
+    assert!(gs.world.as_ref().unwrap().doors[&right_d].moving, "right half should open in unison");
+}

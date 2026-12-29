@@ -450,3 +450,87 @@ fn editor_confirm_modal_hitboxes_and_campaign_audit() {
     let b_val = get_editor_validation_with_triggers(&drop_grid, ExitGoal::None, false, false, &[boss_tr_u, boss_tr_h]);
     assert!(b_val.errors.is_empty() && b_val.warnings.is_empty(), "boss container drops must be clean: {:?}", b_val.warnings);
 }
+
+#[test]
+fn editor_validation_modal_fits_and_lists_errors() {
+    use rex_rumble::assets::load_fredoka_font;
+    use rex_rumble::ui::editor::{draw_editor, EditorAction, EditorConfirm};
+    use rex_rumble::ui::{Canvas, FontCache, UH, UW};
+
+    let mut gs = GameState::new(load_factory_levels(), Default::default(), 7);
+    gs.persist_saves = false;
+    let mut ed = EditorState::default();
+    ed.open(&mut gs, 0);
+    // Introduce real validation errors: blocked doors + missing exit.
+    ed.grid[1] = "%P..%.%.....%.%.....%%%%".to_string();
+    ed.grid[2] = "%...%=%.....%=%.....%%%%".to_string();
+    ed.grid[3] = "%...%%%.....%%%.....%%%%".to_string();
+    for row in &mut ed.grid {
+        *row = row.replace('E', ".");
+    }
+    ed.confirm = EditorConfirm::PlaytestWithErrors;
+    ed.confirm_yes = true;
+
+    let mut fonts = FontCache::new(load_fredoka_font().unwrap());
+    assert!(
+        fonts.measure("This floor has validation errors. Playtest anyway?", 14) < 580.0,
+        "modal title must fit inside 620px modal"
+    );
+    let mut cv = Canvas::new(UW, UH);
+    draw_editor(&mut cv, &mut fonts, &gs, &mut ed);
+    let play_hb = ed
+        .hitboxes
+        .iter()
+        .find(|h| matches!(h.action, EditorAction::ConfirmPlaytest))
+        .expect("ConfirmPlaytest hitbox");
+    let cancel_hb = ed
+        .hitboxes
+        .iter()
+        .find(|h| matches!(h.action, EditorAction::CancelConfirm))
+        .expect("CancelConfirm hitbox");
+    assert!(play_hb.rect.x >= 170 && cancel_hb.rect.x + cancel_hb.rect.w <= 790);
+    assert!(play_hb.rect.y + play_hb.rect.h <= UH as i32);
+}
+
+#[test]
+#[ignore]
+fn export_editor_modal_preview_png() {
+    use rex_rumble::assets::load_fredoka_font;
+    use rex_rumble::ui::editor::{draw_editor, EditorConfirm};
+    use rex_rumble::ui::{Canvas, FontCache, UH, UW};
+
+    let mut gs = GameState::new(load_factory_levels(), Default::default(), 7);
+    gs.persist_saves = false;
+    let mut ed = EditorState::default();
+    ed.open(&mut gs, 0);
+    // Real validation errors (blocked doors + missing exit) so modal lists real messages.
+    ed.grid[1] = "%P..%.%.....%.%.....%%%%".to_string();
+    ed.grid[2] = "%...%=%.....%=%.....%%%%".to_string();
+    ed.grid[3] = "%...%%%.....%%%.....%%%%".to_string();
+    for row in &mut ed.grid {
+        *row = row.replace('E', ".");
+    }
+    ed.confirm = EditorConfirm::PlaytestWithErrors;
+    ed.confirm_yes = true;
+    let mut fonts = FontCache::new(load_fredoka_font().unwrap());
+    let mut cv = Canvas::new(UW, UH);
+    draw_editor(&mut cv, &mut fonts, &gs, &mut ed);
+
+    let out_dir = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch";
+    std::fs::create_dir_all(out_dir).unwrap();
+    let out_path = format!("{out_dir}/editor_validation_modal.png");
+    let file = std::fs::File::create(&out_path).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), UW as u32, UH as u32);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().unwrap();
+    let mut rgba = Vec::with_capacity(UW * UH * 4);
+    for &px in &cv.buf {
+        rgba.push((px & 0xff) as u8);
+        rgba.push(((px >> 8) & 0xff) as u8);
+        rgba.push(((px >> 16) & 0xff) as u8);
+        rgba.push(255);
+    }
+    writer.write_image_data(&rgba).unwrap();
+    println!("Wrote {out_path}");
+}

@@ -524,6 +524,7 @@ pub fn get_editor_validation_with_triggers(
         warnings.push(format!("{} 1-tile double-lava choke(s)", lava_chokes));
     }
     let mut blocked_doors = 0usize;
+    let mut gapped_doors = 0usize;
     for &di in &doors {
         let x = di % gw;
         let y = di / gw;
@@ -534,17 +535,33 @@ pub fn get_editor_validation_with_triggers(
             let t = tiles[ty as usize * gw + tx as usize];
             t == 0 || t == 6 || t == 7
         };
+        let frame_at = |tx: isize, ty: isize| -> bool {
+            if tx < 0 || ty < 0 || tx >= gw as isize || ty >= gh as isize {
+                return true;
+            }
+            tiles[ty as usize * gw + tx as usize] != 0
+        };
         let xi = x as isize;
         let yi = y as isize;
-        let ns_ok = open_at(xi, yi - 1) && open_at(xi, yi + 1);
-        let ew_ok = open_at(xi - 1, yi) && open_at(xi + 1, yi);
-        if !ns_ok && !ew_ok {
+        let ns_open = open_at(xi, yi - 1) && open_at(xi, yi + 1);
+        let ew_open = open_at(xi - 1, yi) && open_at(xi + 1, yi);
+        if !ns_open && !ew_open {
             blocked_doors += 1;
             issue_tiles.insert(di, "Door opens into a solid wall");
+        } else {
+            let framed_ew = frame_at(xi - 1, yi) && frame_at(xi + 1, yi) && ns_open;
+            let framed_ns = frame_at(xi, yi - 1) && frame_at(xi, yi + 1) && ew_open;
+            if !framed_ew && !framed_ns {
+                gapped_doors += 1;
+                issue_tiles.entry(di).or_insert("Door has an open gap beside it");
+            }
         }
     }
     if blocked_doors > 0 {
         errors.push(format!("{} door(s) open into a solid wall", blocked_doors));
+    }
+    if gapped_doors > 0 {
+        warnings.push(format!("{} door(s) have an open gap beside them", gapped_doors));
     }
     if key_door_count > 0
         && counts.keys == 0

@@ -1902,16 +1902,6 @@ pub fn draw_editor(
 
     if ed.confirm != EditorConfirm::None {
         c.fill_rect(0, 0, UW as i32, UH as i32, rgba(0, 0, 0, 165));
-        c.fill_pixel_panel(
-            240,
-            190,
-            480,
-            160,
-            rgba(0x13, 0x2b, 0x1f, 255),
-            rgba(59, 99, 74, 220),
-            rgba(8, 18, 13, 250),
-            rgba(0xff, 0xd2, 0x3f, 255),
-        );
         let (msg, yes_lbl, yes_act) = match ed.confirm {
             EditorConfirm::Reset => (
                 "Reset this floor to its built-in default?".to_string(),
@@ -1933,11 +1923,91 @@ pub fn draw_editor(
             }
             EditorConfirm::None => unreachable!(),
         };
-        c.draw_text(fonts, &msg, 480.0, 240.0, 16, rgba(0xf7, 0xf0, 0xdd, 255), TextAlign::Center, 1.0);
-        ed_btn(c, fonts, &mut ed.hitboxes, 310, 286, 150, 38, &yes_lbl, rgba(0xff, 0xd2, 0x3f, 255), INK, yes_act);
-        ed_btn(c, fonts, &mut ed.hitboxes, 500, 286, 150, 38, "Cancel", rgba(0x20, 0x42, 0x31, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::CancelConfirm);
-        let fx = if ed.confirm_yes { 310 } else { 500 };
-        c.draw_focus_brackets(Rect::new(fx, 286, 150, 38), rgba(0xa8, 0xdd, 0x6a, 255), 0.0);
+
+        let modal_w = 620i32;
+        let modal_x = (UW as i32 - modal_w) / 2;
+        let mut err_lines: Vec<String> = Vec::new();
+        if ed.confirm == EditorConfirm::PlaytestWithErrors {
+            let max_show = 5usize;
+            for e in val.errors.iter().take(max_show) {
+                err_lines.push(format!("• {e}"));
+            }
+            if val.errors.len() > max_show {
+                err_lines.push(format!("+ {} more error(s)", val.errors.len() - max_show));
+            }
+            if err_lines.is_empty() {
+                err_lines.push("• Unknown validation error".to_string());
+            }
+        }
+        let list_h = if err_lines.is_empty() {
+            0
+        } else {
+            err_lines.len() as i32 * 19 + 16
+        };
+        let modal_h = if err_lines.is_empty() { 152 } else { 126 + list_h };
+        let modal_y = (UH as i32 - modal_h) / 2;
+
+        c.fill_pixel_panel(
+            modal_x,
+            modal_y,
+            modal_w,
+            modal_h,
+            rgba(0x13, 0x2b, 0x1f, 255),
+            rgba(59, 99, 74, 220),
+            rgba(8, 18, 13, 250),
+            rgba(0xff, 0xd2, 0x3f, 255),
+        );
+
+        let title_y = modal_y + if err_lines.is_empty() { 46 } else { 34 };
+        c.draw_text(
+            fonts,
+            &msg,
+            (UW / 2) as f32,
+            title_y as f32,
+            14,
+            rgba(0xf7, 0xf0, 0xdd, 255),
+            TextAlign::Center,
+            1.0,
+        );
+
+        if !err_lines.is_empty() {
+            let bx = modal_x + 24;
+            let by = modal_y + 56;
+            let bw = modal_w - 48;
+            c.fill_rect(bx, by, bw, list_h, rgba(0x0b, 0x1a, 0x13, 240));
+            c.stroke_rect(bx, by, bw, list_h, 1, rgba(0xd9, 0x62, 0x52, 185));
+            let max_txt_w = (bw - 24) as f32;
+            for (li, raw_line) in err_lines.iter().enumerate() {
+                let mut line = raw_line.clone();
+                if fonts.measure(&line, 11) > max_txt_w {
+                    while !line.is_empty() && fonts.measure(&format!("{line}..."), 11) > max_txt_w {
+                        line.pop();
+                    }
+                    line.push_str("...");
+                }
+                c.draw_text(
+                    fonts,
+                    &line,
+                    (bx + 12) as f32,
+                    (by + 16 + li as i32 * 19) as f32,
+                    11,
+                    rgba(0xff, 0x9b, 0x8a, 255),
+                    TextAlign::Left,
+                    1.0,
+                );
+            }
+        }
+
+        let btn_w = 160i32;
+        let btn_h = 36i32;
+        let btn_gap = 28i32;
+        let yes_x = (UW as i32 - (btn_w * 2 + btn_gap)) / 2;
+        let no_x = yes_x + btn_w + btn_gap;
+        let btn_y = modal_y + modal_h - 52;
+        ed_btn(c, fonts, &mut ed.hitboxes, yes_x, btn_y, btn_w, btn_h, &yes_lbl, rgba(0xff, 0xd2, 0x3f, 255), INK, yes_act);
+        ed_btn(c, fonts, &mut ed.hitboxes, no_x, btn_y, btn_w, btn_h, "Cancel", rgba(0x20, 0x42, 0x31, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::CancelConfirm);
+        let fx = if ed.confirm_yes { yes_x } else { no_x };
+        c.draw_focus_brackets(Rect::new(fx, btn_y, btn_w, btn_h), rgba(0xa8, 0xdd, 0x6a, 255), 0.0);
     }
 }
 
