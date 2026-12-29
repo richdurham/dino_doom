@@ -49,12 +49,12 @@
         "target_x": 17,
         "target_y": 20,
         "delay": 0.4,
-        "spawn_ch": "U",
+        "spawn_ch": "s",
         "count": 1,
         "at": "on_enemy",
         "spawn_x": 17,
         "spawn_y": 20,
-        "msg": "The Trike dropped a Star Container!"
+        "msg": "The Trike dropped a Roar Star!"
       }
     ],
     "grid": [
@@ -80,7 +80,7 @@
       "%.T.#$....#$#.#.....#..E#%",
       "%...#...#.###.#..t..=...#%",
       "%...##=##.....#.....#...#%",
-      "%.............#...r.#...#%",
+      "%.............#U..r.#...#%",
       "%.T........r..##=#####.##%",
       "%........................%",
       "%%%%%%%%%%%%%%%%%%%%%%%%%%"
@@ -201,12 +201,12 @@
         "target_x": 15,
         "target_y": 14,
         "delay": 0.4,
-        "spawn_ch": "U",
+        "spawn_ch": "s",
         "count": 1,
         "at": "on_enemy",
         "spawn_x": 15,
         "spawn_y": 14,
-        "msg": "A Star Container tumbles loose!"
+        "msg": "A Roar Star tumbles loose!"
       },
       {
         "id": 2,
@@ -228,7 +228,7 @@
       "L.P...RRR..LL..R..RRR#....c.#L",
       "L.....RLL..RR..R..LLR#..#...#L",
       "L.......R......R..LLR#...L..#L",
-      "L..RRR..R......R..RRR#r.....#L",
+      "L..RRR..R......R..RRR#r....U#L",
       "L..RRR..RRRRRRRR..RRR#$.....#L",
       "L.....r.RRRRRRRR..RRR###=.###L",
       "L.........RRRRRR..RRRRRR..RRRL",

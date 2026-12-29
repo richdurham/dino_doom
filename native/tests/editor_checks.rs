@@ -373,4 +373,80 @@ fn editor_confirm_modal_hitboxes_and_campaign_audit() {
     }
     assert_eq!(total_u, 2, "Campaign should have exactly 2 Star Containers (1->2->3)");
     assert_eq!(total_h, 2, "Campaign should have exactly 2 Heart Containers (3->4->5)");
+
+    // Non-boss enemies must not drop Star/Heart Containers; bosses may via linked KillEnemy trigger.
+    use rex_rumble::levels::{SpawnAt, SpawnTrigger, TriggerCond};
+    let drop_grid = vec![
+        "################".to_string(),
+        "#P..t....C...$E#".to_string(),
+        "################".to_string(),
+        "################".to_string(),
+        "################".to_string(),
+        "################".to_string(),
+        "################".to_string(),
+        "################".to_string(),
+        "################".to_string(),
+        "################".to_string(),
+        "################".to_string(),
+        "################".to_string(),
+        "################".to_string(),
+        "################".to_string(),
+        "################".to_string(),
+        "################".to_string(),
+    ];
+    let non_boss_tr = SpawnTrigger {
+        id: 1,
+        cond: TriggerCond::KillEnemy,
+        target_x: 4,
+        target_y: 1,
+        target_ch: None,
+        after_id: None,
+        delay: 0.4,
+        spawn_ch: 'U',
+        count: 1,
+        at: SpawnAt::OnEnemy,
+        spawn_x: 4,
+        spawn_y: 1,
+        msg: String::new(),
+    };
+    let nb_val = get_editor_validation_with_triggers(&drop_grid, ExitGoal::None, false, false, &[non_boss_tr]);
+    assert!(
+        nb_val.warnings.iter().any(|w| w.contains("only bosses may drop")),
+        "expected non-boss container drop warning, got {:?}",
+        nb_val.warnings
+    );
+    assert!(nb_val.issue_tiles.contains_key(&(16 + 4)));
+
+    let boss_tr_u = SpawnTrigger {
+        id: 2,
+        cond: TriggerCond::KillEnemy,
+        target_x: 9,
+        target_y: 1,
+        target_ch: None,
+        after_id: None,
+        delay: 0.4,
+        spawn_ch: 'U',
+        count: 1,
+        at: SpawnAt::OnEnemy,
+        spawn_x: 9,
+        spawn_y: 1,
+        msg: String::new(),
+    };
+    let boss_tr_h = SpawnTrigger {
+        id: 3,
+        cond: TriggerCond::KillEnemy,
+        target_x: 9,
+        target_y: 1,
+        target_ch: None,
+        after_id: None,
+        delay: 0.4,
+        spawn_ch: 'H',
+        count: 1,
+        at: SpawnAt::OnEnemy,
+        spawn_x: 9,
+        spawn_y: 1,
+        msg: String::new(),
+    };
+    let b_val = get_editor_validation_with_triggers(&drop_grid, ExitGoal::None, false, false, &[boss_tr_u, boss_tr_h]);
+    assert!(b_val.errors.is_empty() && b_val.warnings.is_empty(), "boss container drops must be clean: {:?}", b_val.warnings);
 }

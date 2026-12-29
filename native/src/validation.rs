@@ -263,6 +263,29 @@ pub fn get_editor_validation_with_triggers(
                         ));
                     }
                 }
+                if matches!(tr.spawn_ch, 'U' | 'H') {
+                    let target_ch = tr.target_ch.or_else(|| {
+                        if tr.target_x < gw && tr.target_y < gh {
+                            Some(chars_grid[tr.target_y][tr.target_x])
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(tch) = target_ch {
+                        if is_dino_tile(tch) && !is_boss_tile(tch) {
+                            if tr.target_ch.is_none() {
+                                issue_tiles.insert(
+                                    tr.target_y * gw + tr.target_x,
+                                    "Only bosses may drop Star/Heart Containers",
+                                );
+                            }
+                            warnings.push(format!(
+                                "Trigger #{} drops a container from a non-boss enemy (only bosses may drop Star/Heart Containers)",
+                                tr.id
+                            ));
+                        }
+                    }
+                }
             }
             TriggerCond::AfterTrigger => {
                 let Some(pid) = tr.after_id else {
