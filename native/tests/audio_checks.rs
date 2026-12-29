@@ -261,6 +261,11 @@ fn all_sfx_variants_render_finite_and_balanced() {
     let kinds = [
         SfxKind::Swish(-1),
         SfxKind::Swish(1),
+        SfxKind::Step(0, -1),
+        SfxKind::Step(1, 1),
+        SfxKind::Step(2, -1),
+        SfxKind::Step(3, 1),
+        SfxKind::Step(4, -1),
         SfxKind::Splash(true),
         SfxKind::Splash(false),
         SfxKind::Surge,
@@ -271,22 +276,47 @@ fn all_sfx_variants_render_finite_and_balanced() {
         SfxKind::Hit,
         SfxKind::Armor,
         SfxKind::Tell(0),
+        SfxKind::Tell(1),
         SfxKind::Tell(2),
+        SfxKind::Tell(3),
+        SfxKind::Tell(4),
+        SfxKind::Tell(5),
+        SfxKind::Tell(6),
+        SfxKind::Tell(7),
         SfxKind::Pounce,
         SfxKind::Parry,
         SfxKind::Scare,
         SfxKind::Hurt,
+        SfxKind::LavaBurn,
         SfxKind::Pick,
         SfxKind::Big,
+        SfxKind::HeartContainer,
+        SfxKind::StarContainer,
+        SfxKind::BoneKey,
+        SfxKind::StarRefill,
+        SfxKind::RoarReady,
+        SfxKind::ExitOpen,
         SfxKind::Door,
+        SfxKind::DoorClose,
+        SfxKind::DoorLocked,
         SfxKind::Roar,
         SfxKind::Inhale(400),
         SfxKind::SpinoRoar,
+        SfxKind::KingRoar,
+        SfxKind::KingStomp,
+        SfxKind::Dizzy,
+        SfxKind::DinoSnap,
         SfxKind::Flame(400),
         SfxKind::Charge,
         SfxKind::Cannon,
         SfxKind::Growl(0),
+        SfxKind::Growl(1),
+        SfxKind::Growl(2),
         SfxKind::Growl(3),
+        SfxKind::Growl(4),
+        SfxKind::Growl(5),
+        SfxKind::Growl(6),
+        SfxKind::Growl(7),
         SfxKind::Bonk,
         SfxKind::Lose,
         SfxKind::Win,
@@ -605,4 +635,404 @@ fn roar_loudness_matches_combat_sfx_mix() {
         spino_rms < chomp_punish_rms * 2.0,
         "spino roar too loud vs chomp punish: spino={spino_rms:.4}, chomp_punish={chomp_punish_rms:.4}"
     );
+}
+
+#[test]
+#[ignore]
+fn export_audio_audition_wavs() {
+    use rex_rumble::audio::ambience::{amb_hear, trigger_amb_pops, AmbHear, AmbKind, AmbPoint, AmbSource};
+    use rex_rumble::events::SfxKind;
+    use std::env;
+    use std::fs;
+    use std::io::Write;
+    use std::path::PathBuf;
+
+    let out_dir = match env::var("REX_AUDITION_DIR") {
+        Ok(d) if !d.is_empty() => PathBuf::from(d),
+        _ => panic!("REX_AUDITION_DIR must be set"),
+    };
+    fs::create_dir_all(&out_dir).expect("create audition dir");
+
+    fn write_wav(path: &std::path::Path, samples: &[f32]) {
+        let sr = 44100u32;
+        let num_channels: u16 = 2;
+        let bits_per_sample: u16 = 16;
+        let data_bytes = (samples.len() * 2) as u32;
+        let mut f = fs::File::create(path).expect("create wav");
+        f.write_all(b"RIFF").unwrap();
+        f.write_all(&(36 + data_bytes).to_le_bytes()).unwrap();
+        f.write_all(b"WAVE").unwrap();
+        f.write_all(b"fmt ").unwrap();
+        f.write_all(&16u32.to_le_bytes()).unwrap();
+        f.write_all(&1u16.to_le_bytes()).unwrap();
+        f.write_all(&num_channels.to_le_bytes()).unwrap();
+        f.write_all(&sr.to_le_bytes()).unwrap();
+        let byte_rate = sr * num_channels as u32 * (bits_per_sample as u32 / 8);
+        f.write_all(&byte_rate.to_le_bytes()).unwrap();
+        let block_align = num_channels * (bits_per_sample / 8);
+        f.write_all(&block_align.to_le_bytes()).unwrap();
+        f.write_all(&bits_per_sample.to_le_bytes()).unwrap();
+        f.write_all(b"data").unwrap();
+        f.write_all(&data_bytes.to_le_bytes()).unwrap();
+        let mut pcm = Vec::with_capacity(samples.len() * 2);
+        for &s in samples {
+            let v = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+            pcm.extend_from_slice(&v.to_le_bytes());
+        }
+        f.write_all(&pcm).unwrap();
+    }
+
+    fn render_music_clip(floor_or_mode: &str, heat: f32, secs: f32) -> Vec<f32> {
+        let mut engine = make_audio();
+        let mut gs = make_game();
+        match floor_or_mode {
+            "title" => {
+                gs.mode = GameMode::Title;
+            }
+            "boss" => {
+                gs.load_level(5, false);
+                gs.mode = GameMode::Play;
+                if let Some(ref mut w) = gs.world {
+                    for t in &mut w.things {
+                        if t.is_boss {
+                            t.state = rex_rumble::world::DinoState::Chase;
+                        }
+                    }
+                }
+            }
+            "jungle" => {
+                gs.load_level(0, false);
+                gs.mode = GameMode::Play;
+            }
+            "riff" => {
+                gs.load_level(1, false);
+                gs.mode = GameMode::Play;
+            }
+            "bayou" => {
+                gs.load_level(2, false);
+                gs.mode = GameMode::Play;
+            }
+            "forge" => {
+                gs.load_level(6, false);
+                gs.mode = GameMode::Play;
+                // Keep boss asleep so forge theme plays instead of boss theme
+                if let Some(ref mut w) = gs.world {
+                    for t in &mut w.things {
+                        if t.is_boss {
+                            t.state = rex_rumble::world::DinoState::Sleep;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        gs.music_heat = heat;
+        engine.amb_sources.clear();
+        engine.amb_beds.clear();
+        engine.amb_on = false;
+        engine.target_amb_bus_gain = 0.0;
+        engine.amb_bus_gain = 0.0;
+
+        let sr = 44100u32;
+        let total_frames = (secs * sr as f32) as usize;
+        let chunk = 735usize;
+        let mut out = Vec::with_capacity(total_frames * 2);
+        let mut done = 0usize;
+        while done < total_frames {
+            let n = chunk.min(total_frames - done);
+            let dt = n as f32 / sr as f32;
+            gs.music_heat = heat;
+            engine.sync_from_game(&mut gs, dt);
+            engine.amb_on = false;
+            engine.target_amb_bus_gain = 0.0;
+            engine.amb_bus_gain = 0.0;
+            let mut buf = vec![0.0f32; n * 2];
+            engine.render_interleaved(&mut buf);
+            out.extend_from_slice(&buf);
+            done += n;
+        }
+        // Apply tiny 40ms fade-out at end of clip
+        let fade_frames = (0.04 * sr as f32) as usize;
+        let total_f = out.len() / 2;
+        for i in 0..fade_frames.min(total_f) {
+            let g = i as f32 / fade_frames as f32;
+            let idx = (total_f - 1 - i) * 2;
+            out[idx] *= g;
+            out[idx + 1] *= g;
+        }
+        out
+    }
+
+    fn render_amb_clip(kind: AmbKind, secs: f32) -> Vec<f32> {
+        let mut engine = make_audio();
+        let src = AmbSource {
+            kind,
+            pts: Some(vec![AmbPoint { x: 1.5, y: 0.5, h: 0.5 }]),
+            heard: AmbHear {
+                level: 0.95,
+                pan: 0.0,
+                clear: 0.92,
+            },
+        };
+        engine.amb_sources = vec![src];
+        engine.amb_beds = vec![rex_rumble::audio::ambience::AmbBed::new(kind, 1234)];
+        engine.amb_on = true;
+        engine.target_amb_bus_gain = 1.0;
+        engine.amb_bus_gain = 1.0;
+        engine.music_bus_gain = 0.0;
+        engine.target_music_bus_gain = 0.0;
+        engine.amb_beds[0].gain = 0.95 * kind.vol();
+        engine.amb_beds[0].target_gain = engine.amb_beds[0].gain;
+        engine.amb_beds[0].cut = 6800.0;
+        engine.amb_beds[0].target_cut = 6800.0;
+        let _ = amb_hear;
+
+        let sr = 44100u32;
+        let total_frames = (secs * sr as f32) as usize;
+        let chunk = 4410usize; // 0.1s pop interval
+        let mut out = Vec::with_capacity(total_frames * 2);
+        let mut done = 0usize;
+        let mut rng = rex_rumble::math::Rng::new(0xA11B_1E45);
+        while done < total_frames {
+            let n = chunk.min(total_frames - done);
+            let span = n as f32 / sr as f32;
+            let mut pops = Vec::new();
+            let h = engine.amb_sources[0].heard;
+            trigger_amb_pops(kind, span, h, &mut rng, &mut |p| pops.push(p));
+            for p in pops {
+                engine.spawn_voice(p);
+            }
+            let mut buf = vec![0.0f32; n * 2];
+            engine.render_interleaved(&mut buf);
+            out.extend_from_slice(&buf);
+            done += n;
+        }
+        // Boost ambience gently so listeners can audition clearly
+        for s in &mut out {
+            *s = (*s * 1.45).tanh();
+        }
+        out
+    }
+
+    fn render_sfx_clip(kind: SfxKind, secs: f32) -> Vec<f32> {
+        let mut engine = make_audio();
+        let mut gs = make_game();
+        gs.push_sfx(kind);
+        engine.sync_from_game(&mut gs, 1.0 / 60.0);
+        let frames = (secs * 44100.0) as usize;
+        let mut buf = vec![0.0f32; frames * 2];
+        engine.render_interleaved(&mut buf);
+        buf
+    }
+
+    fn render_sfx_seq(seq: &[(f32, SfxKind)], secs: f32) -> Vec<f32> {
+        let mut engine = make_audio();
+        let mut gs = make_game();
+        let sr = 44100usize;
+        let total = (secs * sr as f32) as usize;
+        let mut out = vec![0.0f32; total * 2];
+        let mut cur = 0usize;
+        let mut idx = 0usize;
+        let chunk = 512usize;
+        while cur < total {
+            let t = cur as f32 / sr as f32;
+            while idx < seq.len() && seq[idx].0 <= t {
+                gs.push_sfx(seq[idx].1);
+                idx += 1;
+            }
+            let n = chunk.min(total - cur);
+            engine.sync_from_game(&mut gs, n as f32 / sr as f32);
+            engine.render_interleaved(&mut out[cur * 2..(cur + n) * 2]);
+            cur += n;
+        }
+        out
+    }
+
+    let is_after = env::var("REX_AUDITION_PHASE").ok().as_deref() == Some("after");
+    let _ = is_after;
+
+    // Music clips (12s)
+    for (name, key, heat) in [
+        ("music_title", "title", 0.0),
+        ("music_jungle_calm", "jungle", 0.0),
+        ("music_riff_calm", "riff", 0.0),
+        ("music_riff_hunted", "riff", 1.0),
+        ("music_bayou_calm", "bayou", 0.0),
+        ("music_forge_calm", "forge", 0.0),
+        ("music_forge_hunted", "forge", 1.0),
+        ("music_boss", "boss", 0.8),
+    ] {
+        let wav = render_music_clip(key, heat, 12.0);
+        write_wav(&out_dir.join(format!("{name}.wav")), &wav);
+        println!("exported {name}.wav ({} frames)", wav.len() / 2);
+    }
+
+    // Ambience clips (6s)
+    for (name, kind) in [
+        ("amb_leaves", AmbKind::Leaves),
+        ("amb_iron", AmbKind::Iron),
+        ("amb_gold", AmbKind::Gold),
+    ] {
+        let wav = render_amb_clip(kind, 6.0);
+        write_wav(&out_dir.join(format!("{name}.wav")), &wav);
+    }
+
+    // Shared baseline SFX / voices
+    let is_after_phase = env::var("REX_AUDITION_PHASE").ok().as_deref() == Some("after");
+    if !is_after_phase {
+        // Before: 4 shared voices (map species names to old voice IDs)
+        for (name, v) in [
+            ("sfx_growl_raptor", 0),
+            ("sfx_growl_carno", 0),
+            ("sfx_growl_trike", 1),
+            ("sfx_growl_boreal", 1),
+            ("sfx_growl_mosa", 1),
+            ("sfx_growl_ptero", 2),
+            ("sfx_growl_king", 3),
+            ("sfx_growl_spino", 3),
+        ] {
+            write_wav(&out_dir.join(format!("{name}.wav")), &render_sfx_clip(SfxKind::Growl(v), 1.0));
+        }
+        write_wav(&out_dir.join("sfx_tell_raptor.wav"), &render_sfx_clip(SfxKind::Tell(0), 0.7));
+        write_wav(&out_dir.join("sfx_tell_ptero.wav"), &render_sfx_clip(SfxKind::Tell(2), 0.7));
+        write_wav(&out_dir.join("sfx_big_old.wav"), &render_sfx_clip(SfxKind::Big, 1.3));
+        write_wav(&out_dir.join("sfx_parry.wav"), &render_sfx_clip(SfxKind::Parry, 1.0));
+        write_wav(&out_dir.join("sfx_win.wav"), &render_sfx_clip(SfxKind::Win, 2.2));
+        write_wav(&out_dir.join("sfx_king_stomp_old.wav"), &render_sfx_clip(SfxKind::Cannon, 1.2));
+        write_wav(&out_dir.join("sfx_king_roar_old.wav"), &render_sfx_clip(SfxKind::SpinoRoar, 1.5));
+        write_wav(&out_dir.join("sfx_pounce.wav"), &render_sfx_clip(SfxKind::Pounce, 0.7));
+        let _ = render_sfx_seq;
+    } else {
+        // After: 8 unique creature voices + all Pass 2 foley & container upgrades
+        for (name, v) in [
+            ("sfx_growl_raptor", 0),
+            ("sfx_growl_trike", 1),
+            ("sfx_growl_ptero", 2),
+            ("sfx_growl_carno", 3),
+            ("sfx_growl_boreal", 4),
+            ("sfx_growl_mosa", 5),
+            ("sfx_growl_king", 6),
+            ("sfx_growl_spino", 7),
+        ] {
+            write_wav(&out_dir.join(format!("{name}.wav")), &render_sfx_clip(SfxKind::Growl(v), 1.0));
+        }
+        for (name, v) in [
+            ("sfx_tell_raptor", 0),
+            ("sfx_tell_trike", 1),
+            ("sfx_tell_ptero", 2),
+            ("sfx_tell_carno", 3),
+            ("sfx_tell_boreal", 4),
+            ("sfx_tell_mosa", 5),
+            ("sfx_tell_king", 6),
+            ("sfx_tell_spino", 7),
+        ] {
+            write_wav(&out_dir.join(format!("{name}.wav")), &render_sfx_clip(SfxKind::Tell(v), 0.7));
+        }
+        write_wav(&out_dir.join("sfx_parry.wav"), &render_sfx_clip(SfxKind::Parry, 1.0));
+        write_wav(&out_dir.join("sfx_win.wav"), &render_sfx_clip(SfxKind::Win, 2.2));
+        write_wav(&out_dir.join("sfx_pounce.wav"), &render_sfx_clip(SfxKind::Pounce, 0.7));
+        write_wav(&out_dir.join("sfx_heart_container.wav"), &render_sfx_clip(SfxKind::HeartContainer, 1.9));
+        write_wav(&out_dir.join("sfx_star_container.wav"), &render_sfx_clip(SfxKind::StarContainer, 1.9));
+        write_wav(&out_dir.join("sfx_bone_key.wav"), &render_sfx_clip(SfxKind::BoneKey, 1.2));
+        write_wav(&out_dir.join("sfx_star_refill.wav"), &render_sfx_clip(SfxKind::StarRefill, 0.8));
+        write_wav(&out_dir.join("sfx_roar_ready.wav"), &render_sfx_clip(SfxKind::RoarReady, 0.8));
+        write_wav(&out_dir.join("sfx_exit_open.wav"), &render_sfx_clip(SfxKind::ExitOpen, 1.6));
+        write_wav(&out_dir.join("sfx_door_close.wav"), &render_sfx_clip(SfxKind::DoorClose, 0.9));
+        write_wav(&out_dir.join("sfx_door_locked.wav"), &render_sfx_clip(SfxKind::DoorLocked, 0.6));
+        write_wav(&out_dir.join("sfx_lava_burn.wav"), &render_sfx_seq(&[(0.0, SfxKind::LavaBurn), (0.0, SfxKind::Hurt)], 0.9));
+        write_wav(&out_dir.join("sfx_king_stomp.wav"), &render_sfx_clip(SfxKind::KingStomp, 1.2));
+        write_wav(&out_dir.join("sfx_king_roar.wav"), &render_sfx_clip(SfxKind::KingRoar, 1.8));
+        write_wav(&out_dir.join("sfx_dizzy.wav"), &render_sfx_clip(SfxKind::Dizzy, 1.0));
+        write_wav(&out_dir.join("sfx_dino_snap.wav"), &render_sfx_clip(SfxKind::DinoSnap, 0.6));
+        write_wav(
+            &out_dir.join("sfx_steps_all.wav"),
+            &render_sfx_seq(
+                &[
+                    (0.05, SfxKind::Step(0, -1)),
+                    (0.35, SfxKind::Step(0, 1)),
+                    (0.80, SfxKind::Step(1, -1)),
+                    (1.10, SfxKind::Step(1, 1)),
+                    (1.55, SfxKind::Step(2, -1)),
+                    (1.85, SfxKind::Step(2, 1)),
+                    (2.30, SfxKind::Step(3, -1)),
+                    (2.60, SfxKind::Step(3, 1)),
+                    (3.05, SfxKind::Step(4, -1)),
+                    (3.35, SfxKind::Step(4, 1)),
+                ],
+                3.8,
+            ),
+        );
+    }
+}
+
+#[test]
+fn upgrade_container_freezes_game_and_highlights_slot() {
+    use rex_rumble::combat::pickup;
+    use rex_rumble::constants::ItemType;
+    use rex_rumble::events::{AudioEvent, SfxKind};
+    use rex_rumble::world::UpgradeKind;
+
+    let mut gs = make_game();
+    gs.load_level(0, false);
+    gs.mode = GameMode::Play;
+    let start_hp = gs.player.max_hp;
+    let start_roars = gs.player.max_roars;
+    let t0 = gs.world.as_ref().unwrap().time;
+
+    // Spawn & pick up Heart Container
+    let px = gs.player.x;
+    let py = gs.player.y;
+    {
+        let w = gs.world.as_mut().unwrap();
+        w.spawn_item(ItemType::HeartContainer, px, py, &mut gs.rng);
+    }
+    let hc_idx = gs
+        .world
+        .as_ref()
+        .unwrap()
+        .things
+        .iter()
+        .position(|t| t.alive && t.item_type == Some(ItemType::HeartContainer))
+        .unwrap();
+    pickup(&mut gs, hc_idx);
+    assert_eq!(gs.player.max_hp, start_hp + 20.0);
+    let fx = gs.upgrade_fx.expect("heart container should trigger upgrade_fx");
+    assert_eq!(fx.kind, UpgradeKind::Heart);
+    assert_eq!(fx.slot_idx, ((start_hp + 20.0) / 20.0).round() as i32 - 1);
+    assert!(gs.audio_events.iter().any(|e| matches!(e, AudioEvent::Sfx(SfxKind::HeartContainer))));
+
+    // While frozen, world time must not advance
+    gs.update(0.5);
+    assert_eq!(gs.world.as_ref().unwrap().time, t0);
+    assert!(gs.upgrade_fx.is_some());
+    // Advancing past dur clears the freeze and unfreezes the world
+    gs.update(1.0);
+    assert!(gs.upgrade_fx.is_none());
+    gs.update(0.1);
+    assert!(gs.world.as_ref().unwrap().time > t0);
+
+    // Spawn & pick up Star Container
+    let t1 = gs.world.as_ref().unwrap().time;
+    {
+        let w = gs.world.as_mut().unwrap();
+        w.spawn_item(ItemType::StarContainer, px, py, &mut gs.rng);
+    }
+    let sc_idx = gs
+        .world
+        .as_ref()
+        .unwrap()
+        .things
+        .iter()
+        .position(|t| t.alive && t.item_type == Some(ItemType::StarContainer))
+        .unwrap();
+    pickup(&mut gs, sc_idx);
+    assert_eq!(gs.player.max_roars, start_roars + 1);
+    let fx = gs.upgrade_fx.expect("star container should trigger upgrade_fx");
+    assert_eq!(fx.kind, UpgradeKind::Star);
+    assert_eq!(fx.slot_idx, start_roars);
+    assert!(gs.audio_events.iter().any(|e| matches!(e, AudioEvent::Sfx(SfxKind::StarContainer))));
+    gs.update(0.5);
+    assert_eq!(gs.world.as_ref().unwrap().time, t1);
+    gs.update(1.0);
+    assert!(gs.upgrade_fx.is_none());
 }

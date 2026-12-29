@@ -1390,6 +1390,20 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
     w
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpgradeKind {
+    Heart,
+    Star,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct UpgradeFx {
+    pub kind: UpgradeKind,
+    pub slot_idx: i32,
+    pub t: f32,
+    pub dur: f32,
+}
+
 /// Complete headless game state (owns levels, world, player, RNG, menus, audio events).
 pub struct GameState {
     pub levels: Vec<LevelDef>,
@@ -1413,6 +1427,7 @@ pub struct GameState {
     pub tip_at: HashMap<&'static str, f32>,
     pub shake: f32,
     pub hitstop: f32,
+    pub upgrade_fx: Option<UpgradeFx>,
     pub impact_fx: f32,
     pub roar_fx: f32,
     pub hit_fx: f32,
@@ -1461,6 +1476,7 @@ impl GameState {
             tip_at: HashMap::new(),
             shake: 0.0,
             hitstop: 0.0,
+            upgrade_fx: None,
             impact_fx: 0.0,
             roar_fx: 0.0,
             hit_fx: 0.0,
@@ -1613,6 +1629,7 @@ impl GameState {
         self.msgs.clear();
         self.shake = 0.0;
         self.hitstop = 0.0;
+        self.upgrade_fx = None;
         self.impact_fx = 0.0;
         self.roar_fx = 0.0;
         self.hit_fx = 0.0;
@@ -1832,6 +1849,7 @@ impl GameState {
     }
 
     pub fn game_over(&mut self) {
+        self.upgrade_fx = None;
         self.mode = GameMode::Dead;
         self.clear_wait = 0.7;
         self.audio_events.push(AudioEvent::Sfx(crate::events::SfxKind::Lose));

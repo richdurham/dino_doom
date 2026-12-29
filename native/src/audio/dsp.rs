@@ -246,6 +246,19 @@ pub fn pan_gains(pan: f32) -> (f32, f32) {
     (ang.cos(), ang.sin())
 }
 
+#[inline]
+fn poly_blep(t: f32, dt: f32) -> f32 {
+    if t < dt {
+        let u = t / dt;
+        u + u - u * u - 1.0
+    } else if t > 1.0 - dt {
+        let u = (t - 1.0) / dt;
+        u * u + u + u + 1.0
+    } else {
+        0.0
+    }
+}
+
 impl Voice {
     pub fn init(&mut self, p: &VoiceParams, noise_len: usize, roar_sr: f32) {
         self.active = true;
@@ -272,7 +285,11 @@ impl Voice {
             self.gl_s = 0;
         }
         self.phase = 0.0;
-        self.sample_pos = 0.0;
+        self.sample_pos = if matches!(p.src, VoiceSource::RoarSample) {
+            (p.noise_offset.max(0.0) * roar_sr).max(0.0)
+        } else {
+            0.0
+        };
         self.sample_step = (roar_sr / SR) * p.sample_rate_mult.max(0.1);
         self.noise_pos = ((p.noise_offset * SR) as usize) % noise_len.max(1);
         if p.cut0 > 0.0 {
@@ -308,6 +325,24 @@ impl Voice {
         self.smooth_release = p.smooth_release;
     }
 
+    /// Gracefully shorten a running voice so track switches crossfade cleanly.
+    pub fn fade_out_within(&mut self, max_rem_secs: f32) {
+        if !self.active {
+            return;
+        }
+        let max_rem = (max_rem_secs.max(0.02) * SR) as u32;
+        if self.delay_left > 0 {
+            self.active = false;
+            return;
+        }
+        let rem = self.total.saturating_sub(self.age);
+        if rem > max_rem {
+            self.hold_end_s = self.age;
+            self.total = self.age.saturating_add(max_rem);
+            self.smooth_release = true;
+        }
+    }
+
     #[inline]
     pub fn render_sample(&mut self, noise: &[f32], roar: &[f32]) -> Option<f32> {
         if !self.active {
@@ -335,16 +370,24 @@ impl Voice {
                     f += self.f0 * self.vib_depth * (TAU * self.vib_rate * t_s).sin();
                 }
                 let f = f.max(10.0);
-                self.phase = (self.phase + f / SR).fract();
+                let dt = (f / SR).min(0.45);
+                let ph = self.phase;
+                self.phase = (ph + dt).fract();
                 match wave {
-                    Wave::Sine => (self.phase * TAU).sin(),
-                    Wave::Square => if self.phase < 0.5 { 1.0 } else { -1.0 },
-                    Wave::Sawtooth => 2.0 * self.phase - 1.0,
+                    Wave::Sine => (ph * TAU).sin(),
+                    Wave::Square => {
+                        let raw = if ph < 0.5 { 1.0 } else { -1.0 };
+                        raw + poly_blep(ph, dt) - poly_blep((ph + 0.5).fract(), dt)
+                    }
+                    Wave::Sawtooth => {
+                        let raw = 2.0 * ph - 1.0;
+                        raw - poly_blep(ph, dt)
+                    }
                     Wave::Triangle => {
-                        if self.phase < 0.5 {
-                            4.0 * self.phase - 1.0
+                        if ph < 0.5 {
+                            4.0 * ph - 1.0
                         } else {
-                            3.0 - 4.0 * self.phase
+                            3.0 - 4.0 * ph
                         }
                     }
                 }
@@ -365,7 +408,13 @@ impl Voice {
                 }
                 let frac = self.sample_pos - idx as f32;
                 let v = roar[idx] + (roar[idx + 1] - roar[idx]) * frac;
-                self.sample_pos += self.sample_step;
+                let glide_mul = if self.gl_s > 0 {
+                    let u = (self.age as f32 / self.gl_s as f32).min(1.0);
+                    self.f_ratio.powf(u).clamp(0.2, 4.0)
+                } else {
+                    1.0
+                };
+                self.sample_pos += self.sample_step * glide_mul;
                 v
             }
         };
@@ -383,9 +432,22 @@ impl Voice {
         // Envelope
         let env = match self.src {
             VoiceSource::RoarSample => {
-                // Fade out the tail slightly
-                let rem = self.total.saturating_sub(self.age);
-                if rem < 441 { rem as f32 / 441.0 } else { 1.0 }
+                if self.smooth_release {
+                    if self.age < self.att_s {
+                        let u = self.age as f32 / self.att_s as f32;
+                        0.5 * (1.0 - (PI * u).cos())
+                    } else if self.age < self.hold_end_s {
+                        1.0
+                    } else {
+                        let dec_len = self.total.saturating_sub(self.hold_end_s).max(1) as f32;
+                        let u = ((self.age - self.hold_end_s) as f32 / dec_len).clamp(0.0, 1.0);
+                        (0.5 * PI * u).cos().powi(2)
+                    }
+                } else {
+                    // Fade out the tail slightly
+                    let rem = self.total.saturating_sub(self.age);
+                    if rem < 441 { rem as f32 / 441.0 } else { 1.0 }
+                }
             }
             _ => {
                 if self.smooth_release {
@@ -415,7 +477,8 @@ impl Voice {
         let mut out = s * self.vol * env;
         if self.am_rate > 0.0 && self.am_depth > 0.0 {
             let t_s = self.age as f32 / SR;
-            out *= (1.0 - self.am_depth) + self.am_depth * (TAU * self.am_rate * t_s).sin();
+            let am = 0.5 + 0.5 * (TAU * self.am_rate * t_s).sin();
+            out *= (1.0 - self.am_depth) + self.am_depth * am;
         }
         self.age += 1;
         Some(out)

@@ -268,6 +268,17 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
 
     let cw = c.w as i32;
     let cx = cw as f32 * 0.5;
+    let upg = gs.upgrade_fx;
+    let upg_env = upg.map(|fx| {
+        let fade_in = clamp(fx.t / 0.12, 0.0, 1.0);
+        let fade_out = clamp((fx.dur - fx.t) / 0.30, 0.0, 1.0);
+        fade_in * fade_out
+    }).unwrap_or(0.0);
+    // Soft dark spotlight veil behind vitals during Heart/Star Container celebration
+    if upg_env > 0.01 {
+        c.fill_rect(0, 0, cw, UH as i32, rgba(8, 18, 14, (150.0 * upg_env) as u8));
+    }
+
     // Soft edge scrims
     c.fill_gradient_v(0, 0, cw, 92, rgba(10, 22, 17, 108), rgba(10, 22, 17, 0));
     c.fill_gradient_v(0, 460, cw, 80, rgba(10, 22, 17, 0), rgba(10, 22, 17, 92));
@@ -287,7 +298,36 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
     for i in 0..hearts {
         let fill_amt = clamp((gs.player.hp - i as f32 * per) / per, 0.0, 1.0);
         let hp_pulse = if fill_amt > 0.0 { pulse } else { 0.0 };
-        draw_heart_px(c, 20 + i * 42, vy, fill_amt, hp_pulse);
+        let hx = 20 + i * 42;
+        if let Some(fx) = upg {
+            if fx.kind == crate::world::UpgradeKind::Heart && i == fx.slot_idx {
+                let hcx = hx as f32 + 19.5;
+                let hcy = vy as f32 + 18.0;
+                let ring_t = clamp(fx.t / 0.85, 0.0, 1.0);
+                let pop = 0.5 + 0.5 * (fx.t * 14.0).sin();
+                let glow_r = 24.0 + 10.0 * pop;
+                c.stroke_ellipse(hcx, hcy, glow_r, glow_r, 5.0, rgba(255, 110, 130, 255), upg_env * 0.55);
+                c.stroke_ellipse(
+                    hcx,
+                    hcy,
+                    18.0 + ring_t * 36.0,
+                    18.0 + ring_t * 36.0,
+                    3.0,
+                    rgba(255, 224, 120, 255),
+                    (1.0 - ring_t) * 0.9,
+                );
+                for k in 0..4 {
+                    let ang = fx.t * 5.2 + k as f32 * (TAU * 0.25);
+                    let ox = (hcx + ang.cos() * 24.0).round() as i32;
+                    let oy = (hcy + ang.sin() * 24.0).round() as i32;
+                    c.fill_rect(ox - 2, oy - 2, 5, 5, rgba(255, 244, 170, (240.0 * upg_env) as u8));
+                }
+                let lift = (-(fx.t * 9.0).sin().abs() * 5.0 * clamp(1.0 - fx.t / fx.dur, 0.0, 1.0)).round() as i32;
+                draw_heart_px(c, hx, vy + lift, fill_amt, (0.45 + 0.55 * pop) * upg_env);
+                continue;
+            }
+        }
+        draw_heart_px(c, hx, vy, fill_amt, hp_pulse);
     }
 
     // Row 2: Eggs + Key
@@ -370,6 +410,40 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         };
         for i in 0..gs.player.max_roars {
             let sx = sx0 + i * 30;
+            if let Some(fx) = upg {
+                if fx.kind == crate::world::UpgradeKind::Star && i == fx.slot_idx {
+                    let scx = sx as f32 + 14.0;
+                    let scy = sy0 as f32 + 14.0;
+                    let ring_t = clamp(fx.t / 0.85, 0.0, 1.0);
+                    let pop = 0.5 + 0.5 * (fx.t * 14.0).sin();
+                    let u_pop = clamp(fx.t / 0.24, 0.0, 1.0);
+                    let scale = if u_pop < 1.0 {
+                        1.48 - 0.48 * (1.0 - (1.0 - u_pop).powi(3))
+                    } else {
+                        1.0 + 0.12 * pop * upg_env
+                    };
+                    let sz = (28.0 * scale).round() as i32;
+                    let off = (sz - 28) / 2;
+                    c.stroke_ellipse(scx, scy, 20.0 + 8.0 * pop, 20.0 + 8.0 * pop, 5.0, rgba(255, 224, 96, 255), upg_env * 0.65);
+                    c.stroke_ellipse(
+                        scx,
+                        scy,
+                        16.0 + ring_t * 36.0,
+                        16.0 + ring_t * 36.0,
+                        3.0,
+                        rgba(255, 250, 190, 255),
+                        (1.0 - ring_t) * 0.9,
+                    );
+                    for k in 0..4 {
+                        let ang = fx.t * 5.6 + k as f32 * (TAU * 0.25);
+                        let ox = (scx + ang.cos() * 23.0).round() as i32;
+                        let oy = (scy + ang.sin() * 23.0).round() as i32;
+                        c.fill_rect(ox - 2, oy - 2, 5, 5, rgba(255, 244, 170, (240.0 * upg_env) as u8));
+                    }
+                    c.blit_icon(star, sx - off, sy0 - off, sz as usize, sz as usize, 1.0);
+                    continue;
+                }
+            }
             if i < gs.player.roars {
                 c.blit_icon(star, sx, sy0, 28, 28, 1.0);
             } else if i == gs.player.roars && gs.player.roar_meter > 0.01 {
@@ -626,5 +700,63 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         let a = ((gs.player.inv_t - 0.45) * 0.22 * 255.0).clamp(0.0, 255.0) as u8;
         c.fill_rect(0, 0, cw, UH as i32, rgba(255, 255, 255, a));
     }
-    let _ = TAU;
+
+    // Celebratory upgrade callout banner during Heart/Star Container freeze
+    if let Some(fx) = upg {
+        let (title, sub, hi, mid, lo) = match fx.kind {
+            crate::world::UpgradeKind::Heart => (
+                "+1 MAX HEART!",
+                "Vitality expanded!",
+                rgba(0xff, 0xd8, 0xdc, 255),
+                rgba(0xff, 0x62, 0x73, 255),
+                rgba(0xc8, 0x28, 0x3e, 255),
+            ),
+            crate::world::UpgradeKind::Star => (
+                "+1 MAX ROAR!",
+                "Roar capacity expanded!",
+                rgba(0xff, 0xf6, 0xbf, 255),
+                rgba(0xff, 0xd2, 0x3f, 255),
+                rgba(0xe0, 0x90, 0x16, 255),
+            ),
+        };
+        let pw = 340i32;
+        let ph = 78i32;
+        let px = cx as i32 - pw / 2;
+        let py = 216i32;
+        c.fill_pixel_panel(
+            px,
+            py,
+            pw,
+            ph,
+            rgba(12, 26, 20, (235.0 * upg_env) as u8),
+            rgba(255, 210, 63, (230.0 * upg_env) as u8),
+            rgba(8, 18, 13, (245.0 * upg_env) as u8),
+            rgba(32, 20, 15, (255.0 * upg_env) as u8),
+        );
+        c.draw_text_arcade(
+            fonts,
+            title,
+            cx,
+            (py + 30) as f32,
+            26,
+            hi,
+            mid,
+            lo,
+            INK,
+            TextAlign::Center,
+            upg_env,
+        );
+        c.draw_text_outlined(
+            fonts,
+            sub,
+            cx,
+            (py + 58) as f32,
+            15,
+            rgba(0xf7, 0xf0, 0xdd, 255),
+            INK,
+            1,
+            TextAlign::Center,
+            upg_env,
+        );
+    }
 }

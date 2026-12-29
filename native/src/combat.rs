@@ -41,7 +41,7 @@ pub fn charge_roar(gs: &mut GameState, amt: f32) {
         gs.player.roar_meter = 0.0;
     }
     if gained {
-        gs.push_sfx(SfxKind::Big);
+        gs.push_sfx(SfxKind::RoarReady);
         gs.say("Roar recharged!", false);
     }
 }
@@ -95,7 +95,7 @@ pub fn check_goal(gs: &mut GameState) {
         }
     };
     if reveal {
-        gs.push_sfx(SfxKind::Big);
+        gs.push_sfx(SfxKind::ExitOpen);
         gs.say("The exit footprint has appeared — check the map!", true);
     }
 }
@@ -510,7 +510,11 @@ pub fn tick_triggers(gs: &mut GameState, dt: f32) {
         for idx in spawned_dino_idxs {
             crate::ai::wake(gs, idx);
         }
-        gs.push_sfx(if is_dino.is_some() { SfxKind::Growl(0) } else { SfxKind::Big });
+        gs.push_sfx(if let Some((dt, _)) = is_dino {
+            SfxKind::Growl(dt.def().voice)
+        } else {
+            SfxKind::Big
+        });
         if !def.msg.is_empty() {
             gs.say(def.msg.clone(), true);
         }
@@ -671,6 +675,7 @@ pub fn do_roar(gs: &mut GameState) {
         if let Some(ref mut w) = gs.world {
             w.roar_stuns += frozen as u32;
         }
+        gs.push_sfx(SfxKind::Dizzy);
         gs.say(
             format!(
                 "ROAAAR! {} dino{} frozen stiff",
@@ -733,7 +738,7 @@ pub fn pickup(gs: &mut GameState, idx: usize) {
             gs.push_sfx(SfxKind::Pick);
             if all_eggs {
                 gs.say("Every egg on this floor. Nice.", true);
-                gs.push_sfx(SfxKind::Big);
+                gs.push_sfx(SfxKind::ExitOpen);
             }
             check_goal(gs);
         }
@@ -753,7 +758,7 @@ pub fn pickup(gs: &mut GameState, idx: usize) {
         }
         ItemType::Key => {
             gs.player.keys = 1;
-            gs.push_sfx(SfxKind::Big);
+            gs.push_sfx(SfxKind::BoneKey);
             gs.say("Bone key! Big doors, open up.", true);
         }
         ItemType::Star => {
@@ -762,7 +767,7 @@ pub fn pickup(gs: &mut GameState, idx: usize) {
                 if gs.player.roars >= gs.player.max_roars {
                     gs.player.roar_meter = 0.0;
                 }
-                gs.push_sfx(SfxKind::Big);
+                gs.push_sfx(SfxKind::StarRefill);
                 gs.say("Roar refilled!", false);
             } else {
                 gs.total_score += egg_pts;
@@ -777,19 +782,26 @@ pub fn pickup(gs: &mut GameState, idx: usize) {
                 if gs.player.roars >= gs.player.max_roars {
                     gs.player.roar_meter = 0.0;
                 }
-                gs.push_sfx(SfxKind::Big);
+                gs.upgrade_fx = Some(crate::world::UpgradeFx {
+                    kind: crate::world::UpgradeKind::Star,
+                    slot_idx: gs.player.max_roars - 1,
+                    t: 0.0,
+                    dur: 1.35,
+                });
+                gs.push_sfx(SfxKind::StarContainer);
+                gs.push_rumble(0.35, 0.55, 280);
                 gs.say("Star Container! +1 max Roar!", true);
             } else if gs.player.roars < gs.player.max_roars {
                 gs.player.roars += 1;
                 if gs.player.roars >= gs.player.max_roars {
                     gs.player.roar_meter = 0.0;
                 }
-                gs.push_sfx(SfxKind::Big);
+                gs.push_sfx(SfxKind::StarRefill);
                 gs.say("Roar charged up!", false);
             } else {
                 let bonus = gs.scale_pts(150);
                 gs.total_score += bonus;
-                gs.push_sfx(SfxKind::Big);
+                gs.push_sfx(SfxKind::StarRefill);
                 gs.say(format!("Roars maxed! +{bonus}"), false);
             }
         }
@@ -798,14 +810,22 @@ pub fn pickup(gs: &mut GameState, idx: usize) {
                 gs.player.max_hp = (gs.player.max_hp + 20.0).min(100.0);
                 gs.player.hp = (gs.player.hp + 20.0).min(gs.player.max_hp);
                 gs.heal_fx = 1.0;
-                gs.push_sfx(SfxKind::Big);
+                let slot_idx = ((gs.player.max_hp / 20.0).round() as i32 - 1).max(0);
+                gs.upgrade_fx = Some(crate::world::UpgradeFx {
+                    kind: crate::world::UpgradeKind::Heart,
+                    slot_idx,
+                    t: 0.0,
+                    dur: 1.35,
+                });
+                gs.push_sfx(SfxKind::HeartContainer);
+                gs.push_rumble(0.35, 0.55, 280);
                 gs.say("Heart Container! +1 max heart!", true);
             } else {
                 let bonus = gs.scale_pts(150);
                 gs.player.hp = gs.player.max_hp;
                 gs.heal_fx = 1.0;
                 gs.total_score += bonus;
-                gs.push_sfx(SfxKind::Big);
+                gs.push_sfx(SfxKind::StarRefill);
                 gs.say(format!("Hearts maxed! +{bonus}"), false);
             }
         }

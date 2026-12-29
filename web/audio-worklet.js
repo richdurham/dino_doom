@@ -14,6 +14,8 @@ class RexAudioProcessor extends AudioWorkletProcessor {
     this.frac = 0;
     this.step = this.srcRate / sampleRate;
     this.notifyCount = 0;
+    this.lastL = 0;
+    this.lastR = 0;
 
     this.port.onmessage = (ev) => {
       const data = ev.data;
@@ -43,13 +45,17 @@ class RexAudioProcessor extends AudioWorkletProcessor {
     if (this.step === 1) {
       for (let i = 0; i < n; i++) {
         if (this.buffered > 0) {
-          outL[i] = this.left[this.readIdx];
-          outR[i] = this.right[this.readIdx];
+          this.lastL = this.left[this.readIdx];
+          this.lastR = this.right[this.readIdx];
+          outL[i] = this.lastL;
+          outR[i] = this.lastR;
           this.readIdx = (this.readIdx + 1) & this.mask;
           this.buffered--;
         } else {
-          outL[i] = 0;
-          outR[i] = 0;
+          this.lastL *= 0.985;
+          this.lastR *= 0.985;
+          outL[i] = this.lastL;
+          outR[i] = this.lastR;
         }
       }
     } else {
@@ -58,8 +64,10 @@ class RexAudioProcessor extends AudioWorkletProcessor {
           const i0 = this.readIdx;
           const i1 = (i0 + 1) & this.mask;
           const f = this.frac;
-          outL[i] = this.left[i0] + (this.left[i1] - this.left[i0]) * f;
-          outR[i] = this.right[i0] + (this.right[i1] - this.right[i0]) * f;
+          this.lastL = this.left[i0] + (this.left[i1] - this.left[i0]) * f;
+          this.lastR = this.right[i0] + (this.right[i1] - this.right[i0]) * f;
+          outL[i] = this.lastL;
+          outR[i] = this.lastR;
           this.frac += this.step;
           while (this.frac >= 1 && this.buffered > 0) {
             this.frac -= 1;
@@ -67,20 +75,24 @@ class RexAudioProcessor extends AudioWorkletProcessor {
             this.buffered--;
           }
         } else if (this.buffered === 1) {
-          outL[i] = this.left[this.readIdx];
-          outR[i] = this.right[this.readIdx];
+          this.lastL = this.left[this.readIdx];
+          this.lastR = this.right[this.readIdx];
+          outL[i] = this.lastL;
+          outR[i] = this.lastR;
           this.readIdx = (this.readIdx + 1) & this.mask;
           this.buffered--;
           this.frac = 0;
         } else {
-          outL[i] = 0;
-          outR[i] = 0;
+          this.lastL *= 0.985;
+          this.lastR *= 0.985;
+          outL[i] = this.lastL;
+          outR[i] = this.lastR;
         }
       }
     }
 
     this.notifyCount++;
-    if (this.buffered < 3072 || this.notifyCount >= 4) {
+    if (this.buffered < 1536 || this.notifyCount >= 3) {
       this.notifyCount = 0;
       this.port.postMessage({ buffered: this.buffered });
     }

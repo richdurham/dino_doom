@@ -127,7 +127,9 @@ pub fn amb_start(w: &World) -> Vec<AmbSource> {
         let mut pts = Vec::new();
         for y in 0..w.height {
             for x in 0..w.width {
-                if w.tiles[y * w.width + x] != target_tile {
+                let tile = w.tiles[y * w.width + x];
+                let hit = tile == target_tile || (kind == AmbKind::Leaves && tile == 12);
+                if !hit {
                     continue;
                 }
                 let ix = x as isize;
@@ -237,8 +239,8 @@ impl AmbBed {
                 b2.set(FilterType::Bandpass, 2600.0, 0.6);
             }
             AmbKind::Iron => {
-                b1.set(FilterType::Bandpass, 900.0, 2.0);
-                b2.set(FilterType::Lowpass, 8000.0, 0.7);
+                b1.set(FilterType::Lowpass, 175.0, 0.9);
+                b2.set(FilterType::Bandpass, 520.0, 1.6);
             }
             AmbKind::Mud => {
                 b1.set(FilterType::Lowpass, 380.0, 1.0);
@@ -301,10 +303,11 @@ impl AmbBed {
                 self.b1.tick(n) * swell + self.b2.tick(n) * 0.1
             }
             AmbKind::Iron => {
-                let swell = 0.7 + 0.3 * (std::f32::consts::TAU * 0.4 * t).sin();
-                let saw1 = 2.0 * (55.0 * t).fract() - 1.0;
-                let saw2 = 2.0 * (110.6 * t).fract() - 1.0;
-                saw1 * 0.25 * swell + saw2 * 0.12 + self.b1.tick(n) * 0.15
+                // Warm muffled furnace rumble + slow piston pulse (replaces raw electric sawtooth buzz)
+                let swell = 0.62 + 0.38 * (std::f32::consts::TAU * 0.32 * t).sin();
+                let drone = (std::f32::consts::TAU * 55.0 * t).sin() * 0.14
+                    + (std::f32::consts::TAU * 82.41 * t).sin() * 0.06;
+                (self.b1.tick(n) * 0.65 + drone) * swell + self.b2.tick(n) * 0.14
             }
             AmbKind::Mud => {
                 let swell = 0.4 + 0.6 * (std::f32::consts::TAU * 0.25 * t).sin();
@@ -315,10 +318,9 @@ impl AmbBed {
                 self.b1.tick(n) * swell
             }
             AmbKind::Gold => {
-                let s1 = (std::f32::consts::TAU * 1174.7 * t).sin() * (0.2 + 0.8 * (std::f32::consts::TAU * 0.13 * t).sin());
-                let s2 = (std::f32::consts::TAU * 1760.0 * t).sin() * (0.2 + 0.8 * (std::f32::consts::TAU * 0.20 * t).sin());
-                let s3 = (std::f32::consts::TAU * 2349.3 * t).sin() * (0.2 + 0.8 * (std::f32::consts::TAU * 0.27 * t).sin());
-                (s1 + s2 + s3) * 0.05
+                // Gentle faint crystal air shimmer (intermittent chimes live in pops — no continuous ringing!)
+                let swell = 0.25 + 0.75 * (std::f32::consts::TAU * 0.09 * t).sin();
+                self.b1.tick(n) * 0.08 * swell
             }
             AmbKind::Water => {
                 let sw1 = 0.3 + 0.7 * (std::f32::consts::TAU * 0.21 * t).sin();
@@ -347,7 +349,7 @@ pub fn trigger_amb_pops(
         AmbKind::Iron => &[(0.3, 3), (0.12, 2), (0.08, 4)],
         AmbKind::Mud => &[(0.7, 5), (0.15, 6)],
         AmbKind::Leaves => &[(0.35, 7), (0.25, 8)],
-        AmbKind::Gold => &[(0.1, 9)],
+        AmbKind::Gold => &[(0.28, 9)],
         AmbKind::Water => &[(0.5, 10)],
     };
     for &(rate, id) in pops {
@@ -368,10 +370,11 @@ pub fn trigger_amb_pops(
                 }
                 2 => spawn(VoiceParams { src: VoiceSource::Noise, cut0: 5200.0, cut1: 2600.0, ft: FilterType::Highpass, dur: 0.8, att: 0.04, hold: 0.25, vol: 0.05 * gain, pan, bus: BusTarget::Amb, noise_offset: rng.next_f32(), ..Default::default() }),
                 3 => {
-                    spawn(VoiceParams { src: VoiceSource::Noise, cut0: 700.0, q: 4.0, ft: FilterType::Bandpass, dur: 0.08, vol: 0.14 * gain, pan, bus: BusTarget::Amb, noise_offset: rng.next_f32(), ..Default::default() });
-                    spawn(VoiceParams { src: VoiceSource::Osc(Wave::Square), f0: 140.0, f1: 90.0, gl_dur: 0.06, dur: 0.07, vol: 0.07 * gain, cut0: 900.0, pan, bus: BusTarget::Amb, ..Default::default() });
+                    // Distant muffled forge hammer clang (warm ring instead of square pop)
+                    spawn(VoiceParams { src: VoiceSource::Noise, cut0: 950.0, cut1: 420.0, q: 2.8, ft: FilterType::Bandpass, dur: 0.09, vol: 0.14 * gain, pan, bus: BusTarget::Amb, noise_offset: rng.next_f32(), ..Default::default() });
+                    spawn(VoiceParams { src: VoiceSource::Osc(Wave::Triangle), f0: 210.0, f1: 145.0, gl_dur: 0.08, dur: 0.18, vol: 0.09 * gain, cut0: 760.0, pan, bus: BusTarget::Amb, smooth_release: true, ..Default::default() });
                 }
-                4 => spawn(VoiceParams { src: VoiceSource::Osc(Wave::Sine), f0: 1250.0, dur: 0.4, vol: 0.065 * gain, pan, bus: BusTarget::Amb, ..Default::default() }),
+                4 => spawn(VoiceParams { src: VoiceSource::Osc(Wave::Triangle), f0: 660.0, dur: 0.55, att: 0.015, vol: 0.045 * gain, cut0: 1400.0, pan, bus: BusTarget::Amb, smooth_release: true, ..Default::default() }),
                 5 => {
                     spawn(VoiceParams { src: VoiceSource::Osc(Wave::Sine), f0: 55.0, f1: 150.0, gl_dur: 0.18, dur: 0.24, vol: 0.14 * gain, cut0: 600.0, pan, bus: BusTarget::Amb, ..Default::default() });
                 }
@@ -383,11 +386,18 @@ pub fn trigger_amb_pops(
                 }
                 7 => spawn(VoiceParams { src: VoiceSource::Noise, cut0: rng.range(2600.0, 4200.0), q: 0.7, ft: FilterType::Bandpass, dur: 0.7, att: 0.08, hold: 0.12, vol: 0.07 * gain, pan, bus: BusTarget::Amb, noise_offset: rng.next_f32(), ..Default::default() }),
                 8 => {
-                    for i in 0..3 {
-                        spawn(VoiceParams { src: VoiceSource::Osc(Wave::Sine), f0: 4600.0, dur: 0.03, delay: i as f32 * 0.05, vol: 0.016 * gain, pan, bus: BusTarget::Amb, ..Default::default() });
-                    }
+                    // Natural pitch-swept woodland bird call (replaces 4600 Hz watch beep!)
+                    let base = rng.range(1650.0, 2450.0);
+                    let d0 = rng.range(0.0, 0.12);
+                    spawn(VoiceParams { src: VoiceSource::Osc(Wave::Sine), f0: base, f1: base * 1.32, gl_dur: 0.08, dur: 0.11, att: 0.012, delay: d0, vol: 0.036 * gain, pan, wet: 0.25, bus: BusTarget::Amb, smooth_release: true, ..Default::default() });
+                    spawn(VoiceParams { src: VoiceSource::Osc(Wave::Sine), f0: base * 1.24, f1: base * 0.92, gl_dur: 0.10, dur: 0.14, att: 0.012, delay: d0 + 0.14, vol: 0.032 * gain, pan, wet: 0.25, bus: BusTarget::Amb, smooth_release: true, ..Default::default() });
                 }
-                9 => spawn(VoiceParams { src: VoiceSource::Osc(Wave::Sine), f0: 2349.3 * 0.56, dur: 2.5, vol: 0.03 * gain, pan, bus: BusTarget::Amb, ..Default::default() }),
+                9 => {
+                    // Soft shimmering temple crystal chime (pentatonic, gentle fade)
+                    const GOLD_NOTES: [f32; 5] = [587.33, 659.25, 880.0, 1174.66, 1318.5];
+                    let f = GOLD_NOTES[rng.index(GOLD_NOTES.len())];
+                    spawn(VoiceParams { src: VoiceSource::Osc(Wave::Sine), f0: f, dur: 2.2, att: 0.03, hold: 0.15, vol: 0.038 * gain, pan, wet: 0.45, bus: BusTarget::Amb, smooth_release: true, ..Default::default() });
+                }
                 10 => {
                     let f = rng.range(900.0, 1500.0);
                     spawn(VoiceParams { src: VoiceSource::Osc(Wave::Sine), f0: f, f1: f * 2.2, gl_dur: 0.04, dur: 0.1, vol: 0.05 * gain, pan, bus: BusTarget::Amb, ..Default::default() });

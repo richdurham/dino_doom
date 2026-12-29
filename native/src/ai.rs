@@ -321,7 +321,7 @@ fn update_mosa(gs: &mut GameState, idx: usize, dt: f32, dist: f32, to_you: f32, 
         };
         if started_pass {
             gs.emit_dino_sfx(idx, SfxKind::Surge);
-            gs.emit_dino_sfx(idx, SfxKind::Bite);
+            gs.emit_dino_sfx(idx, SfxKind::DinoSnap);
         }
         return;
     }
@@ -603,7 +603,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
         };
         if start_rear {
             gs.world.as_mut().unwrap().things[idx].rearing = 0.5;
-            gs.emit_dino_sfx(idx, SfxKind::Growl(0));
+            gs.emit_dino_sfx(idx, SfxKind::Growl(d.voice));
         }
         if gs.world.as_ref().unwrap().things[idx].rearing > 0.0 {
             telegraph(gs, idx, 0.2);
@@ -683,7 +683,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
             (raged, just)
         };
         if just_raged {
-            gs.emit_dino_sfx(idx, SfxKind::SpinoRoar);
+            gs.emit_dino_sfx(idx, SfxKind::KingRoar);
             gs.shake = gs.shake.max(10.0);
             gs.say("The Bone King is enraged!", true);
         }
@@ -718,7 +718,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     (kx, ky, hit, (pdx / denom, pdy / denom))
                 };
                 gs.shake = gs.shake.max(12.0);
-                gs.emit_dino_sfx(idx, SfxKind::Cannon);
+                gs.emit_dino_sfx(idx, SfxKind::KingStomp);
                 burst(gs, "spark", kx, ky, 0.2, 18, 0.16, 0.42, 3.8, 1.4, 3.2);
                 if hit {
                     crate::combat::hurt_player(gs, if raged { 18.0 } else { 15.0 });
@@ -835,13 +835,13 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
         };
         if start_stomp {
             gs.world.as_mut().unwrap().things[idx].stomp_t = if raged { 0.58 } else { 0.68 };
-            gs.emit_dino_sfx(idx, SfxKind::Growl(3));
+            gs.emit_dino_sfx(idx, SfxKind::Growl(d.voice));
             gs.tip("kingStomp", "Royal Stomp incoming — back off or claw it!");
             return;
         }
         if start_charge {
             gs.world.as_mut().unwrap().things[idx].rearing = if raged { 0.55 } else { 0.65 };
-            gs.emit_dino_sfx(idx, SfxKind::Growl(3));
+            gs.emit_dino_sfx(idx, SfxKind::Growl(d.voice));
             gs.tip("kingCharge", "The Bone King lowers his crown — sidestep!");
             return;
         }
@@ -1038,7 +1038,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                 }
             };
             if launched {
-                gs.emit_dino_sfx(idx, SfxKind::Bite);
+                gs.emit_dino_sfx(idx, SfxKind::DinoSnap);
             }
             return;
         }
@@ -2014,6 +2014,16 @@ impl GameState {
         if self.mode != GameMode::Play {
             return;
         }
+        // Freeze world simulation during Heart/Star Container celebration while HUD highlights the new slot.
+        if let Some(ref mut fx) = self.upgrade_fx {
+            fx.t += dt;
+            self.input.look_dx = 0.0;
+            self.input.look_dy = 0.0;
+            if fx.t >= fx.dur {
+                self.upgrade_fx = None;
+            }
+            return;
+        }
         if self.impact_fx > 0.0 {
             self.impact_fx = (self.impact_fx - dt * 5.0).max(0.0);
         }
@@ -2160,6 +2170,7 @@ impl GameState {
                 .as_ref()
                 .and_then(|w| w.lava_touch_normal(self.player.x, self.player.y, 0.285));
             if let Some((nx, ny)) = lava_norm {
+                self.push_sfx(SfxKind::LavaBurn);
                 crate::combat::hurt_player(self, 10.0);
                 // Very light repel (~2.0 / 14.0 ≈ 0.14 tiles total) — clears the 0.285 touch skin
                 // without bouncing the player across a 1-tile lava corridor.
@@ -2247,9 +2258,26 @@ impl GameState {
         let stroke = (self.player.bob_phase / PI).floor() as i32;
         if stroke != self.player.stroke {
             self.player.stroke = stroke;
+            let side = if stroke.rem_euclid(2) != 0 { 1 } else { -1 };
             if deep && self.player.moving > 0.1 && self.player.swim > 0.5 {
-                let side = if stroke.rem_euclid(2) != 0 { 1 } else { -1 };
                 self.push_sfx(SfxKind::Swish(side));
+            } else if !deep && self.player.moving > 0.15 {
+                let surface = if let Some(ref w) = self.world {
+                    if w.mixed_floor && w.depth_at(self.player.x, self.player.y) == crate::constants::SHALLOW {
+                        1
+                    } else {
+                        match w.floor_by_depth_keys[0].as_str() {
+                            "water" => 1,
+                            "ash" => 2,
+                            "tile" => 3,
+                            "plate" => 4,
+                            _ => 0,
+                        }
+                    }
+                } else {
+                    0
+                };
+                self.push_sfx(SfxKind::Step(surface, side));
             }
         }
 
@@ -2302,6 +2330,8 @@ impl GameState {
         // Doors: open only on bump or attack strike, and auto-close after Rex & dinos clear them.
         let mut door_msgs = Vec::new();
         let mut door_sfx = false;
+        let mut door_close_sfx = false;
+        let mut door_locked_sfx = false;
         let move_mag = mx.hypot(my);
         let (mdx, mdy) = if move_mag > 1e-4 {
             (mx / move_mag, my / move_mag)
@@ -2341,6 +2371,7 @@ impl GameState {
                     if d.locked && !has_keys {
                         if !d.nagged {
                             d.nagged = true;
+                            door_locked_sfx = true;
                             let hint = if boss_key {
                                 "The boss has the bone key."
                             } else {
@@ -2389,6 +2420,9 @@ impl GameState {
                     } else if d.close_t > 0.0 {
                         d.close_t -= dt;
                     } else {
+                        if d.open >= 1.0 {
+                            door_close_sfx = true;
+                        }
                         d.open = (d.open - dt * 1.6).max(0.0);
                         if d.open == 0.0 {
                             d.nagged = false;
@@ -2399,6 +2433,12 @@ impl GameState {
         }
         if door_sfx {
             self.push_sfx(SfxKind::Door);
+        }
+        if door_close_sfx {
+            self.push_sfx(SfxKind::DoorClose);
+        }
+        if door_locked_sfx {
+            self.push_sfx(SfxKind::DoorLocked);
         }
         for msg in door_msgs {
             self.say(msg, false);

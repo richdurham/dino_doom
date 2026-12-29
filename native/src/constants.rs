@@ -237,7 +237,7 @@ pub const DINO_CARNO: DinoDef = DinoDef {
     name: "Carnotaurus",
     wind: 0.42,
     rest: 0.6,
-    voice: 0,
+    voice: 3,
     swims: false,
     dot_color: hex_color(0xff5040),
 };
@@ -256,7 +256,7 @@ pub const DINO_BOREAL: DinoDef = DinoDef {
     name: "Borealosuchus",
     wind: 0.35,
     rest: 0.8,
-    voice: 1,
+    voice: 4,
     swims: false,
     dot_color: hex_color(0x8fbf6a),
 };
@@ -275,7 +275,7 @@ pub const DINO_MOSA: DinoDef = DinoDef {
     name: "Mosasaurus",
     wind: 0.4,
     rest: 0.6,
-    voice: 1,
+    voice: 5,
     swims: true,
     dot_color: hex_color(0xd6ecff),
 };
@@ -294,7 +294,7 @@ pub const DINO_KING: DinoDef = DinoDef {
     name: "The Bone King",
     wind: 0.55,
     rest: 0.75,
-    voice: 3,
+    voice: 6,
     swims: false,
     dot_color: hex_color(0xff5040),
 };
@@ -313,7 +313,7 @@ pub const DINO_SPINO: DinoDef = DinoDef {
     name: "The Robo-Spinosaurus",
     wind: 0.6,
     rest: 0.8,
-    voice: 3,
+    voice: 7,
     swims: false,
     dot_color: hex_color(0xff8a1f),
 };

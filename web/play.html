@@ -596,7 +596,7 @@ body.touch.playing #topTouch { display: flex; }
   function pumpAudioChunks(targetFrames) {
     if (!wasm || !workletReady || !audioNode || !audioCtx || audioCtx.state !== 'running') return;
     while (workletBuffered < targetFrames) {
-      const chunkFrames = 1024;
+      const chunkFrames = 512;
       const samples = wasm.rex_render_audio(chunkFrames);
       if (samples === 0) break;
       const ptr = wasm.rex_audio_ptr();
@@ -620,7 +620,7 @@ body.touch.playing #topTouch { display: flex; }
       if (audioCtx.state === 'suspended' && !document.hidden) {
         audioCtx.resume().catch(() => {});
       } else if (audioCtx.state === 'running') {
-        pumpAudioChunks(4096);
+        pumpAudioChunks(2048);
         notifyAudioRunning();
       }
       return;
@@ -641,7 +641,7 @@ body.touch.playing #topTouch { display: flex; }
     }
     audioCtx.addEventListener('statechange', () => {
       if (audioCtx && audioCtx.state === 'running') {
-        pumpAudioChunks(4096);
+        pumpAudioChunks(2048);
         notifyAudioRunning();
       }
     });
@@ -661,14 +661,14 @@ body.touch.playing #topTouch { display: flex; }
         node.port.onmessage = (ev) => {
           if (ev.data && typeof ev.data.buffered === 'number') {
             workletBuffered = ev.data.buffered;
-            pumpAudioChunks(4096);
+            pumpAudioChunks(2048);
           }
         };
         node.connect(audioCtx.destination);
         audioNode = node;
         workletReady = true;
         workletBuffered = 0;
-        pumpAudioChunks(4096);
+        pumpAudioChunks(2048);
       }).catch(() => {
         setupScriptProcessorFallback();
       });
@@ -690,17 +690,39 @@ body.touch.playing #topTouch { display: flex; }
         return;
       }
       const frames = outL.length;
-      const samples = wasm.rex_render_audio(frames);
-      if (samples < frames * 2) {
-        outL.fill(0);
-        outR.fill(0);
-        return;
-      }
-      const ptr = wasm.rex_audio_ptr();
-      const src = new Float32Array(wasm.memory.buffer, ptr, frames * 2);
-      for (let i = 0; i < frames; i++) {
-        outL[i] = src[i * 2];
-        outR[i] = src[i * 2 + 1];
+      const step = 44100 / audioCtx.sampleRate;
+      if (Math.abs(step - 1) < 1e-4) {
+        const samples = wasm.rex_render_audio(frames);
+        if (samples < frames * 2) {
+          outL.fill(0);
+          outR.fill(0);
+          return;
+        }
+        const ptr = wasm.rex_audio_ptr();
+        const src = new Float32Array(wasm.memory.buffer, ptr, frames * 2);
+        for (let i = 0; i < frames; i++) {
+          outL[i] = src[i * 2];
+          outR[i] = src[i * 2 + 1];
+        }
+      } else {
+        const srcFrames = Math.ceil(frames * step) + 2;
+        const samples = wasm.rex_render_audio(srcFrames);
+        if (samples < srcFrames * 2) {
+          outL.fill(0);
+          outR.fill(0);
+          return;
+        }
+        const ptr = wasm.rex_audio_ptr();
+        const src = new Float32Array(wasm.memory.buffer, ptr, srcFrames * 2);
+        for (let i = 0; i < frames; i++) {
+          const pos = i * step;
+          const idx = Math.floor(pos);
+          const f = pos - idx;
+          const i0 = idx * 2;
+          const i1 = Math.min(srcFrames - 1, idx + 1) * 2;
+          outL[i] = src[i0] + (src[i1] - src[i0]) * f;
+          outR[i] = src[i0 + 1] + (src[i1 + 1] - src[i0 + 1]) * f;
+        }
       }
     };
     node.connect(audioCtx.destination);

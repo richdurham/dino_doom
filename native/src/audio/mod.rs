@@ -33,6 +33,9 @@ pub struct AudioEngine {
     pub target_amb_bus_gain: f32,
     pub amb_on: bool,
     pub amb_clock: f32,
+    pub duck_gain: f32,
+    pub duck_target: f32,
+    pub duck_timer: f32,
     pub ed_listen: Option<&'static str>,
     pub ed_listen_at: f64,
 
@@ -45,11 +48,16 @@ pub struct AudioEngine {
     roar_samples: Vec<f32>,
     roar_sr: f32,
     reverb: Reverb,
+    rev_hp_l: f32,
+    rev_hp_r: f32,
+    rev_hp_in_l: f32,
+    rev_hp_in_r: f32,
     echo_lines: [EchoLine; 2],
     drive_lp_l: Biquad,
     drive_lp_r: Biquad,
     rng: Rng,
-    last_world_id: Option<usize>,
+    last_world_id: Option<u64>,
+    last_dino_kind_at: [f64; 16],
 }
 
 impl AudioEngine {
@@ -75,6 +83,9 @@ impl AudioEngine {
             target_amb_bus_gain: 0.0,
             amb_on: false,
             amb_clock: 0.0,
+            duck_gain: 1.0,
+            duck_target: 1.0,
+            duck_timer: 0.0,
             ed_listen: None,
             ed_listen_at: 0.0,
             music: MusicSequencer::new(),
@@ -86,11 +97,16 @@ impl AudioEngine {
             roar_samples,
             roar_sr: roar_sr as f32,
             reverb: Reverb::new(),
+            rev_hp_l: 0.0,
+            rev_hp_r: 0.0,
+            rev_hp_in_l: 0.0,
+            rev_hp_in_r: 0.0,
             echo_lines: [EchoLine::new(), EchoLine::new()],
             drive_lp_l,
             drive_lp_r,
             rng: Rng::new(0xA0D1_0123),
             last_world_id: None,
+            last_dino_kind_at: [-10.0; 16],
         }
     }
 
@@ -134,9 +150,28 @@ impl AudioEngine {
         }
     }
 
+    pub fn trigger_duck(&mut self, level: f32, hold_secs: f32) {
+        let lvl = level.clamp(0.25, 1.0);
+        if lvl < self.duck_target || self.duck_timer <= 0.0 {
+            self.duck_target = lvl;
+            self.duck_timer = self.duck_timer.max(hold_secs);
+        } else {
+            self.duck_timer = self.duck_timer.max(hold_secs);
+        }
+    }
+
+    pub fn fast_fade_music_voices(&mut self, secs: f32) {
+        for v in &mut self.voices {
+            if v.active && matches!(v.bus, BusTarget::Music) {
+                v.fade_out_within(secs);
+            }
+        }
+    }
+
     pub fn music_hush(&mut self) {
         self.music.track = None;
         self.target_music_bus_gain = 0.0;
+        self.fast_fade_music_voices(0.18);
     }
 
     pub fn wanted_track<'a>(&self, gs: &'a GameState) -> Option<&'static str> {
@@ -177,12 +212,28 @@ impl AudioEngine {
             self.music_hush();
         }
 
-        // Rebuild ambience sources if world changed
-        let cur_world_id = gs.world.as_ref().map(|w| w.index * 10_000 + w.def.name.len() + w.dinos_total);
+        // Rebuild ambience sources if world changed (hash tiles/depth too for Editor Playtest edits)
+        let cur_world_id = gs.world.as_ref().map(|w| {
+            let mut h: u64 = (w.index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ (w.def.name.len() as u64)
+                ^ ((w.dinos_total as u64) << 16);
+            for (i, &t) in w.tiles.iter().enumerate() {
+                if t == 2 || t == 4 || t == 5 || t == 10 || t == 11 || t == 12 {
+                    h = h.wrapping_mul(1099511628211).wrapping_add(i as u64 ^ (t as u64) << 8);
+                }
+            }
+            for (i, &dp) in w.depth.iter().enumerate() {
+                if dp != 0 {
+                    h = h.wrapping_mul(1099511628211).wrapping_add((i as u64) ^ ((dp as u64) << 12));
+                }
+            }
+            h
+        });
         if cur_world_id != self.last_world_id {
             self.last_world_id = cur_world_id;
             self.amb_beds.clear();
             self.amb_sources.clear();
+            self.fast_fade_music_voices(0.18);
             self.music.track = None;
             if let Some(ref w) = gs.world {
                 self.amb_sources = amb_start(w);
@@ -263,6 +314,7 @@ impl AudioEngine {
             let mut spawned = Vec::new();
             let mut track_change: Option<(&'static TrackMeta, f32)> = None;
             let mut retimes: Vec<(&'static TrackMeta, f32, usize)> = Vec::new();
+            let prev_track = self.music.track;
             self.music.tick(
                 self.clock,
                 wanted,
@@ -273,6 +325,9 @@ impl AudioEngine {
                 &mut |meta, spb, line| retimes.push((meta, spb, line)),
             );
             if let Some((meta, spb)) = track_change {
+                if prev_track.is_some() && prev_track != Some(meta.id) {
+                    self.fast_fade_music_voices(0.18);
+                }
                 self.target_music_bus_gain = 0.7 * meta.vol;
                 self.target_verb_out = meta.verb;
                 self.target_drive_out = meta.drive;
@@ -326,6 +381,19 @@ impl AudioEngine {
         if !self.sfx_enabled {
             return;
         }
+        match kind {
+            SfxKind::Roar | SfxKind::SpinoRoar | SfxKind::KingRoar => self.trigger_duck(0.45, 0.75),
+            SfxKind::HeartContainer | SfxKind::StarContainer => self.trigger_duck(0.42, 1.25),
+            SfxKind::Parry
+            | SfxKind::Chomp(true)
+            | SfxKind::Hurt
+            | SfxKind::LavaBurn
+            | SfxKind::KingStomp => self.trigger_duck(0.63, 0.22),
+            SfxKind::Win | SfxKind::RankSlam(_) | SfxKind::NewBest | SfxKind::ExitOpen => {
+                self.trigger_duck(0.50, 0.55)
+            }
+            _ => {}
+        }
         let mut spawned = Vec::new();
         let mut rng_f = || self.rng.next_f32();
         play_sfx(kind, BusTarget::Sfx, is_outdoor, &mut rng_f, &mut |p| {
@@ -365,18 +433,42 @@ impl AudioEngine {
                     .unwrap_or(0)
             });
         let bus = &mut self.dino_buses[slot];
+        let reused = bus.active;
         bus.active = true;
         bus.dino_id = dino_id;
         bus.x = x;
         bus.y = y;
-        bus.gain = h.gain * std::f32::consts::SQRT_2;
-        bus.target_gain = bus.gain;
-        bus.pan = h.pan;
-        bus.target_pan = h.pan;
-        bus.cutoff = h.cutoff;
-        bus.target_cutoff = h.cutoff;
+        let tgt_gain = h.gain * std::f32::consts::SQRT_2;
+        if reused {
+            bus.target_gain = tgt_gain;
+            bus.target_pan = h.pan;
+            bus.target_cutoff = h.cutoff;
+        } else {
+            bus.gain = tgt_gain;
+            bus.target_gain = tgt_gain;
+            bus.pan = h.pan;
+            bus.target_pan = h.pan;
+            bus.cutoff = h.cutoff;
+            bus.target_cutoff = h.cutoff;
+            bus.lp.set(FilterType::Lowpass, h.cutoff, 0.707);
+        }
         bus.until = self.clock + DINO_VOICE_LIFE;
-        bus.lp.set(FilterType::Lowpass, h.cutoff, 0.707);
+
+        // Pack voice stagger & subtle pitch variation so simultaneous pack wakes sound organic
+        let (stagger_key, stagger_on) = match kind {
+            SfxKind::Growl(v) => (Some(v.min(7)), true),
+            SfxKind::Tell(v) => (Some((v.min(7)) + 8), true),
+            _ => (None, false),
+        };
+        let mut extra_delay = 0.0f32;
+        let mut pitch_jitter = 1.0f32;
+        if let (Some(k), true) = (stagger_key, stagger_on) {
+            if self.clock - self.last_dino_kind_at[k] < 0.045 {
+                extra_delay = 0.032 + self.rng.next_f32() * 0.024;
+            }
+            self.last_dino_kind_at[k] = self.clock + extra_delay as f64;
+            pitch_jitter = 1.0 + (self.rng.next_f32() * 2.0 - 1.0) * 0.04;
+        }
 
         let mut spawned = Vec::new();
         let mut rng_f = || self.rng.next_f32();
@@ -385,7 +477,18 @@ impl AudioEngine {
             BusTarget::Dino(slot),
             is_outdoor,
             &mut rng_f,
-            &mut |p| spawned.push(p),
+            &mut |mut p| {
+                if extra_delay > 0.0 {
+                    p.delay += extra_delay;
+                }
+                if stagger_on && matches!(p.src, dsp::VoiceSource::Osc(_)) {
+                    p.f0 *= pitch_jitter;
+                    if p.f1 > 0.0 {
+                        p.f1 *= pitch_jitter;
+                    }
+                }
+                spawned.push(p);
+            },
         );
         for p in spawned {
             self.spawn_voice(p);
@@ -414,8 +517,25 @@ impl AudioEngine {
             self.drive_out += (self.target_drive_out - self.drive_out) * 0.0005;
             self.amb_bus_gain += (self.target_amb_bus_gain - self.amb_bus_gain) * 0.0005;
 
+            if self.duck_timer > 0.0 {
+                self.duck_timer = (self.duck_timer - 1.0 / SR_F64 as f32).max(0.0);
+                if self.duck_timer == 0.0 {
+                    self.duck_target = 1.0;
+                }
+            }
+            let duck_coeff = if self.duck_target < self.duck_gain {
+                0.0028 // ~8ms attack
+            } else {
+                0.000081 // ~280ms smooth release
+            };
+            self.duck_gain += (self.duck_target - self.duck_gain) * duck_coeff;
+
             let mut sfx_l = 0.0f32;
             let mut sfx_r = 0.0f32;
+            let mut sfx_wet_l = 0.0f32;
+            let mut sfx_wet_r = 0.0f32;
+            let mut sfx_ech_l = 0.0f32;
+            let mut sfx_ech_r = 0.0f32;
             let mut amb_l = 0.0f32;
             let mut amb_r = 0.0f32;
             let mut mus_l = 0.0f32;
@@ -436,10 +556,22 @@ impl AudioEngine {
                         BusTarget::Sfx => {
                             sfx_l += sl;
                             sfx_r += sr;
+                            if v.wet > 0.0 {
+                                sfx_wet_l += sl * v.wet;
+                                sfx_wet_r += sr * v.wet;
+                            }
+                            if v.echo > 0.0 {
+                                sfx_ech_l += sl * v.echo;
+                                sfx_ech_r += sr * v.echo;
+                            }
                         }
                         BusTarget::Amb => {
                             amb_l += sl;
                             amb_r += sr;
+                            if v.wet > 0.0 {
+                                sfx_wet_l += sl * v.wet * self.amb_bus_gain;
+                                sfx_wet_r += sr * v.wet * self.amb_bus_gain;
+                            }
                         }
                         BusTarget::Music => {
                             if v.drive {
@@ -467,7 +599,7 @@ impl AudioEngine {
                 }
             }
 
-            // Spatial dino buses
+            // Spatial dino buses (include subtle room send for world cohesion)
             for (slot, b) in self.dino_buses.iter_mut().enumerate() {
                 if !b.active {
                     continue;
@@ -483,8 +615,12 @@ impl AudioEngine {
                 if inp != 0.0 || b.gain > 0.001 {
                     let filtered = b.lp.tick(inp) * b.gain;
                     let (pl, pr) = dsp::pan_gains(b.pan);
-                    sfx_l += filtered * pl;
-                    sfx_r += filtered * pr;
+                    let dl = filtered * pl;
+                    let dr = filtered * pr;
+                    sfx_l += dl;
+                    sfx_r += dr;
+                    sfx_wet_l += dl * 0.14;
+                    sfx_wet_r += dr * 0.14;
                 }
             }
 
@@ -503,30 +639,48 @@ impl AudioEngine {
             mus_l += dl;
             mus_r += dr;
 
-            // Dual echo lines
+            // Dual echo lines (now also receive SFX/UI echo sends!)
+            let ech_in_l = ech_l * self.music_bus_gain * self.duck_gain * mus_lvl
+                + sfx_ech_l * sfx_lvl * 0.65;
+            let ech_in_r = ech_r * self.music_bus_gain * self.duck_gain * mus_lvl
+                + sfx_ech_r * sfx_lvl * 0.65;
             let (e0l, e0r) = self.echo_lines[0].tick(
-                if echo_at == 0 { ech_l } else { 0.0 },
-                if echo_at == 0 { ech_r } else { 0.0 },
+                if echo_at == 0 { ech_in_l } else { 0.0 },
+                if echo_at == 0 { ech_in_r } else { 0.0 },
             );
             let (e1l, e1r) = self.echo_lines[1].tick(
-                if echo_at == 1 { ech_l } else { 0.0 },
-                if echo_at == 1 { ech_r } else { 0.0 },
+                if echo_at == 1 { ech_in_l } else { 0.0 },
+                if echo_at == 1 { ech_in_r } else { 0.0 },
             );
             let echo_sum_l = e0l + e1l;
             let echo_sum_r = e0r + e1r;
-            mus_l += echo_sum_l;
-            mus_r += echo_sum_r;
+
+            // 1-pole ~180 Hz high-pass filter on reverb send clears sub-bass drum mud
+            let rev_raw_l = (wet_l * self.music_bus_gain * self.duck_gain * mus_lvl)
+                + (sfx_wet_l * sfx_lvl * 0.85)
+                + echo_sum_l * 0.7;
+            let rev_raw_r = (wet_r * self.music_bus_gain * self.duck_gain * mus_lvl)
+                + (sfx_wet_r * sfx_lvl * 0.85)
+                + echo_sum_r * 0.7;
+            const HP_R: f32 = 0.97468; // ~180 Hz @ 44.1 kHz
+            self.rev_hp_l = HP_R * (self.rev_hp_l + rev_raw_l - self.rev_hp_in_l);
+            self.rev_hp_in_l = rev_raw_l;
+            self.rev_hp_r = HP_R * (self.rev_hp_r + rev_raw_r - self.rev_hp_in_r);
+            self.rev_hp_in_r = rev_raw_r;
 
             // Shared dark reverb
-            let (vl, vr) = self.reverb.tick(wet_l + echo_sum_l, wet_r + echo_sum_r);
-            mus_l += vl * self.verb_out;
-            mus_r += vr * self.verb_out;
+            let (vl, vr) = self.reverb.tick(self.rev_hp_l, self.rev_hp_r);
+            let rev_mix = self.verb_out.max(0.22);
 
             let mix_l = ((sfx_l + amb_l * self.amb_bus_gain) * sfx_lvl
-                + mus_l * self.music_bus_gain * mus_lvl)
+                + mus_l * self.music_bus_gain * self.duck_gain * mus_lvl
+                + echo_sum_l
+                + vl * rev_mix)
                 * self.master_gain;
             let mix_r = ((sfx_r + amb_r * self.amb_bus_gain) * sfx_lvl
-                + mus_r * self.music_bus_gain * mus_lvl)
+                + mus_r * self.music_bus_gain * self.duck_gain * mus_lvl
+                + echo_sum_r
+                + vr * rev_mix)
                 * self.master_gain;
 
             frame[0] = mix_l.tanh();

@@ -801,28 +801,31 @@ impl MusicSequencer {
                 let root = 146.83f32;
                 let bar = ((s >> 4) % 4) as usize;
                 let low = LOW[bar];
-                shaker(spawn, r, bus, if sp % 4 == 2 { 0.14 + heat * 0.08 } else { 0.06 }, d, 0.35);
+                let swing = if sp % 2 == 1 { spb * 0.10 } else { 0.0 };
+                let vel = 0.90 + r.next_f32() * 0.20;
+                let ds = d + swing;
+                shaker(spawn, r, bus, (if sp % 4 == 2 { 0.14 + heat * 0.08 } else { 0.06 }) * vel, ds, 0.35);
                 if CLAVE[sp] != 0 {
-                    osc(spawn, bus, 2350.0, 0.0, 0.0, Wave::Sine, 0.05, 0.05, 0.005, 0.0, d, 0.0, 0.0, 0.7, FilterType::Lowpass, -0.4, 0.25, 0.0, false);
+                    osc(spawn, bus, 2350.0, 0.0, 0.0, Wave::Sine, 0.05 * vel, 0.05, 0.005, 0.0, ds, 0.0, 0.0, 0.7, FilterType::Lowpass, -0.4, 0.25, 0.0, false);
                 }
                 match CONGA[sp] {
-                    1 => drum(spawn, r, bus, 340.0, 0.08, d, 0.75, 0.08, 0.07, 0.2, 0.0),
-                    2 => drum(spawn, r, bus, 262.0, 0.13, d, 0.75, 0.32, 0.0, 0.2, 0.0),
-                    3 => drum(spawn, r, bus, 196.0, 0.13, d, 0.75, 0.32, 0.0, -0.1, 0.0),
+                    1 => drum(spawn, r, bus, 340.0, 0.08 * vel, ds, 0.75, 0.08, 0.07, 0.2, 0.0),
+                    2 => drum(spawn, r, bus, 262.0, 0.13 * vel, ds, 0.75, 0.32, 0.0, 0.2, 0.0),
+                    3 => drum(spawn, r, bus, 196.0, 0.13 * vel, ds, 0.75, 0.32, 0.0, -0.1, 0.0),
                     _ => {}
                 }
                 if sp == 0 || sp == 10 || (heat > 0.3 && (sp == 7 || sp == 14)) {
-                    drum(spawn, r, bus, 98.0, 0.3, d, 0.6, 0.35, 0.0, 0.0, 0.15);
+                    drum(spawn, r, bus, 98.0, 0.30 * vel, ds, 0.6, 0.35, 0.0, 0.0, 0.15);
                 }
                 if sp == 0 || sp == 10 {
-                    osc(spawn, bus, semi(root / 2.0, low), 0.0, 0.0, Wave::Triangle, 0.2, spb * 5.5, 0.005, 0.0, d, 0.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.0, 0.0, false);
+                    upright_bass(spawn, r, bus, semi(root / 2.0, low), 0.22 * vel, spb * 5.2, ds);
                 }
                 if sp == 14 {
-                    osc(spawn, bus, semi(root / 2.0, low + 7), 0.0, 0.0, Wave::Triangle, 0.12, spb * 1.8, 0.005, 0.0, d, 0.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.0, 0.0, false);
+                    upright_bass(spawn, r, bus, semi(root / 2.0, low + 7), 0.14 * vel, spb * 1.8, ds);
                 }
                 let m = MARIMBA[sp];
                 if m >= 0 {
-                    mallet(spawn, bus, semi(root * 2.0, m), 0.08 + heat * 0.03, d, 4.0, 0.7, (m - 7) as f32 / 20.0, 0.15, 0.1);
+                    wood_marimba(spawn, r, bus, semi(root * 2.0, m), (0.09 + heat * 0.035) * vel, spb * 2.6, ds, (m - 7) as f32 / 20.0, 0.16, 0.10);
                 }
                 if (s >> 6) % 2 == 1 {
                     for &(st, semi_off, len) in FLUTE {
@@ -892,7 +895,7 @@ impl MusicSequencer {
                     drum(spawn, r, bus, 58.0, 0.16 * heat, d + 0.22, 0.7, 0.25, 0.0, 0.0, 0.0);
                 }
                 if heat > 0.45 {
-                    osc(spawn, bus, semi(root, bass + 12), 0.0, 0.0, Wave::Sawtooth, 0.05 * heat, spb * 0.9, 0.005, 0.0, d, 700.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.3, 0.0, false);
+                    smooth_osc(spawn, bus, semi(root, bass + 12), 0.0, 0.0, Wave::Sawtooth, 0.05 * heat, spb * 0.95, 0.01, spb * 0.3, d, 700.0, 320.0, 0.7, FilterType::Lowpass, 0.0, 0.3, 0.0, false);
                 }
             }
             "bayou" => {
@@ -913,10 +916,10 @@ impl MusicSequencer {
                     pad(spawn, bus, &freqs, 0.1, spb * 14.2, d, 0.8, 1200.0, 0.0, Wave::Triangle, 0.4);
                 }
                 if sp12 % 3 == 0 {
-                    osc(spawn, bus, semi(e / 2.0, rr + BASS[sp12 / 3]), 0.0, 0.0, Wave::Triangle, 0.2, spb * 2.6, 0.005, 0.0, d, 0.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.0, 0.0, false);
+                    upright_bass(spawn, r, bus, semi(e / 2.0, rr + BASS[sp12 / 3]), 0.22, spb * 2.5, d);
                 }
                 if sp12 == 11 {
-                    osc(spawn, bus, semi(e / 2.0, rr + 5), 0.0, 0.0, Wave::Triangle, 0.1, spb, 0.005, 0.0, d, 0.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.0, 0.0, false);
+                    upright_bass(spawn, r, bus, semi(e / 2.0, rr + 5), 0.12, spb * 1.1, d);
                 }
                 if sp12 == 0 || sp12 == 6 || (heat > 0.35 && sp12 % 3 == 0) {
                     kick(spawn, r, bus, d, 0.45 + heat * 0.3);
@@ -932,20 +935,15 @@ impl MusicSequencer {
                     self.bayou_at = (self.bayou_at + delta).clamp(0, BLUES.len() as i32 - 1);
                     let f = semi(e, BLUES[self.bayou_at as usize]);
                     let slide = r.next_f32() < 0.35;
-                    let dur = r.range(0.6, 1.2);
-                    osc(spawn, bus, if slide { f * 0.94 } else { f }, if slide { f } else { 0.0 }, 0.08, Wave::Sawtooth, 0.18, dur, 0.005, 0.0, d, f * 7.0, f * 1.5, 2.0, FilterType::Lowpass, 0.3, 0.25, 0.0, false);
+                    let dur = r.range(0.6, 1.25);
+                    plucked_dobro(spawn, r, bus, f, 0.20, dur, d, slide, 0.3, 0.26, 0.06);
                 }
-                if sp12 == 0 && r.next_f32() < 0.7 * (1.0 - heat) {
+                // Bayou insects only (frogs are owned by ambience.rs to avoid double-layering)
+                if sp12 == 0 && r.next_f32() < 0.45 * (1.0 - heat) {
                     let pan = r.range(-0.9, 0.9);
                     let fd = d + r.range(0.0, spb * 10.0);
-                    if r.next_f32() < 0.5 {
-                        for i in 0..2 {
-                            osc(spawn, bus, r.range(80.0, 105.0), 0.0, 0.0, Wave::Sawtooth, 0.16, 0.3, 0.03, 0.0, fd + i as f32 * 0.42, 520.0, 0.0, 4.0, FilterType::Bandpass, pan, 0.25, 0.0, false);
-                        }
-                    } else {
-                        for i in 0..3 {
-                            osc(spawn, bus, 2300.0, 3000.0, 0.05, Wave::Sine, 0.035, 0.07, 0.005, 0.0, fd + i as f32 * 0.16, 0.0, 0.0, 0.7, FilterType::Lowpass, pan, 0.35, 0.0, false);
-                        }
+                    for i in 0..3 {
+                        smooth_osc(spawn, bus, 2250.0, 2950.0, 0.05, Wave::Sine, 0.032, 0.075, 0.008, 0.02, fd + i as f32 * 0.16, 0.0, 0.0, 0.7, FilterType::Lowpass, pan, 0.35, 0.0, false);
                     }
                 }
                 if r.next_f32() < 0.025 {
@@ -1072,8 +1070,9 @@ impl MusicSequencer {
                 let a = 55.0f32;
                 let bar = ((s >> 4) % 4) as usize;
                 let rr = ROOTS[bar];
+                let vel = 0.90 + r.next_f32() * 0.18;
                 if sp % (if heat > 0.3 { 4 } else { 8 }) == 0 {
-                    kick(spawn, r, bus, d, 0.6);
+                    kick(spawn, r, bus, d, 0.62 * vel);
                 }
                 if sp == 4 || sp == 12 {
                     anvil(spawn, r, bus, d, if sp == 12 { 0.3 } else { -0.3 });
@@ -1082,17 +1081,26 @@ impl MusicSequencer {
                     clunk(spawn, r, bus, d);
                 }
                 if sp == 14 {
-                    noise(spawn, bus, 6500.0, 0.0, 1.0, FilterType::Highpass, 0.05, 0.22, 0.02, 0.06, d, 0.4, 0.0, r.next_f32());
+                    noise(spawn, bus, 5200.0, 2600.0, 1.0, FilterType::Highpass, 0.045 * vel, 0.22, 0.02, 0.06, d, 0.4, 0.0, r.next_f32());
                 }
-                osc(spawn, bus, if sp % 2 == 1 { 2400.0 } else { 3100.0 }, 0.0, 0.0, Wave::Sine, 0.012, 0.02, 0.002, 0.0, d, 0.0, 0.0, 0.7, FilterType::Lowpass, if sp % 2 == 1 { 0.5 } else { -0.5 }, 0.0, 0.0, false);
-                let cut = 250.0 + 500.0 * (0.5 + 0.5 * (s as f32 / 64.0 * std::f32::consts::PI).sin()) + heat * 700.0;
-                osc(spawn, bus, semi(a, rr + BASS[sp]), 0.0, 0.0, Wave::Sawtooth, 0.35, spb * 0.95, 0.005, 0.0, d, cut * 2.0, cut * 0.6, 7.0, FilterType::Lowpass, 0.0, 0.0, 0.0, true);
+                if sp % 2 == 0 {
+                    shaker(spawn, r, bus, (0.045 + heat * 0.03) * vel, d, if sp % 4 == 0 { -0.45 } else { 0.45 });
+                }
+                // Warm muscular low industrial brass-bass pulse (replaces piercing q=7 acid saw!)
+                let cut = 280.0 + 360.0 * (0.5 + 0.5 * (s as f32 / 64.0 * std::f32::consts::PI).sin()) + heat * 480.0;
+                smooth_osc(spawn, bus, semi(a, rr + BASS[sp]), 0.0, 0.0, Wave::Sawtooth, 0.28 * vel, spb * 1.08, 0.008, spb * 0.42, d, cut * 1.7, cut * 0.6, 2.2, FilterType::Lowpass, 0.0, 0.08, 0.0, true);
+                upright_bass(spawn, r, bus, semi(a, rr + BASS[sp]), 0.14 * vel, spb * 0.95, d);
                 if sp == 0 {
                     let freqs: Vec<f32> = PAD[bar].iter().map(|&n| semi(a * 4.0, n)).collect();
-                    pad(spawn, bus, &freqs, 0.1, spb * 18.5, d, 0.3, 700.0, 0.0, Wave::Sawtooth, 0.35);
+                    bowed_pad(spawn, bus, &freqs, 0.14, spb * 18.5, d, 0.35, 650.0, 1050.0, 0.35);
                 }
-                if heat > 0.45 {
-                    osc(spawn, bus, semi(a * 8.0, rr + ARP[sp % 8]), 0.0, 0.0, Wave::Square, 0.035 * heat, spb * 0.8, 0.005, 0.0, d, 2500.0, 0.0, 0.7, FilterType::Lowpass, if sp % 2 == 1 { 0.3 } else { -0.3 }, 0.0, 0.25, false);
+                if heat > 0.35 {
+                    // Struck anvil-bell ostinato + low bone-horn accents (zero raw square waves!)
+                    let af = semi(a * 4.0, rr + ARP[sp % 8]);
+                    bell(spawn, bus, af, 0.042 * heat * vel, spb * 2.2, d, 0.35);
+                    if sp == 0 || sp == 10 {
+                        bone_horn(spawn, r, bus, semi(a * 2.0, rr + BASS[sp]), 0.11 * heat, spb * 4.0, d, if sp == 0 { -0.2 } else { 0.2 }, 0.30, 0.12);
+                    }
                 }
             }
             "boss" => {
@@ -1112,37 +1120,47 @@ impl MusicSequencer {
                 let bar = ((s >> 4) % 8) as usize;
                 let ch = CHORDS[bar];
                 let rr = ch[0];
+                let swing = if sp % 2 == 1 { spb * 0.06 } else { 0.0 };
+                let ds = d + swing;
+                let vel = 0.88 + r.next_f32() * 0.22;
                 if s == 0 {
                     taiko(spawn, r, bus, 3, d);
-                    noise(spawn, bus, 5000.0, 0.0, 1.0, FilterType::Highpass, 0.12, 2.2, 0.005, 0.0, d, 0.0, 0.5, r.next_f32());
-                    osc(spawn, bus, 120.0, 30.0, 1.2, Wave::Sine, 0.4, 1.4, 0.005, 0.0, d, 0.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.0, 0.0, false);
+                    noise(spawn, bus, 5000.0, 0.0, 1.0, FilterType::Highpass, 0.11, 2.2, 0.005, 0.0, d, 0.0, 0.45, r.next_f32());
+                    osc(spawn, bus, 120.0, 30.0, 1.2, Wave::Sine, 0.36, 1.4, 0.005, 0.0, d, 0.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.0, 0.0, false);
                 }
                 if sp % 4 == 0 || (heat > 0.5 && (sp == 10 || sp == 14)) {
-                    kick(spawn, r, bus, d, 0.85);
+                    kick(spawn, r, bus, ds, 0.82 * vel);
                 }
                 if sp == 4 || sp == 12 {
-                    snare(spawn, r, bus, d, 0.9);
+                    snare(spawn, r, bus, ds, 0.82 * vel);
                 }
-                hat(spawn, r, bus, d, if sp % 2 == 1 { 0.45 } else { 0.8 });
+                // Tribal shaker + tom groove replacing fatiguing relentless 16th hi-hat
+                if sp % 2 == 0 {
+                    shaker(spawn, r, bus, (if sp % 4 == 2 { 0.11 } else { 0.06 }) * vel, ds, if sp % 4 == 0 { -0.35 } else { 0.35 });
+                } else if heat > 0.45 && (sp == 7 || sp == 15) {
+                    hat(spawn, r, bus, ds, 0.48 * vel);
+                }
                 if sp == 0 && bar % 2 == 0 {
-                    taiko(spawn, r, bus, 3, d);
+                    taiko(spawn, r, bus, 3, ds);
+                } else if sp == 6 || sp == 10 {
+                    taiko(spawn, r, bus, if sp == 6 { 1 } else { 2 }, ds);
                 }
-                osc(spawn, bus, semi(root / 4.0, rr + BASS[sp]), 0.0, 0.0, Wave::Sawtooth, 0.4, spb * 0.9, 0.005, 0.0, d, 1400.0, 400.0, 3.0, FilterType::Lowpass, 0.0, 0.0, 0.0, true);
+                upright_bass(spawn, r, bus, semi(root / 4.0, rr + BASS[sp]), 0.24 * vel, spb * 1.15, ds);
+                smooth_osc(spawn, bus, semi(root / 4.0, rr + BASS[sp]), 0.0, 0.0, Wave::Sawtooth, 0.20 * vel, spb * 0.95, 0.006, spb * 0.35, ds, 920.0, 340.0, 1.8, FilterType::Lowpass, 0.0, 0.0, 0.0, true);
                 for &(st, len) in &STABS {
                     if st == sp {
-                        for &n in &ch {
-                            smooth_osc(spawn, bus, semi(root * 2.0, n), 0.0, 0.0, Wave::Sawtooth, 0.06, len * spb + 0.08, 0.015, len * spb * 0.45, d, 2400.0, 900.0, 0.7, FilterType::Lowpass, 0.0, 0.3, 0.0, false);
-                        }
+                        let freqs: Vec<f32> = ch.iter().map(|&n| semi(root * 2.0, n)).collect();
+                        bowed_pad(spawn, bus, &freqs, 0.15 * vel, len * spb + 0.14, ds, 0.025, 1600.0, 720.0, 0.30);
                     }
                 }
                 if (s >> 7) % 2 == 1 || heat > 0.5 {
                     for &(st, off, len) in HORN {
                         if st == s % 128 {
                             let f = semi(root * 2.0, off);
-                            smooth_osc(spawn, bus, f, 0.0, 0.0, Wave::Sawtooth, 0.07, len * spb + 0.24, 0.05, len * spb * 0.7, d, f * 2.0, f * 6.0, 1.0, FilterType::Lowpass, 0.0, 0.35, 0.15, false);
+                            bone_horn(spawn, r, bus, f, 0.12 * vel, len * spb + 0.26, ds, -0.06, 0.34, 0.14);
                             if heat > 0.5 {
-                                let f2 = semi(root * 4.0, off);
-                                smooth_osc(spawn, bus, f2, 0.0, 0.0, Wave::Sawtooth, 0.03 * heat, len * spb + 0.24, 0.05, len * spb * 0.7, d, f2 * 2.0, f2 * 6.0, 1.0, FilterType::Lowpass, 0.0, 0.35, 0.15, false);
+                                let f2 = semi(root, off);
+                                bone_horn(spawn, r, bus, f2, 0.09 * heat * vel, len * spb + 0.26, ds, 0.08, 0.34, 0.10);
                             }
                         }
                     }
@@ -1184,50 +1202,55 @@ impl MusicSequencer {
                 }
             }
             "riff" => {
+                // Fully converted to naturalistic prehistoric adventure instruments (ZERO square waves!)
                 const PROG: [[i32; 3]; 4] = [[0, 7, 15], [-2, 5, 12], [3, 10, 15], [-4, 3, 14]];
                 const BASS: [i32; 16] = [0, 0, 7, 0, 5, 0, 7, 3, 0, 0, 10, 0, 5, 7, 3, 0];
                 const LEAD_A: [i32; 16] = [12, -1, 15, 12, 19, -1, 17, 15, 12, -1, 10, 12, 15, -1, 19, -1];
                 const LEAD_B: [i32; 16] = [19, -1, 22, 19, 17, -1, 15, 17, 19, -1, 24, 22, 19, 17, 15, -1];
                 const KICK: [u8; 16] = [1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0];
                 const SNARE: [u8; 16] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1];
-                const HAT: [u8; 16] = [2, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 2, 2, 1, 1, 1];
+                const SHAKER: [u8; 16] = [2, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 2, 2, 1, 1, 1];
                 let root = 55.0f32;
                 let bar = ((s >> 4) % 4) as usize;
                 let chord = PROG[bar];
+                let swing = if sp % 2 == 1 { spb * 0.08 } else { 0.0 };
+                let ds = d + swing;
+                let vel = 0.88 + r.next_f32() * 0.22;
                 let bf = semi(root, chord[0] + BASS[sp]);
-                osc(spawn, bus, bf, 0.0, 0.0, Wave::Triangle, 0.17, spb * 0.9, 0.005, 0.0, d, 0.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.0, 0.0, false);
+                upright_bass(spawn, r, bus, bf, 0.22 * vel, spb * 1.15, ds);
                 if sp % 8 == 0 {
-                    osc(spawn, bus, bf * 0.5, 0.0, 0.0, Wave::Sine, 0.13, spb * 3.6, 0.005, 0.0, d, 0.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.0, 0.0, false);
+                    smooth_osc(spawn, bus, bf * 0.5, 0.0, 0.0, Wave::Sine, 0.12, spb * 3.8, 0.015, spb * 1.8, ds, 0.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.0, 0.0, false);
                 }
                 if sp == 0 {
-                    for (i, &iv) in chord.iter().enumerate() {
-                        smooth_osc(spawn, bus, semi(root * 2.0, iv), 0.0, 0.0, Wave::Triangle, 0.045 + i as f32 * 0.006, spb * 8.4, 0.005, spb * 3.5, d, 0.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.0, 0.0, false);
-                    }
+                    let freqs: Vec<f32> = chord.iter().map(|&iv| semi(root * 2.0, iv)).collect();
+                    bowed_pad(spawn, bus, &freqs, 0.11, spb * 9.2, d, 0.12, 950.0, 520.0, 0.28);
                 }
                 let l = if bar < 2 { LEAD_A[sp] } else { LEAD_B[sp] };
                 if l >= 0 {
                     let f = semi(root * 4.0, l + chord[0]);
-                    osc(spawn, bus, f, 0.0, 0.0, Wave::Square, 0.035 + heat * 0.045, spb * 0.55, 0.005, 0.0, d, 0.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.0, 0.0, false);
-                    osc(spawn, bus, f * 1.005, 0.0, 0.0, Wave::Triangle, 0.02 + heat * 0.02, spb * 0.5, 0.005, 0.0, d + 0.012, 0.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.0, 0.0, false);
+                    wood_marimba(spawn, r, bus, f, (0.14 + heat * 0.06) * vel, spb * 1.65, ds, if sp % 2 == 0 { -0.22 } else { 0.22 }, 0.22, 0.14);
+                    plucked_dobro(spawn, r, bus, f * 0.5, (0.09 + heat * 0.05) * vel, spb * 1.35, ds + 0.008, sp == 4 || sp == 12, 0.18, 0.18, 0.08);
+                    if heat > 0.35 && (sp == 0 || sp == 6 || sp == 12) {
+                        bone_horn(spawn, r, bus, semi(root * 2.0, l + chord[0]), 0.09 * heat * vel, spb * 2.6, ds, 0.0, 0.28, 0.10);
+                    }
                 }
                 if KICK[sp] != 0 {
-                    kick(spawn, r, bus, d, 0.9);
+                    kick(spawn, r, bus, ds, 0.85 * vel);
                 }
                 if SNARE[sp] != 0 {
-                    snare(spawn, r, bus, d, 0.85);
+                    drum(spawn, r, bus, 220.0, 0.20 * vel, ds, 0.72, 0.18, 0.10, -0.1, 0.12);
                 }
-                if HAT[sp] == 2 {
-                    hat(spawn, r, bus, d, 1.0);
-                } else if HAT[sp] != 0 && heat > 0.25 {
-                    hat(spawn, r, bus, d, 0.6);
+                if SHAKER[sp] == 2 {
+                    shaker(spawn, r, bus, 0.12 * vel, ds, 0.32);
+                } else if SHAKER[sp] != 0 && heat > 0.25 {
+                    shaker(spawn, r, bus, 0.065 * vel, ds, -0.32);
                 }
                 if bar == 3 && sp >= 13 {
-                    let f = [150.0, 118.0, 92.0][sp - 13];
-                    osc(spawn, bus, f, f * 0.55, 0.16, Wave::Sine, 0.26, 0.16, 0.005, 0.0, d, 0.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.0, 0.0, false);
-                    noise(spawn, bus, 900.0, 0.0, 1.0, FilterType::Bandpass, 0.10, 0.07, 0.002, 0.0, d, 0.0, 0.0, r.next_f32());
+                    let f = [165.0, 132.0, 98.0][sp - 13];
+                    drum(spawn, r, bus, f, 0.24 * vel, ds, 0.65, 0.22, 0.05, (sp - 13) as f32 * 0.25 - 0.25, 0.15);
                 }
                 if heat > 0.55 && sp % 4 == 0 {
-                    smooth_osc(spawn, bus, semi(root * 0.5, chord[0] + 7), 0.0, 0.0, Wave::Sawtooth, 0.012 + 0.03 * (heat - 0.55), spb * 3.6, 0.005, 0.0, d, 0.0, 0.0, 0.7, FilterType::Lowpass, 0.0, 0.0, 0.0, false);
+                    bone_horn(spawn, r, bus, semi(root, chord[0] + 7), 0.08 + 0.06 * (heat - 0.55), spb * 3.8, ds, -0.12, 0.26, 0.0);
                 }
             }
             _ => {}

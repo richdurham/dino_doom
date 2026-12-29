@@ -32,6 +32,8 @@ use crate::world::{AttackKind, GameMode, GameState};
 
 struct SdlAudioCallback {
     engine: Arc<Mutex<AudioEngine>>,
+    last_l: f32,
+    last_r: f32,
 }
 
 impl AudioCallback for SdlAudioCallback {
@@ -40,8 +42,17 @@ impl AudioCallback for SdlAudioCallback {
     fn callback(&mut self, out: &mut [f32]) {
         if let Ok(mut eng) = self.engine.try_lock() {
             eng.render_interleaved(out);
+            if out.len() >= 2 {
+                self.last_l = out[out.len() - 2];
+                self.last_r = out[out.len() - 1];
+            }
         } else {
-            out.fill(0.0);
+            for frame in out.chunks_exact_mut(2) {
+                self.last_l *= 0.985;
+                self.last_r *= 0.985;
+                frame[0] = self.last_l;
+                frame[1] = self.last_r;
+            }
         }
     }
 }
@@ -746,6 +757,8 @@ pub fn run_app() -> Result<(), String> {
     let _audio_dev = audio_sub
         .open_playback(None, &spec, |_| SdlAudioCallback {
             engine: Arc::clone(&audio_engine),
+            last_l: 0.0,
+            last_r: 0.0,
         })
         .ok();
     if let Some(ref dev) = _audio_dev {
