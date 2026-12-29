@@ -3,7 +3,7 @@ use std::f32::consts::TAU;
 
 use crate::constants::{
     char_to_wall_tile, is_boss_tile, BEHIND_BACK, BEHIND_BACK_MAX, BEHIND_BACK_MIN, DEEP, DRY, FOV,
-    LAKE_FLOOR, RAPTOR_FLANK, SHALLOW, DinoDef, DinoType, ItemType,
+    RAPTOR_FLANK, SHALLOW, DinoDef, DinoType, ItemType,
 };
 use crate::events::AudioEvent;
 use crate::levels::{goal_of, ExitGoal, LevelDef, SpawnTrigger};
@@ -689,7 +689,7 @@ impl World {
             frame: 0,
             scale,
             v_off: d.v_off,
-            sink: 0.0,
+            sink: if d.swims { crate::constants::MOSA_SINK } else { 0.0 },
             bright: false,
             mote: false,
             solid: false,
@@ -880,7 +880,7 @@ impl World {
             frame: 0,
             scale: tree_scale,
             v_off: 0.0,
-            sink: 0.0,
+            sink: tree_scale * 0.098,
             bright: false,
             mote: false,
             solid: true,
@@ -1269,50 +1269,54 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
         w.things[ei].alive = w.goal_met;
     }
 
-    let mut decor_rng = Rng::new(1000 + (idx as u32) * 7);
-    let decor: &[&'static str] = match idx {
-        0 => &["fern", "stump", "fern"],
-        1 => &["fern", "bones", "fern"],
-        2 => &["reeds", "reeds", "fern"],
-        LAKE_FLOOR => &["reeds", "fern", "fern"],
-        4 => &["torch", "bones", "torch"],
-        _ => &["torch", "bones"],
+    // Automatic floor-type & depth biome litter (never hardcoded to floor index `idx`).
+    // Deterministic hash from floor surface, dimensions, tiles & depth so editor edits update litter cleanly.
+    let mut seed_h: u32 = 0x811C_9DC5;
+    for b in w.floor_by_depth_keys[0].bytes() {
+        seed_h = (seed_h ^ b as u32).wrapping_mul(0x0100_0193);
+    }
+    seed_h = (seed_h ^ w.width as u32).wrapping_mul(0x0100_0193);
+    seed_h = (seed_h ^ w.height as u32).wrapping_mul(0x0100_0193);
+    for (i, &t) in w.tiles.iter().enumerate() {
+        seed_h = (seed_h ^ ((t as u32) << (i & 7))).wrapping_mul(0x0100_0193);
+    }
+    for (i, &dp) in w.depth.iter().enumerate() {
+        if dp != 0 {
+            seed_h = (seed_h ^ ((dp as u32) << ((i + 3) & 7))).wrapping_mul(0x0100_0193);
+        }
+    }
+    let mut decor_rng = Rng::new(seed_h.max(1));
+
+    let decor_metrics = |kind: &'static str| -> (f32, f32) {
+        match kind {
+            "tuft" => (0.42, 0.02),
+            "wildflower" => (0.42, 0.02),
+            "lilypad" => (0.46, 0.02),
+            "cinder" => (0.44, 0.02),
+            "rubble" => (0.46, 0.02),
+            "scrap" => (0.46, 0.02),
+            "torch" => (0.85, -0.05),
+            "reeds" => (0.82, 0.04),
+            "stump" => (0.68, 0.04),
+            "fern" => (0.52, 0.04),
+            "bones" => (0.52, 0.04),
+            _ => (0.48, 0.03),
+        }
     };
-    let door_indices: Vec<usize> = w.doors.keys().copied().collect();
-    for _ in 0..15 {
-        if free.is_empty() {
-            break;
-        }
-        let pick = decor_rng.index(free.len());
-        let p = free.remove(pick);
-        if (p.0 - w.spawn.0).abs() + (p.1 - w.spawn.1).abs() < 3.0 {
-            continue;
-        }
-        if is_blocked_passage_raw(&w.tiles, w.width, w.height, &door_indices, p.0, p.1) {
-            continue;
-        }
-        let kind = decor[decor_rng.index(decor.len())];
+
+    let push_decor = |w: &mut World, x: f32, y: f32, kind: &'static str| {
+        let (scale, v_off) = decor_metrics(kind);
         let id = w.alloc_id();
         w.things.push(Thing {
             id,
             kind: ThingKind::Decor,
             alive: true,
-            x: p.0,
-            y: p.1,
+            x,
+            y,
             spr: kind,
             frame: 0,
-            scale: match kind {
-                "torch" => 0.85,
-                "reeds" => 0.9,
-                "stump" => 0.7,
-                _ => 0.5,
-            },
-            v_off: match kind {
-                "torch" => -0.05,
-                "reeds" => 0.05,
-                "stump" => 0.18,
-                _ => 0.24,
-            },
+            scale,
+            v_off,
             sink: 0.0,
             bright: false,
             mote: false,
@@ -1383,6 +1387,115 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
             from: None,
             to: None,
         });
+    };
+
+    let floor_key = w.floor_by_depth_keys[0].clone();
+    let tree_coords: Vec<(f32, f32)> = w
+        .things
+        .iter()
+        .filter(|t| t.kind == ThingKind::Tree && t.alive)
+        .map(|t| (t.x, t.y))
+        .collect();
+
+    // Pass A: Anchor matching ground litter around tree roots (grass tufts nestle right at tree bases!)
+    for (tx, ty) in tree_coords {
+        let dp = w.depth_at(tx, ty);
+        if dp == DEEP {
+            continue;
+        }
+        let (chance, max_count, pool): (f32, usize, &[&'static str]) =
+            if w.mixed_floor && dp == SHALLOW {
+                (0.65, 1, &["reeds", "lilypad"])
+            } else {
+                match floor_key.as_str() {
+                    "grass" => (0.75, 2, &["tuft", "tuft", "wildflower"]),
+                    "water" => (0.65, 1, &["reeds", "lilypad"]),
+                    "ash" => (0.50, 1, &["cinder"]),
+                    "tile" => (0.50, 1, &["rubble"]),
+                    "plate" => (0.50, 1, &["scrap"]),
+                    _ => (0.40, 1, &["rubble"]),
+                }
+            };
+        if decor_rng.next_f32() < chance {
+            let count = if max_count > 1 && decor_rng.next_f32() < 0.65 {
+                2
+            } else {
+                1
+            };
+            let base_ang = decor_rng.next_f32() * TAU;
+            for k in 0..count {
+                let ang = base_ang + (k as f32) * (std::f32::consts::PI * 0.85) + (decor_rng.next_f32() - 0.5) * 0.6;
+                let dist = 0.34 + decor_rng.next_f32() * 0.18;
+                let lx = tx + ang.cos() * dist;
+                let ly = ty + ang.sin() * dist;
+                if !w.solid_at(lx, ly) && w.depth_at(lx, ly) != DEEP {
+                    let kind = pool[decor_rng.index(pool.len())];
+                    push_decor(&mut w, lx, ly, kind);
+                }
+            }
+        }
+    }
+
+    // Pass B: Percentage-based scatter across eligible open floor tiles by surface type & water depth.
+    let door_indices: Vec<usize> = w.doors.keys().copied().collect();
+    let mut scatter_count = 0usize;
+    let max_scatter = 55usize;
+    let mut free_order = free;
+    // Shuffle deterministically so the cap distributes evenly across the entire map.
+    for i in (1..free_order.len()).rev() {
+        let j = decor_rng.index(i + 1);
+        free_order.swap(i, j);
+    }
+    for p in free_order {
+        if scatter_count >= max_scatter {
+            break;
+        }
+        if (p.0 - w.spawn.0).abs() + (p.1 - w.spawn.1).abs() < 2.2 {
+            continue;
+        }
+        let dp = w.depth_at(p.0, p.1);
+        if dp == DEEP {
+            continue;
+        }
+        if is_blocked_passage_raw(&w.tiles, w.width, w.height, &door_indices, p.0, p.1) {
+            continue;
+        }
+        let (chance, pool): (f32, &[&'static str]) = if w.mixed_floor && dp == SHALLOW {
+            (0.08, &["lilypad", "lilypad", "reeds", "reeds"])
+        } else {
+            match floor_key.as_str() {
+                "grass" => (
+                    0.09,
+                    &[
+                        "tuft",
+                        "tuft",
+                        "tuft",
+                        "wildflower",
+                        "wildflower",
+                        "fern",
+                        "fern",
+                        "stump",
+                    ],
+                ),
+                "water" => (0.08, &["lilypad", "lilypad", "reeds", "reeds", "fern"]),
+                "ash" => (0.08, &["cinder", "cinder", "cinder", "bones", "torch"]),
+                "tile" => (0.07, &["rubble", "rubble", "rubble", "bones", "bones", "torch"]),
+                "plate" => (0.07, &["scrap", "scrap", "scrap", "cinder", "torch"]),
+                _ => (0.06, &["rubble", "bones"]),
+            }
+        };
+        if decor_rng.next_f32() < chance {
+            let jx = p.0 + (decor_rng.next_f32() - 0.5) * 0.44;
+            let jy = p.1 + (decor_rng.next_f32() - 0.5) * 0.44;
+            let (fx, fy) = if !w.solid_at(jx, jy) && w.depth_at(jx, jy) != DEEP {
+                (jx, jy)
+            } else {
+                (p.0, p.1)
+            };
+            let kind = pool[decor_rng.index(pool.len())];
+            push_decor(&mut w, fx, fy, kind);
+            scatter_count += 1;
+        }
     }
 
     // Silence unused warning for helper

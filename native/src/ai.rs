@@ -365,7 +365,7 @@ fn update_mosa(gs: &mut GameState, idx: usize, dt: f32, dist: f32, to_you: f32, 
 }
 
 pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
-    let (dtype, state, tx, ty, is_boss) = {
+    let (dtype, state, tx, ty, is_boss, lunging) = {
         let w = gs.world.as_mut().unwrap();
         let t = &mut w.things[idx];
         if t.state == DinoState::Poof {
@@ -391,7 +391,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
         let Some(dt_kind) = t.dino_type else {
             return;
         };
-        (dt_kind, t.state, t.x, t.y, t.is_boss)
+        (dt_kind, t.state, t.x, t.y, t.is_boss, t.lunging)
     };
 
     let dx = gs.player.x - tx;
@@ -402,10 +402,12 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
     let wading = under == DEEP && !d.swims && dtype != DinoType::Ptero;
     let spd = d.speed * if gs.set.easy { 0.82 } else { 1.0 } * if wading { WADE_SPEED } else { 1.0 };
     let sink_to = if d.swims {
-        if under == DEEP {
+        if lunging > 0.0 {
+            MOSA_SINK * 0.68
+        } else if under == DEEP {
             MOSA_SINK
         } else {
-            MOSA_SINK * 0.55
+            MOSA_SINK * 0.80
         }
     } else if wading {
         WADE_SINK

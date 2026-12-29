@@ -251,6 +251,42 @@
     "h": 128,
     "canFlash": false
   },
+  "tuft": {
+    "frames": 1,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "wildflower": {
+    "frames": 1,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "lilypad": {
+    "frames": 1,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "cinder": {
+    "frames": 1,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "rubble": {
+    "frames": 1,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
+  "scrap": {
+    "frames": 1,
+    "w": 96,
+    "h": 96,
+    "canFlash": false
+  },
   "torch": {
     "frames": 2,
     "w": 96,

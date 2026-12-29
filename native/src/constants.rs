@@ -47,7 +47,7 @@ pub const WADE_SPEED: f32 = 0.55;
 pub const WADE_SINK: f32 = 0.3;
 
 pub const MOSA_R: f32 = 0.3;
-pub const MOSA_SINK: f32 = 0.26;
+pub const MOSA_SINK: f32 = 0.32;
 pub const MOSA_TURN: f32 = 1.45;
 pub const MOSA_SPIN: f32 = 2.8;
 pub const MOSA_NOSE: f32 = 0.3;

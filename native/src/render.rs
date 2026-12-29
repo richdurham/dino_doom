@@ -1052,7 +1052,7 @@ pub fn render_world_sized(
         if y_end > water_line {
             y_end = water_line;
         }
-        let foam_y = if sink > 0.0 && water_line >= 0 && water_line < RH as i32 - 1 && y_end == water_line {
+        let foam_y = if t.kind != ThingKind::Tree && sink > 0.0 && water_line >= 0 && water_line < RH as i32 - 1 && y_end == water_line {
             water_line
         } else {
             -1

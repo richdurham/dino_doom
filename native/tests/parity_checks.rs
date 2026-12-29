@@ -458,6 +458,8 @@ fn mosasaurus_mechanics_and_shapes() {
         w.spawn_dino(DinoType::Mosasaurus, 4.5, 12.5, false, &mut gs.rng);
         w.things[0].state = DinoState::Chase;
         w.things[0].angle = 0.0;
+        assert!(rex_rumble::constants::MOSA_SINK >= 0.30, "Mosasaurus should sit low in water");
+        assert!(w.things[0].sink >= 0.30, "Mosasaurus should spawn seated in water");
         0
     };
 
@@ -2828,4 +2830,264 @@ fn export_shore_wall_preview_png() {
     }
     writer.write_image_data(&rgba).unwrap();
     println!("Wrote {out_path}");
+}
+
+#[test]
+#[ignore]
+fn export_mosa_tree_grounding_pngs() {
+    let art = ArtBank::load_embedded().expect("art bank");
+    let out_dir = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch";
+    std::fs::create_dir_all(out_dir).unwrap();
+
+    let save_png = |path: &str, buf: &[u32]| {
+        let file = std::fs::File::create(path).unwrap();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), RW as u32, RH as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().unwrap();
+        let mut rgba = Vec::with_capacity(RW * RH * 4);
+        for &px in buf {
+            rgba.push((px & 0xff) as u8);
+            rgba.push(((px >> 8) & 0xff) as u8);
+            rgba.push(((px >> 16) & 0xff) as u8);
+            rgba.push(255);
+        }
+        writer.write_image_data(&rgba).unwrap();
+        println!("Wrote {path}");
+    };
+
+    // 1. Tree grounding check with a bright Egg placed directly behind its root base.
+    let mut gs = make_game();
+    gs.load_level(0, false);
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..(w.height - 1) {
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
+            }
+        }
+        w.things.clear();
+        w.solid_indices.clear();
+        w.spawn_tree(10.5, 10.5);
+        assert!(w.things[0].sink > 0.15, "tree should be grounded into floor");
+        w.spawn_item(rex_rumble::constants::ItemType::Egg, 12.2, 10.5, &mut gs.rng);
+        w.spawn_item(rex_rumble::constants::ItemType::Egg, 12.2, 10.2, &mut gs.rng);
+        w.spawn_item(rex_rumble::constants::ItemType::Egg, 12.2, 10.8, &mut gs.rng);
+    }
+    gs.set.behind = false;
+    gs.player.view = 0.0;
+    gs.player.x = 7.2;
+    gs.player.y = 10.5;
+    gs.player.ang = 0.0;
+    gs.player.look_pitch = -8.0;
+    gs.player.update_basis();
+    let mut buf = vec![0u32; RW * RH];
+    let mut zbuf = [0.0f32; RW];
+    let cam = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    render_world(gs.world.as_ref().unwrap(), &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+    save_png(&format!("{out_dir}/tree_roots_grounded.png"), &buf);
+
+    // 2. Mosasaurus front & side views in deep water on Glassmere Lake.
+    gs.load_level(3, false);
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..(w.height - 1) {
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
+                w.depth[y * w.width + x] = DEEP;
+            }
+        }
+        w.things.clear();
+        w.solid_indices.clear();
+        w.spawn_dino(DinoType::Mosasaurus, 10.5, 10.5, false, &mut gs.rng);
+        w.things[0].angle = PI; // facing player at -X
+        w.things[0].frame = 0;
+    }
+    gs.set.behind = false;
+    gs.player.view = 0.0;
+    gs.player.x = 7.3;
+    gs.player.y = 10.5;
+    gs.player.ang = 0.0;
+    gs.player.look_pitch = -4.0;
+    gs.player.eye = rex_rumble::constants::SWIM_EYE;
+    gs.player.update_basis();
+    let cam = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    render_world(gs.world.as_ref().unwrap(), &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+    save_png(&format!("{out_dir}/mosa_water_front.png"), &buf);
+
+    // Side angle
+    gs.world.as_mut().unwrap().things[0].angle = PI / 2.0;
+    let cam = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    render_world(gs.world.as_ref().unwrap(), &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+    save_png(&format!("{out_dir}/mosa_water_side.png"), &buf);
+}
+
+#[test]
+fn auto_litter_follows_floor_type_and_depth_not_floor_index() {
+    use rex_rumble::constants::SHALLOW;
+
+    let factory = load_factory_levels();
+    let mut rng = rex_rumble::math::Rng::new(12345);
+
+    // 1. Default Floor 0 ("grass") spawns grass tufts/wildflowers, including clustered near trees.
+    let w_grass = rex_rumble::world::build_level(0, &factory[0], &mut rng);
+    let grass_decor: Vec<&rex_rumble::world::Thing> =
+        w_grass.things.iter().filter(|t| t.kind == ThingKind::Decor).collect();
+    assert!(!grass_decor.is_empty(), "grass floor should spawn auto litter");
+    assert!(
+        grass_decor.iter().any(|t| t.spr == "tuft" || t.spr == "wildflower"),
+        "grass floor should include tuft/wildflower litter"
+    );
+    assert!(
+        grass_decor.iter().all(|t| matches!(t.spr, "tuft" | "wildflower" | "fern" | "stump")),
+        "grass floor should only spawn grass biome litter"
+    );
+    let trees: Vec<(f32, f32)> = w_grass
+        .things
+        .iter()
+        .filter(|t| t.kind == ThingKind::Tree)
+        .map(|t| (t.x, t.y))
+        .collect();
+    if !trees.is_empty() {
+        let near_tree = grass_decor.iter().any(|d| {
+            matches!(d.spr, "tuft" | "wildflower")
+                && trees.iter().any(|&(tx, ty)| (d.x - tx).hypot(d.y - ty) < 0.6)
+        });
+        assert!(near_tree, "grass tufts/wildflowers should cluster around tree bases");
+    }
+
+    // 2. Editing Floor 0 to "ash" switches ALL litter to volcanic biome (zero grass/ferns/stumps).
+    let mut ash_lvl = factory[0].clone();
+    ash_lvl.floor = "ash".to_string();
+    let w_ash = rex_rumble::world::build_level(0, &ash_lvl, &mut rng);
+    let ash_decor: Vec<&str> = w_ash
+        .things
+        .iter()
+        .filter(|t| t.kind == ThingKind::Decor)
+        .map(|t| t.spr)
+        .collect();
+    assert!(!ash_decor.is_empty(), "ash floor should spawn litter");
+    assert!(
+        ash_decor.iter().all(|&s| matches!(s, "cinder" | "bones" | "torch")),
+        "ash-edited Floor 0 must never spawn grass/ferns/stumps: {ash_decor:?}"
+    );
+    assert!(ash_decor.contains(&"cinder"), "ash floor should spawn cinder chunks");
+
+    // 3. Editing Floor 0 to "plate" switches ALL litter to forge biome.
+    let mut plate_lvl = factory[0].clone();
+    plate_lvl.floor = "plate".to_string();
+    let w_plate = rex_rumble::world::build_level(0, &plate_lvl, &mut rng);
+    let plate_decor: Vec<&str> = w_plate
+        .things
+        .iter()
+        .filter(|t| t.kind == ThingKind::Decor)
+        .map(|t| t.spr)
+        .collect();
+    assert!(!plate_decor.is_empty(), "plate floor should spawn litter");
+    assert!(
+        plate_decor.iter().all(|&s| matches!(s, "scrap" | "cinder" | "torch")),
+        "plate-edited Floor 0 must only spawn forge litter: {plate_decor:?}"
+    );
+    assert!(plate_decor.contains(&"scrap"), "plate floor should spawn iron scrap");
+
+    // 4. Glassmere Lake (mixed water): reeds/lilypads ONLY on SHALLOW water, never DEEP or dry grass.
+    let w_lake = rex_rumble::world::build_level(3, &factory[3], &mut rng);
+    for d in w_lake.things.iter().filter(|t| t.kind == ThingKind::Decor) {
+        let dp = w_lake.depth_at(d.x, d.y);
+        assert_ne!(dp, DEEP, "decor {} spawned on DEEP water at ({}, {})", d.spr, d.x, d.y);
+        if matches!(d.spr, "lilypad" | "reeds") {
+            assert_eq!(dp, SHALLOW, "{} should only spawn on SHALLOW water", d.spr);
+        } else {
+            assert!(
+                matches!(d.spr, "tuft" | "wildflower" | "fern" | "stump"),
+                "unexpected dry shore decor {} on Glassmere Lake",
+                d.spr
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn export_biome_litter_preview_pngs() {
+    let art = ArtBank::load_embedded().expect("art bank");
+    let out_dir = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch";
+    std::fs::create_dir_all(out_dir).unwrap();
+    let save_png = |path: &str, buf: &[u32]| {
+        let file = std::fs::File::create(path).unwrap();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), RW as u32, RH as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().unwrap();
+        let mut rgba = Vec::with_capacity(RW * RH * 4);
+        for &px in buf {
+            rgba.push((px & 0xff) as u8);
+            rgba.push(((px >> 8) & 0xff) as u8);
+            rgba.push(((px >> 16) & 0xff) as u8);
+            rgba.push(255);
+        }
+        writer.write_image_data(&rgba).unwrap();
+    };
+
+    let mut gs = make_game();
+    let mut buf = vec![0u32; RW * RH];
+    let mut zbuf = [0.0f32; RW];
+
+    // 1. Grass meadow tree with tufts & wildflowers nestled at its roots
+    gs.load_level(0, false);
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..(w.height - 1) {
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
+            }
+        }
+        w.things.clear();
+        w.solid_indices.clear();
+        w.spawn_tree(10.5, 10.5);
+        let decor = [("tuft", 10.12, 10.30, 0.42), ("wildflower", 10.42, 10.10, 0.42), ("tuft", 9.6, 9.2, 0.42), ("wildflower", 9.2, 11.4, 0.42)];
+        for (spr, x, y, sc) in decor {
+            let id = w.alloc_id();
+            let mut th = w.things[0].clone();
+            th.id = id; th.kind = ThingKind::Decor; th.spr = spr; th.x = x; th.y = y; th.scale = sc; th.v_off = 0.02; th.sink = 0.0; th.solid = false; th.col_r = 0.0;
+            w.things.push(th);
+        }
+    }
+    gs.set.behind = false;
+    gs.player.view = 0.0;
+    gs.player.x = 7.4;
+    gs.player.y = 10.5;
+    gs.player.ang = 0.0;
+    gs.player.look_pitch = -10.0;
+    gs.player.update_basis();
+    let cam = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    render_world(gs.world.as_ref().unwrap(), &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+    save_png(&format!("{out_dir}/litter_grass_tree.png"), &buf);
+
+    // 2. Iron Forge (plate) with scrap + cinder
+    gs.load_level(6, false);
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..12 {
+            for x in 1..14 {
+                w.tiles[y * w.width + x] = 0;
+            }
+        }
+        w.things.clear();
+        w.solid_indices.clear();
+        for (spr, x, y, sc) in [("scrap", 9.5, 6.2, 0.46), ("cinder", 10.4, 7.3, 0.44), ("scrap", 10.8, 5.6, 0.46)] {
+            let id = w.alloc_id();
+            let mut template = rex_rumble::world::build_level(0, &load_factory_levels()[0], &mut gs.rng).things.into_iter().find(|t| t.kind == ThingKind::Decor).unwrap();
+            template.id = id; template.spr = spr; template.x = x; template.y = y; template.scale = sc; template.v_off = 0.02; template.sink = 0.0;
+            w.things.push(template);
+        }
+    }
+    gs.player.x = 7.2;
+    gs.player.y = 6.5;
+    gs.player.ang = 0.0;
+    gs.player.look_pitch = -12.0;
+    gs.player.update_basis();
+    let cam = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    render_world(gs.world.as_ref().unwrap(), &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+    save_png(&format!("{out_dir}/litter_forge_scrap.png"), &buf);
 }
