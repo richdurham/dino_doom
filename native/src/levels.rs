@@ -276,7 +276,7 @@ fn sanitize_triggers(val: Option<&serde_json::Value>, w: usize, h: usize) -> Vec
             tr.msg = tr.msg.chars().take(80).collect();
             if !matches!(
                 tr.spawn_ch,
-                'r' | 't' | 'p' | 'c' | 'b' | 'v' | 'C' | 'X' | 'S' | '$' | 'm' | 'k' | 's'
+                'r' | 't' | 'p' | 'c' | 'b' | 'v' | 'C' | 'X' | 'S' | '$' | 'm' | 'k' | 's' | 'U' | 'H'
             ) {
                 tr.spawn_ch = 'r';
             }

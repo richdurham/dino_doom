@@ -46,21 +46,21 @@ pub const WADE_SINK: f32 = 0.3;
 
 pub const MOSA_R: f32 = 0.3;
 pub const MOSA_SINK: f32 = 0.26;
-pub const MOSA_TURN: f32 = 0.85;
+pub const MOSA_TURN: f32 = 1.45;
 pub const MOSA_SPIN: f32 = 2.8;
 pub const MOSA_NOSE: f32 = 0.3;
 pub const MOSA_CLEAR: f32 = 1.0;
 pub const MOSA_PATROL: f32 = 0.45;
-pub const MOSA_TELL: f32 = 0.45;
+pub const MOSA_TELL: f32 = 0.42;
 pub const MOSA_TELL_SPEED: f32 = 0.6;
 pub const MOSA_TELL_TURN: f32 = 0.15;
-pub const MOSA_RANGE_MIN: f32 = 3.0;
-pub const MOSA_RANGE_MAX: f32 = 6.5;
-pub const MOSA_HOLD: f32 = 2.4;
-pub const MOSA_STRIKE: f32 = 2.0;
+pub const MOSA_RANGE_MIN: f32 = 1.9;
+pub const MOSA_RANGE_MAX: f32 = 7.2;
+pub const MOSA_HOLD: f32 = 1.4;
+pub const MOSA_STRIKE: f32 = 2.15;
 pub const MOSA_OVERSHOOT: f32 = 2.4;
-pub const MOSA_AFTER: f32 = 1.3;
-pub const MOSA_AFTER_TURN: f32 = 0.4;
+pub const MOSA_AFTER: f32 = 0.9;
+pub const MOSA_AFTER_TURN: f32 = 0.7;
 pub const MOSA_MIN_WATER: usize = 12;
 pub const MOSA_FAN: [f32; 15] = [
     0.0, 0.15, -0.15, 0.4, -0.4, 0.75, -0.75, 1.2, -1.2, 1.7, -1.7, 2.3, -2.3, 3.0, -3.0,
@@ -322,6 +322,8 @@ pub enum ItemType {
     Meat,
     Key,
     Star,
+    StarContainer,
+    HeartContainer,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -355,8 +357,20 @@ impl ItemType {
             },
             ItemType::Star => ItemDef {
                 spr: "star",
-                scale: 0.46,
+                scale: 0.44,
                 v_off: 0.14,
+                pts: 0,
+            },
+            ItemType::StarContainer => ItemDef {
+                spr: "star_container",
+                scale: 0.62,
+                v_off: 0.08,
+                pts: 0,
+            },
+            ItemType::HeartContainer => ItemDef {
+                spr: "heart_container",
+                scale: 0.62,
+                v_off: 0.08,
                 pts: 0,
             },
         }
@@ -406,6 +420,7 @@ pub const ED_PALETTE: &[EdTileInfo] = &[
     EdTileInfo { ch: 'R', category: EdCategory::Walls, label: "Crag", desc: "Volcanic crag wall", color: 0x4a4046, accent: 0x8a7d74, pattern: EdPattern::Speckle },
     EdTileInfo { ch: 'M', category: EdCategory::Walls, label: "Mud", desc: "Swamp mud wall", color: 0x5f563a, accent: 0x1c1a0e, pattern: EdPattern::Speckle },
     EdTileInfo { ch: 'I', category: EdCategory::Walls, label: "Iron", desc: "Riveted forge plating", color: 0x34466a, accent: 0xff7a1a, pattern: EdPattern::Bricks },
+    EdTileInfo { ch: 'F', category: EdCategory::Walls, label: "Shore", desc: "Lakeside treeline & reeds", color: 0x1d4d2c, accent: 0x6ba84f, pattern: EdPattern::StripesV },
     // Doors
     EdTileInfo { ch: '=', category: EdCategory::Doors, label: "Door / Vine", desc: "Doorway or nature vine curtain", color: 0x2f9db5, accent: 0x2f9db5, pattern: EdPattern::Solid },
     EdTileInfo { ch: 'K', category: EdCategory::Doors, label: "Key Gate", desc: "Locked door or bone gate (requires key)", color: 0xe0b23c, accent: 0xe0b23c, pattern: EdPattern::Solid },
@@ -430,7 +445,9 @@ pub const ED_PALETTE: &[EdTileInfo] = &[
     EdTileInfo { ch: '$', category: EdCategory::Items, label: "Egg", desc: "Collectible dinosaur egg", color: 0xfbe458, accent: 0xfbe458, pattern: EdPattern::Solid },
     EdTileInfo { ch: 'm', category: EdCategory::Items, label: "Meat", desc: "Health restoration (+28 HP)", color: 0xff6666, accent: 0xff6666, pattern: EdPattern::Solid },
     EdTileInfo { ch: 'k', category: EdCategory::Items, label: "Key", desc: "Golden door key", color: 0xf2b705, accent: 0xf2b705, pattern: EdPattern::Solid },
-    EdTileInfo { ch: 's', category: EdCategory::Items, label: "Star", desc: "Extra roar charge (max 3)", color: 0x4d9dff, accent: 0x4d9dff, pattern: EdPattern::Solid },
+    EdTileInfo { ch: 's', category: EdCategory::Items, label: "Star", desc: "Refills +1 roar charge", color: 0x4d9dff, accent: 0x4d9dff, pattern: EdPattern::Solid },
+    EdTileInfo { ch: 'U', category: EdCategory::Items, label: "Star +1", desc: "Star container: +1 max roar", color: 0xfff8cc, accent: 0xf5a623, pattern: EdPattern::Shimmer },
+    EdTileInfo { ch: 'H', category: EdCategory::Items, label: "Heart +1", desc: "Heart container: +1 max heart", color: 0xff2e93, accent: 0xffc4df, pattern: EdPattern::Shimmer },
 ];
 
 pub fn ed_tile_info(ch: char) -> Option<&'static EdTileInfo> {
@@ -458,6 +475,7 @@ pub const fn char_to_wall_tile(ch: char) -> u8 {
         'R' => 9,
         'M' => 10,
         'I' => 11,
+        'F' => 12,
         _ => 0,
     }
 }

@@ -59,7 +59,7 @@ pub struct ArtBank {
     pub spr_shade: [TintLut; SHADES],
     pub spr_flash: TintLut,
     pub spr_tell: TintLut,
-    pub wall_tex_keys: [Option<&'static str>; 12],
+    pub wall_tex_keys: [Option<&'static str>; 13],
 }
 
 fn decode_png_rgba(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
@@ -214,6 +214,7 @@ impl ArtBank {
                 Some("crag"),
                 Some("mud"),
                 Some("iron"),
+                Some("shore"),
             ],
         };
 

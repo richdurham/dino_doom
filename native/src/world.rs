@@ -63,6 +63,7 @@ pub struct Door {
     pub locked: bool,
     pub moving: bool,
     pub nagged: bool,
+    pub close_t: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -130,8 +131,8 @@ impl Default for Player {
             dir_y: 0.0,
             plane_x: 0.0,
             plane_y: FOV,
-            hp: 100.0,
-            max_hp: 100.0,
+            hp: 60.0,
+            max_hp: 60.0,
             eggs: 0,
             keys: 0,
             roars: 1,
@@ -605,6 +606,32 @@ impl World {
         self.things[idx].y = y;
     }
 
+    pub fn resolve_player_dino_collision(&self, px: &mut f32, py: &mut f32, pr: f32, fallback_dx: f32, fallback_dy: f32) {
+        for t in &self.things {
+            if t.kind != ThingKind::Dino || !t.alive || t.state == DinoState::Poof {
+                continue;
+            }
+            let min_d = pr + dino_body_radius(t);
+            let dx = *px - t.x;
+            let dy = *py - t.y;
+            let dist = dx.hypot(dy);
+            if dist < min_d {
+                let (nx, ny) = if dist > 1e-4 {
+                    (dx / dist, dy / dist)
+                } else {
+                    let fd = fallback_dx.hypot(fallback_dy);
+                    if fd > 1e-4 {
+                        (-fallback_dx / fd, -fallback_dy / fd)
+                    } else {
+                        (1.0, 0.0)
+                    }
+                };
+                let push = min_d - dist;
+                self.move_circle_xy(px, py, nx * push, ny * push, pr, false, None);
+            }
+        }
+    }
+
     pub fn spawn_dino(&mut self, dtype: DinoType, x: f32, y: f32, is_boss: bool, rng: &mut Rng) {
         let tile = (x.floor().max(0.0) as usize, y.floor().max(0.0) as usize);
         self.spawn_dino_inner(dtype, x, y, is_boss, Some(tile), true, rng);
@@ -626,7 +653,18 @@ impl World {
         rng: &mut Rng,
     ) -> usize {
         let d = dtype.def();
-        let hp = if is_boss { (d.hp * 1.4).floor() } else { d.hp };
+        let hp = if is_boss {
+            (d.hp * 1.4).floor()
+        } else if dtype == DinoType::Carnotaurus {
+            205.0
+        } else {
+            d.hp
+        };
+        let scale = if !is_boss && dtype == DinoType::Carnotaurus {
+            1.16
+        } else {
+            d.scale * if is_boss { 1.2 } else { 1.0 }
+        };
         let nth = if dtype == DinoType::Raptor {
             self.things
                 .iter()
@@ -645,7 +683,7 @@ impl World {
             y,
             spr: d.spr,
             frame: 0,
-            scale: d.scale * if is_boss { 1.2 } else { 1.0 },
+            scale,
             v_off: d.v_off,
             sink: 0.0,
             bright: false,
@@ -963,12 +1001,25 @@ pub fn dino_tile_spec(ch: char) -> Option<(DinoType, bool)> {
     }
 }
 
+pub fn dino_body_radius(t: &Thing) -> f32 {
+    if t.is_boss {
+        return 0.58;
+    }
+    match t.dino_type {
+        Some(DinoType::King | DinoType::Spino) => 0.58,
+        Some(DinoType::Trike | DinoType::Borealosuchus | DinoType::Carnotaurus | DinoType::Mosasaurus) => 0.44,
+        _ => 0.32,
+    }
+}
+
 pub fn item_tile_spec(ch: char) -> Option<ItemType> {
     match ch {
         '$' => Some(ItemType::Egg),
         'm' => Some(ItemType::Meat),
         'k' => Some(ItemType::Key),
         's' => Some(ItemType::Star),
+        'U' => Some(ItemType::StarContainer),
+        'H' => Some(ItemType::HeartContainer),
         _ => None,
     }
 }
@@ -1056,6 +1107,7 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
                         locked: false,
                         moving: false,
                         nagged: false,
+                        close_t: 0.0,
                     },
                 );
             } else if t == 7 {
@@ -1066,6 +1118,7 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
                         locked: true,
                         moving: false,
                         nagged: false,
+                        close_t: 0.0,
                     },
                 );
                 w.key_needed = true;
@@ -1089,6 +1142,8 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
                 'm' => w.spawn_item(ItemType::Meat, cx, cy, rng),
                 'k' => w.spawn_item(ItemType::Key, cx, cy, rng),
                 's' => w.spawn_item(ItemType::Star, cx, cy, rng),
+                'U' => w.spawn_item(ItemType::StarContainer, cx, cy, rng),
+                'H' => w.spawn_item(ItemType::HeartContainer, cx, cy, rng),
                 'T' => tree_cells.push((cx, cy)),
                 '~' | 'D' => {}
                 'E' => {
@@ -1342,6 +1397,7 @@ pub struct GameState {
     pub floor_start_score: u32,
     pub floor_start_roars: i32,
     pub floor_start_max_roars: i32,
+    pub floor_start_max_hp: f32,
     pub playtesting: bool,
     pub ed_edited_running: bool,
     pub ed_prev_mode: GameMode,
@@ -1389,6 +1445,7 @@ impl GameState {
             floor_start_score: 0,
             floor_start_roars: 1,
             floor_start_max_roars: 1,
+            floor_start_max_hp: 60.0,
             playtesting: false,
             ed_edited_running: false,
             ed_prev_mode: GameMode::Title,
@@ -1474,7 +1531,7 @@ impl GameState {
         }
     }
 
-    pub fn save_run(&mut self, floor: usize, score: u32, roars: i32, max_roars: i32) {
+    pub fn save_run(&mut self, floor: usize, score: u32, roars: i32, max_roars: i32, max_hp: f32) {
         if self.playtesting {
             return;
         }
@@ -1484,6 +1541,7 @@ impl GameState {
                 score,
                 roars,
                 max_roars: max_roars.clamp(1, 3),
+                max_hp: max_hp.clamp(60.0, 100.0),
                 easy: self.set.easy,
             })
         } else {
@@ -1502,6 +1560,8 @@ impl GameState {
         self.player.max_roars = 1;
         self.player.roars = 1;
         self.player.roar_meter = 0.0;
+        self.player.max_hp = 60.0;
+        self.player.hp = 60.0;
         self.load_level(0, false);
     }
 
@@ -1516,6 +1576,8 @@ impl GameState {
         self.player.max_roars = g.max_roars.clamp(1, 3);
         self.player.roars = g.roars.clamp(0, self.player.max_roars);
         self.player.roar_meter = 0.0;
+        self.player.max_hp = g.max_hp.clamp(60.0, 100.0);
+        self.player.hp = self.player.max_hp;
         self.load_level(g.floor, false);
     }
 
@@ -1525,10 +1587,12 @@ impl GameState {
             self.total_score = self.floor_start_score;
             self.player.max_roars = self.floor_start_max_roars.clamp(1, 3);
             self.player.roars = self.floor_start_roars.clamp(0, self.player.max_roars);
+            self.player.max_hp = self.floor_start_max_hp.clamp(60.0, 100.0);
         } else {
             self.floor_start_score = self.total_score;
             self.floor_start_max_roars = self.player.max_roars.clamp(1, 3);
             self.floor_start_roars = self.player.roars.clamp(0, self.floor_start_max_roars);
+            self.floor_start_max_hp = self.player.max_hp.clamp(60.0, 100.0);
         }
         self.player.roar_meter = 0.0;
         self.save_run(
@@ -1536,6 +1600,7 @@ impl GameState {
             self.floor_start_score,
             self.floor_start_roars,
             self.floor_start_max_roars,
+            self.floor_start_max_hp,
         );
         self.ed_edited_running = false;
         self.cur_level = idx;
@@ -1556,7 +1621,7 @@ impl GameState {
         let w = build_level(idx, &lvl, &mut self.rng);
         self.player.x = w.spawn.0;
         self.player.y = w.spawn.1;
-        self.player.max_hp = if self.set.easy { 130.0 } else { 100.0 };
+        self.player.max_hp = self.player.max_hp.clamp(60.0, 100.0);
         self.player.hp = self.player.max_hp;
         self.player.keys = 0;
         self.player.atk = None;
@@ -1747,7 +1812,8 @@ impl GameState {
         let next_floor = if last { 0 } else { self.cur_level + 1 };
         let roars = self.player.roars;
         let max_roars = self.player.max_roars;
-        self.save_run(next_floor, total, roars, max_roars);
+        let max_hp = self.player.max_hp;
+        self.save_run(next_floor, total, roars, max_roars, max_hp);
         if last && !self.playtesting && total > self.set.best {
             self.set.best = total;
             self.save_set();

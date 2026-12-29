@@ -193,8 +193,184 @@ fn editor_keyboard_and_gamepad_navigation() {
     ed.toggle_focus();
     assert_eq!(ed.focus, EditorFocus::Ui);
     let before = ed.ui_focus;
-    ed.move_ui_focus(3); // move left across palette/UI
+    ed.move_ui_focus(4); // move right across palette/UI
     assert_ne!(ed.ui_focus, before);
-    ed.move_ui_focus(4); // move right returns to starting chip
+    ed.move_ui_focus(3); // move left returns to starting chip
     assert_eq!(ed.ui_focus, before);
+}
+
+#[test]
+fn editor_creator_tools_undo_redo_and_diagnostics() {
+    use rex_rumble::levels::ExitGoal;
+    use rex_rumble::ui::editor::{EditorConfirm, EditorTextEdit, EditorTool};
+    use rex_rumble::validation::get_editor_validation_with_triggers;
+
+    let mut gs = GameState::new(load_factory_levels(), Default::default(), 42);
+    gs.persist_saves = false;
+    let mut ed = EditorState::default();
+    ed.open(&mut gs, 0);
+
+    // 1. Hollow Room + Undo + Redo
+    let before_room = ed.grid.clone();
+    ed.paint_rect(&mut gs, 4, 4, 7, 7, '#', true);
+    assert_eq!(ed.grid[4].chars().nth(4), Some('#'));
+    assert_eq!(ed.grid[5].chars().nth(5), Some('.')); // hollow interior
+    assert!(ed.can_undo());
+    ed.undo(&mut gs);
+    assert_eq!(ed.grid, before_room);
+    assert!(ed.can_redo());
+    ed.redo(&mut gs);
+    assert_eq!(ed.grid[4].chars().nth(4), Some('#'));
+
+    // 2. Filled Rect + Flood Fill + Pick
+    ed.paint_rect(&mut gs, 10, 4, 12, 6, 'W', false);
+    assert_eq!(ed.grid[5].chars().nth(11), Some('W'));
+    ed.flood_fill(&mut gs, 5, 5, '$');
+    assert_eq!(ed.grid[5].chars().nth(5), Some('$'));
+    assert_eq!(ed.grid[6].chars().nth(6), Some('$'));
+    ed.tool = EditorTool::Pick;
+    ed.pick_at(5, 5);
+    assert_eq!(ed.active_char, '$');
+    assert_eq!(ed.tool, EditorTool::Brush);
+
+    // 3. ShrinkSize prompts confirmation when cropping non-empty tiles
+    ed.open(&mut gs, 3); // 32x32 Glassmere Lake
+    ed.apply_action(&mut gs, EditorAction::CycleSize); // wraps 32 -> 24
+    assert_eq!(ed.confirm, EditorConfirm::ShrinkSize);
+    assert_eq!(ed.dims(), (32, 32));
+    ed.apply_action(&mut gs, EditorAction::CancelConfirm);
+    assert_eq!(ed.confirm, EditorConfirm::None);
+    assert_eq!(ed.dims(), (32, 32));
+
+    // 4. Text edit enum supports FloorSub & TriggerMsg
+    ed.apply_action(&mut gs, EditorAction::FocusSub);
+    assert_eq!(ed.text_edit, EditorTextEdit::FloorSub);
+    ed.apply_action(&mut gs, EditorAction::FocusTriggerMsg);
+    assert_eq!(ed.text_edit, EditorTextEdit::TriggerMsg);
+
+    // 5. Validation issue_tiles highlights cramped Mosasaurus, double-lava choke, & unreachable egg
+    let grid = vec![
+        "LLLLLLLLLLLLLLLL".to_string(),
+        "L.P.v...L.L..$.L".to_string(),
+        "L.......L.L..E.L".to_string(),
+        "L.......LLLLLLLL".to_string(),
+        "L..............L".to_string(),
+        "L..............L".to_string(),
+        "L..............L".to_string(),
+        "L..............L".to_string(),
+        "L..............L".to_string(),
+        "L..............L".to_string(),
+        "L..............L".to_string(),
+        "L..............L".to_string(),
+        "L..............L".to_string(),
+        "L..............L".to_string(),
+        "L..............L".to_string(),
+        "LLLLLLLLLLLLLLLL".to_string(),
+    ];
+    let val = get_editor_validation_with_triggers(&grid, ExitGoal::None, false, false, &[]);
+    assert!(val.issue_tiles.contains_key(&(1 * 16 + 4)), "cramped mosa flagged");
+    assert!(val.issue_tiles.contains_key(&(1 * 16 + 9)), "1-tile double-lava choke flagged");
+    assert!(val.issue_tiles.contains_key(&(1 * 16 + 13)), "unreachable egg flagged");
+    assert!(val.warnings.iter().any(|w| w.contains("lava choke")));
+}
+
+#[test]
+fn editor_confirm_modal_hitboxes_and_campaign_audit() {
+    use rex_rumble::assets::load_fredoka_font;
+    use rex_rumble::levels::{goal_of, ExitGoal};
+    use rex_rumble::ui::editor::{draw_editor, EditorAction, EditorConfirm};
+    use rex_rumble::ui::{Canvas, FontCache, UH, UW};
+    use rex_rumble::validation::get_editor_validation_with_triggers;
+
+    let mut gs = GameState::new(load_factory_levels(), Default::default(), 7);
+    gs.persist_saves = false;
+    let mut ed = EditorState::default();
+    ed.open(&mut gs, 0);
+
+    // Trigger Reset confirmation modal and verify both buttons are present in hitboxes
+    // even though their rects overlap the map grid region.
+    ed.apply_action(&mut gs, EditorAction::ResetFloor);
+    assert_eq!(ed.confirm, EditorConfirm::Reset);
+    let font = load_fredoka_font().unwrap();
+    let mut fonts = FontCache::new(font);
+    let mut cv = Canvas::new(UW, UH);
+    draw_editor(&mut cv, &mut fonts, &gs, &mut ed);
+    let confirm_hb = ed
+        .hitboxes
+        .iter()
+        .find(|h| matches!(h.action, EditorAction::ConfirmReset))
+        .expect("ConfirmReset button hitbox missing");
+    let cancel_hb = ed
+        .hitboxes
+        .iter()
+        .find(|h| matches!(h.action, EditorAction::CancelConfirm))
+        .expect("CancelConfirm button hitbox missing");
+    // Confirm the modal buttons actually overlap the grid (the exact bug that swallowed clicks).
+    assert!(ed.cell_from_point(confirm_hb.rect.x + 10, confirm_hb.rect.y + 10).is_some());
+    ed.apply_action(&mut gs, cancel_hb.action.clone());
+    assert_eq!(ed.confirm, EditorConfirm::None);
+
+    // Door-against-wall check flags broken doors (like old F6).
+    let broken_door_grid = vec![
+        "BBBBBBBBBBBBBBBB".to_string(),
+        "B.P..B=B.....E.B".to_string(),
+        "B....BBB.......B".to_string(),
+        "B..............B".to_string(),
+        "B..............B".to_string(),
+        "B..............B".to_string(),
+        "B..............B".to_string(),
+        "B..............B".to_string(),
+        "B..............B".to_string(),
+        "B..............B".to_string(),
+        "B..............B".to_string(),
+        "B..............B".to_string(),
+        "B..............B".to_string(),
+        "B..............B".to_string(),
+        "B..............B".to_string(),
+        "BBBBBBBBBBBBBBBB".to_string(),
+    ];
+    let bad_val = get_editor_validation_with_triggers(&broken_door_grid, ExitGoal::None, false, false, &[]);
+    assert!(!bad_val.valid);
+    assert!(bad_val.errors.iter().any(|e| e.contains("solid wall")));
+
+    // Audit all 7 factory floors: 0 errors, 0 warnings, exact container spacing.
+    let mut total_u = 0usize;
+    let mut total_h = 0usize;
+    for (i, lvl) in gs.levels.iter().enumerate() {
+        let v = get_editor_validation_with_triggers(
+            &lvl.grid,
+            goal_of(lvl),
+            lvl.boss_key,
+            lvl.floor == "water",
+            &lvl.triggers,
+        );
+        assert!(
+            v.errors.is_empty() && v.warnings.is_empty(),
+            "Floor {} ({}) failed audit: errors={:?}, warnings={:?}",
+            i + 1,
+            lvl.name,
+            v.errors,
+            v.warnings
+        );
+        let count_ch = |ch: char| -> usize {
+            lvl.grid.iter().map(|r| r.chars().filter(|&c| c == ch).count()).sum::<usize>()
+                + lvl.triggers.iter().filter(|t| t.spawn_ch == ch).count()
+        };
+        let s_cnt = count_ch('s');
+        let u_cnt = count_ch('U');
+        let h_cnt = count_ch('H');
+        if i == 0 {
+            assert_eq!(s_cnt + u_cnt + h_cnt, 0, "F1 must have no stars or containers");
+        }
+        if i == 1 || i == 4 {
+            assert_eq!(u_cnt, 1, "F{} must grant 1 Star Container", i + 1);
+        }
+        if i == 1 || i == 3 {
+            assert_eq!(h_cnt, 1, "F{} must grant 1 Heart Container", i + 1);
+        }
+        total_u += u_cnt;
+        total_h += h_cnt;
+    }
+    assert_eq!(total_u, 2, "Campaign should have exactly 2 Star Containers (1->2->3)");
+    assert_eq!(total_h, 2, "Campaign should have exactly 2 Heart Containers (3->4->5)");
 }

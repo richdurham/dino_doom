@@ -179,11 +179,42 @@ pub fn resolve_attack(gs: &mut GameState, a: AttackState) {
         };
         gs.shake = gs.shake.max(amt);
     }
+
+    // Striking a closed door opens it (or triggers the locked-gate message).
+    let mut strike_doors = Vec::new();
+    if let Some(ref w) = gs.world {
+        let gw = w.width;
+        for (&di, d) in &w.doors {
+            if d.open >= 1.0 {
+                continue;
+            }
+            let cx = (di % gw) as f32 + 0.5;
+            let cy = (di / gw) as f32 + 0.5;
+            let dx = cx - gs.player.x;
+            let dy = cy - gs.player.y;
+            let dist = dx.hypot(dy);
+            if dist > a.reach + 0.55 {
+                continue;
+            }
+            let denom = if dist > 0.0 { dist } else { 1.0 };
+            let dot = (dx * gs.player.dir_x + dy * gs.player.dir_y) / denom;
+            if dot < a.arc {
+                continue;
+            }
+            let check_d = (dist - 0.55).max(0.0);
+            if check_d <= 0.0 || w.walls_clear(gs.player.x, gs.player.y, gs.player.x + dx / denom * check_d, gs.player.y + dy / denom * check_d) {
+                strike_doors.push(di);
+            }
+        }
+    }
+    for di in strike_doors {
+        crate::ai::try_open_door_cell(gs, di);
+    }
     // Empty-air swings rely on the natural Claw/Bite whoosh (no cartoonish whiff bonk).
 }
 
 pub fn hurt_dino(gs: &mut GameState, idx: usize, dmg: f32, kind: AttackKind, punish: bool) {
-    let (dtype, was_sleep, is_boss, hp_after, voice, interrupt, armored, push_vec) = {
+    let (dtype, was_sleep, was_stunned, is_boss, hp_after, voice, interrupt, armored, push_vec) = {
         let Some(ref mut w) = gs.world else {
             return;
         };
@@ -222,6 +253,7 @@ pub fn hurt_dino(gs: &mut GameState, idx: usize, dmg: f32, kind: AttackKind, pun
         let actual_dmg = final_dmg.min(hp_before);
 
         let was_sleep = t.state == DinoState::Sleep;
+        let was_stunned = t.state == DinoState::Stun;
         let is_boss = t.is_boss;
         let voice = dt.def().voice;
         let mut interrupt = false;
@@ -276,6 +308,7 @@ pub fn hurt_dino(gs: &mut GameState, idx: usize, dmg: f32, kind: AttackKind, pun
         (
             dt,
             was_sleep,
+            was_stunned,
             is_boss,
             hp_after,
             voice,
@@ -311,10 +344,12 @@ pub fn hurt_dino(gs: &mut GameState, idx: usize, dmg: f32, kind: AttackKind, pun
         gs.push_sfx(SfxKind::Parry);
         gs.tip("stagger", "Clawed it off its strike — bite now!");
     }
-    charge_roar(
-        gs,
-        0.06 + if interrupt { 0.32 } else { 0.0 } + if punish { 0.35 } else { 0.0 },
-    );
+    let gain = if was_stunned {
+        0.02
+    } else {
+        0.04 + if interrupt { 0.18 } else { 0.0 } + if punish { 0.18 } else { 0.0 }
+    };
+    charge_roar(gs, gain);
     if let Some(ref mut w) = gs.world {
         w.move_dino(idx, push_vec.0, push_vec.1, 0.3);
     }
@@ -567,7 +602,7 @@ pub fn scare_off(gs: &mut GameState, idx: usize) {
             false,
         );
     }
-    charge_roar(gs, if is_boss { 0.50 } else { 0.22 });
+    charge_roar(gs, if is_boss { 0.30 } else { 0.12 });
     if is_boss {
         let msg = match dtype {
             DinoType::King => "The Bone King is gone!",
@@ -589,6 +624,9 @@ pub fn do_roar(gs: &mut GameState) {
     }
     if gs.player.roars <= 0 {
         gs.say("No roars left — fight or find a star!", false);
+        return;
+    }
+    if gs.roar_fx > 0.15 {
         return;
     }
     gs.player.roars -= 1;
@@ -614,9 +652,9 @@ pub fn do_roar(gs: &mut GameState) {
                 }
                 let dt = t.dino_type.unwrap();
                 t.stun = if dt == DinoType::King || t.is_boss {
-                    1.6
+                    1.3
                 } else {
-                    3.2
+                    2.5
                 };
                 t.state = DinoState::Stun;
                 t.t = 0.0;
@@ -719,11 +757,28 @@ pub fn pickup(gs: &mut GameState, idx: usize) {
             gs.say("Bone key! Big doors, open up.", true);
         }
         ItemType::Star => {
+            if gs.player.roars < gs.player.max_roars {
+                gs.player.roars += 1;
+                if gs.player.roars >= gs.player.max_roars {
+                    gs.player.roar_meter = 0.0;
+                }
+                gs.push_sfx(SfxKind::Big);
+                gs.say("Roar refilled!", false);
+            } else {
+                gs.total_score += egg_pts;
+                gs.push_sfx(SfxKind::Pick);
+                gs.say(format!("Roar full! +{egg_pts}"), false);
+            }
+        }
+        ItemType::StarContainer => {
             if gs.player.max_roars < 3 {
                 gs.player.max_roars += 1;
                 gs.player.roars = (gs.player.roars + 1).min(gs.player.max_roars);
+                if gs.player.roars >= gs.player.max_roars {
+                    gs.player.roar_meter = 0.0;
+                }
                 gs.push_sfx(SfxKind::Big);
-                gs.say("Roar expanded! (+1 max charge)", true);
+                gs.say("Star Container! +1 max Roar!", true);
             } else if gs.player.roars < gs.player.max_roars {
                 gs.player.roars += 1;
                 if gs.player.roars >= gs.player.max_roars {
@@ -732,9 +787,26 @@ pub fn pickup(gs: &mut GameState, idx: usize) {
                 gs.push_sfx(SfxKind::Big);
                 gs.say("Roar charged up!", false);
             } else {
-                gs.total_score += egg_pts;
-                gs.push_sfx(SfxKind::Pick);
-                gs.say(format!("Roar full! +{egg_pts}"), false);
+                let bonus = gs.scale_pts(150);
+                gs.total_score += bonus;
+                gs.push_sfx(SfxKind::Big);
+                gs.say(format!("Roars maxed! +{bonus}"), false);
+            }
+        }
+        ItemType::HeartContainer => {
+            if gs.player.max_hp < 100.0 {
+                gs.player.max_hp = (gs.player.max_hp + 20.0).min(100.0);
+                gs.player.hp = (gs.player.hp + 20.0).min(gs.player.max_hp);
+                gs.heal_fx = 1.0;
+                gs.push_sfx(SfxKind::Big);
+                gs.say("Heart Container! +1 max heart!", true);
+            } else {
+                let bonus = gs.scale_pts(150);
+                gs.player.hp = gs.player.max_hp;
+                gs.heal_fx = 1.0;
+                gs.total_score += bonus;
+                gs.push_sfx(SfxKind::Big);
+                gs.say(format!("Hearts maxed! +{bonus}"), false);
             }
         }
     }

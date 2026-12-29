@@ -30,6 +30,7 @@ pub struct ValidationResult {
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
     pub tree_issues: HashMap<usize, TreeIssue>,
+    pub issue_tiles: HashMap<usize, &'static str>,
     pub counts: ValidationCounts,
 }
 
@@ -219,6 +220,7 @@ pub fn get_editor_validation_with_triggers(
     let mut trigger_bosses = 0usize;
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
+    let mut issue_tiles: HashMap<usize, &'static str> = HashMap::new();
     let trigger_ids: HashMap<u32, Option<u32>> = triggers
         .iter()
         .map(|tr| (tr.id, tr.after_id))
@@ -241,6 +243,7 @@ pub fn get_editor_validation_with_triggers(
             } else if tiles[tr.spawn_y * gw + tr.spawn_x] != 0
                 || chars_grid[tr.spawn_y][tr.spawn_x] == 'T'
             {
+                issue_tiles.insert(tr.spawn_y * gw + tr.spawn_x, "Trigger spawn is on a solid tile");
                 errors.push(format!(
                     "Trigger #{} spawns on a solid tile ({},{})",
                     tr.id, tr.spawn_x, tr.spawn_y
@@ -253,6 +256,7 @@ pub fn get_editor_validation_with_triggers(
                     if tr.target_x >= gw || tr.target_y >= gh {
                         errors.push(format!("Trigger #{} target tile is out of bounds", tr.id));
                     } else if !is_dino_tile(chars_grid[tr.target_y][tr.target_x]) {
+                        issue_tiles.insert(tr.target_y * gw + tr.target_x, "Trigger target has no enemy");
                         warnings.push(format!(
                             "Trigger #{} waits for enemy at ({},{}) but none is placed there",
                             tr.id, tr.target_x, tr.target_y
@@ -306,6 +310,7 @@ pub fn get_editor_validation_with_triggers(
                     } else {
                         "Tree blocks 1-square path squeeze!"
                     };
+                    issue_tiles.insert(y * gw + x, desc);
                     tree_issues.insert(
                         y * gw + x,
                         TreeIssue {
@@ -380,12 +385,20 @@ pub fn get_editor_validation_with_triggers(
         key_lost = (counts.keys > 0 || (boss_key && (boss_count + trigger_bosses) > 0)) && !key_ok;
         for i in 0..gw * gh {
             let c = chars_grid[i / gw][i % gw];
+            if c == 'k' && !no_gates[i] && key_lost {
+                issue_tiles.entry(i).or_insert("Key cannot be reached before key gate");
+            }
             if c == 'E' && !eff[i] {
                 exit_lost = true;
+                issue_tiles.entry(i).or_insert("Exit cannot be reached from spawn");
             } else if c == '$' && !eff[i] {
                 eggs_lost += 1;
+                issue_tiles.entry(i).or_insert("Egg cannot be reached");
+            } else if matches!(c, 'U' | 'H') && !eff[i] {
+                issue_tiles.entry(i).or_insert("Upgrade container cannot be reached");
             } else if is_dino_tile(c) && !eff[i] {
                 dinos_lost += 1;
+                issue_tiles.entry(i).or_insert("Enemy cannot be reached");
                 if is_boss_tile(c) {
                     bosses_lost += 1;
                 }
@@ -423,10 +436,92 @@ pub fn get_editor_validation_with_triggers(
     }
     let cramped = cramped_mosasaurs(&chars_grid, &tiles, gw, gh, water_floor);
     if cramped > 0 {
+        for y in 0..gh {
+            for x in 0..gw {
+                if chars_grid[y][x] == 'v' {
+                    let wet = |cx: isize, cy: isize| -> bool {
+                        if cx < 0 || cy < 0 || cx >= gw as isize || cy >= gh as isize {
+                            return false;
+                        }
+                        let ux = cx as usize;
+                        let uy = cy as usize;
+                        if tiles[uy * gw + ux] != 0 {
+                            return false;
+                        }
+                        let ch = chars_grid[uy][ux];
+                        ch == '~' || ch == 'D' || ch == 'v' || (water_floor && ch != 'T')
+                    };
+                    let mut seen = vec![false; gw * gh];
+                    let mut stack = vec![(x as isize, y as isize)];
+                    let mut size = 0usize;
+                    seen[y * gw + x] = true;
+                    while let Some((cx, cy)) = stack.pop() {
+                        if size >= MOSA_MIN_WATER {
+                            break;
+                        }
+                        size += 1;
+                        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            let (nx, ny) = (cx + dx, cy + dy);
+                            if wet(nx, ny) {
+                                let j = ny as usize * gw + nx as usize;
+                                if !seen[j] {
+                                    seen[j] = true;
+                                    stack.push((nx, ny));
+                                }
+                            }
+                        }
+                    }
+                    if size < MOSA_MIN_WATER {
+                        issue_tiles.entry(y * gw + x).or_insert("Mosasaurus needs >=25 connected water tiles");
+                    }
+                }
+            }
+        }
         warnings.push(format!(
             "{} mosasaurus(es) (v) with too little water to swim in",
             cramped
         ));
+    }
+    let mut lava_chokes = 0usize;
+    if gh >= 3 && gw >= 3 {
+        for y in 1..(gh - 1) {
+            for x in 1..(gw - 1) {
+                let i = y * gw + x;
+                if tiles[i] == 0
+                    && ((tiles[i - 1] == 4 && tiles[i + 1] == 4)
+                        || (tiles[i - gw] == 4 && tiles[i + gw] == 4))
+                {
+                    lava_chokes += 1;
+                    issue_tiles.entry(i).or_insert("1-tile double-lava choke");
+                }
+            }
+        }
+    }
+    if lava_chokes > 0 {
+        warnings.push(format!("{} 1-tile double-lava choke(s)", lava_chokes));
+    }
+    let mut blocked_doors = 0usize;
+    for &di in &doors {
+        let x = di % gw;
+        let y = di / gw;
+        let open_at = |tx: isize, ty: isize| -> bool {
+            if tx < 0 || ty < 0 || tx >= gw as isize || ty >= gh as isize {
+                return false;
+            }
+            let t = tiles[ty as usize * gw + tx as usize];
+            t == 0 || t == 6 || t == 7
+        };
+        let xi = x as isize;
+        let yi = y as isize;
+        let ns_ok = open_at(xi, yi - 1) && open_at(xi, yi + 1);
+        let ew_ok = open_at(xi - 1, yi) && open_at(xi + 1, yi);
+        if !ns_ok && !ew_ok {
+            blocked_doors += 1;
+            issue_tiles.insert(di, "Door opens into a solid wall");
+        }
+    }
+    if blocked_doors > 0 {
+        errors.push(format!("{} door(s) open into a solid wall", blocked_doors));
     }
     if key_door_count > 0
         && counts.keys == 0
@@ -468,6 +563,7 @@ pub fn get_editor_validation_with_triggers(
         errors,
         warnings,
         tree_issues,
+        issue_tiles,
         counts,
     }
 }

@@ -197,6 +197,18 @@
     "h": 96,
     "canFlash": false
   },
+  "star_container": {
+    "frames": 1,
+    "w": 128,
+    "h": 128,
+    "canFlash": false
+  },
+  "heart_container": {
+    "frames": 1,
+    "w": 128,
+    "h": 128,
+    "canFlash": false
+  },
   "fern": {
     "frames": 1,
     "w": 128,

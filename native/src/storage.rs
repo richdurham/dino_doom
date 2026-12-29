@@ -242,6 +242,10 @@ fn default_saved_max_roars() -> i32 {
     1
 }
 
+fn default_saved_max_hp() -> f32 {
+    60.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedRun {
     pub floor: usize,
@@ -249,6 +253,8 @@ pub struct SavedRun {
     pub roars: i32,
     #[serde(default = "default_saved_max_roars")]
     pub max_roars: i32,
+    #[serde(default = "default_saved_max_hp")]
+    pub max_hp: f32,
     pub easy: bool,
 }
 

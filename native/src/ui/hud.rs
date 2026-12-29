@@ -273,8 +273,8 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
     let vy = if gs.touch_on { 62 } else { 16 };
 
     // Row 1: Pixel-retro heart containers (full / half / empty) with low-HP heartbeat pulse
-    let hearts = 5;
-    let per = gs.player.max_hp / hearts as f32;
+    let per = 20.0f32;
+    let hearts = (gs.player.max_hp / per).round().clamp(1.0, 6.0) as i32;
     let low_hp = gs.player.hp > 0.0 && gs.player.hp <= per * 1.5;
     let pulse = if low_hp {
         0.5 + 0.5 * (w.time * 9.0).sin()

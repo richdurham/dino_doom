@@ -162,9 +162,14 @@ fn level_goals_and_boss_key() {
         .expect("locked gate next to exit");
     gs.player.x = (gate_cell % gw) as f32 + 0.5;
     gs.player.y = (gate_cell / gw) as f32 + 1.5;
+    // Face north and bump into the locked gate (doors no longer auto-open just standing nearby).
+    gs.player.ang = -PI / 2.0;
+    gs.player.update_basis();
+    gs.input.fwd = 1.0;
     for _ in 0..90 {
         gs.update(1.0 / 60.0);
     }
+    gs.input.fwd = 0.0;
     let w = gs.world.as_ref().unwrap();
     assert!(w.doors.get(&gate_cell).unwrap().open >= 1.0);
     assert!(!w.solid_at((gate_cell % gw) as f32 + 0.5, (gate_cell / gw) as f32 + 0.5));
@@ -1467,11 +1472,14 @@ fn glassmere_lake_water_boss_gate_and_hidden_carno() {
         .expect("Glassmere Lake must have Carnotaurus boss");
     let (cx, cy) = (w.things[carno_idx].x, w.things[carno_idx].y);
 
-    // Hidden from spawn, lake center, and NE gate approach
+    // Hidden from spawn, lake center, NE gate approach, SW sandbar, Central Atoll, and cove entrance
     for (px, py, label) in [
         (w.spawn.0, w.spawn.1, "spawn"),
         (10.5, 10.5, "lake center"),
         (21.5, 3.5, "NE gate approach"),
+        (11.5, 26.5, "SW sandbar"),
+        (15.5, 13.5, "Central Atoll"),
+        (28.5, 29.5, "SE cove entrance"),
     ] {
         assert!(
             !w.los_clear(px, py, cx, cy),
@@ -1489,9 +1497,9 @@ fn glassmere_lake_water_boss_gate_and_hidden_carno() {
         "Carnotaurus should remain asleep while player is far away"
     );
 
-    // Approaching its SE peninsula wakes it up
-    gs.player.x = 27.0;
-    gs.player.y = 26.5;
+    // Rounding the inner baffle inside the SE cove wakes it up
+    gs.player.x = 28.5;
+    gs.player.y = 24.5;
     gs.player.inv_t = 1e9;
     for _ in 0..10 {
         update_dino(&mut gs, carno_idx, 1.0 / 60.0);
@@ -1499,7 +1507,7 @@ fn glassmere_lake_water_boss_gate_and_hidden_carno() {
     assert_ne!(
         gs.world.as_ref().unwrap().things[carno_idx].state,
         DinoState::Sleep,
-        "Carnotaurus should wake once player approaches SE peninsula"
+        "Carnotaurus should wake once player rounds the SE cove corner"
     );
 }
 
@@ -2063,12 +2071,29 @@ fn roar_meter_and_star_expansion() {
     assert_eq!(gs.player.roars, 1);
     assert_eq!(gs.player.roar_meter, 0.0);
 
-    // Star pickups expand max_roars 1 -> 2 -> 3 with filled charge
+    // Player starts a new game with 3 hearts (60 HP) and 1 Roar
+    gs.start_game(false);
+    assert_eq!(gs.player.max_hp, 60.0);
+    assert_eq!(gs.player.hp, 60.0);
+    assert_eq!(gs.player.max_roars, 1);
+
+    // Star ('s') is strictly a Roar Refill and does NOT expand max_roars
     let star_pos = (gs.player.x, gs.player.y);
+    gs.player.roars = 0;
     gs.world
         .as_mut()
         .unwrap()
         .spawn_item(ItemType::Star, star_pos.0, star_pos.1, &mut gs.rng);
+    let idx_refill = gs.world.as_ref().unwrap().things.len() - 1;
+    pickup(&mut gs, idx_refill);
+    assert_eq!(gs.player.max_roars, 1);
+    assert_eq!(gs.player.roars, 1);
+
+    // Star Container ('U') pickups expand max_roars 1 -> 2 -> 3 with filled charge
+    gs.world
+        .as_mut()
+        .unwrap()
+        .spawn_item(ItemType::StarContainer, star_pos.0, star_pos.1, &mut gs.rng);
     let idx1 = gs.world.as_ref().unwrap().things.len() - 1;
     pickup(&mut gs, idx1);
     assert_eq!(gs.player.max_roars, 2);
@@ -2077,7 +2102,7 @@ fn roar_meter_and_star_expansion() {
     gs.world
         .as_mut()
         .unwrap()
-        .spawn_item(ItemType::Star, star_pos.0, star_pos.1, &mut gs.rng);
+        .spawn_item(ItemType::StarContainer, star_pos.0, star_pos.1, &mut gs.rng);
     let idx2 = gs.world.as_ref().unwrap().things.len() - 1;
     pickup(&mut gs, idx2);
     assert_eq!(gs.player.max_roars, 3);
@@ -2093,6 +2118,32 @@ fn roar_meter_and_star_expansion() {
     pickup(&mut gs, idx3);
     assert_eq!(gs.player.max_roars, 3);
     assert_eq!(gs.total_score, s0 + 50);
+
+    // Heart Container ('H') expands max_hp 60 -> 80 -> 100 with filled heart
+    gs.world
+        .as_mut()
+        .unwrap()
+        .spawn_item(ItemType::HeartContainer, star_pos.0, star_pos.1, &mut gs.rng);
+    let ih1 = gs.world.as_ref().unwrap().things.len() - 1;
+    pickup(&mut gs, ih1);
+    assert_eq!(gs.player.max_hp, 80.0);
+    assert_eq!(gs.player.hp, 80.0);
+
+    // Retrying the same floor reverts an in-floor Heart Container pickup
+    gs.load_level(0, true);
+    assert_eq!(gs.player.max_hp, 60.0);
+
+    // Earning a Heart Container and advancing to the next floor persists it
+    gs.world
+        .as_mut()
+        .unwrap()
+        .spawn_item(ItemType::HeartContainer, gs.player.x, gs.player.y, &mut gs.rng);
+    let ih2 = gs.world.as_ref().unwrap().things.len() - 1;
+    pickup(&mut gs, ih2);
+    assert_eq!(gs.player.max_hp, 80.0);
+    gs.load_level(1, false);
+    assert_eq!(gs.player.max_hp, 80.0);
+    assert_eq!(gs.player.hp, 80.0);
 }
 
 #[test]
@@ -2182,16 +2233,16 @@ fn variable_grid_sizes_and_spawn_triggers() {
         SpawnTrigger {
             id: 1,
             cond: TriggerCond::KillEnemy,
-            target_x: 19,
-            target_y: 21,
+            target_x: 17,
+            target_y: 20,
             target_ch: None,
             after_id: None,
             delay: 0.0,
             spawn_ch: 'r',
             count: 1,
             at: SpawnAt::Tile,
-            spawn_x: 19,
-            spawn_y: 20,
+            spawn_x: 17,
+            spawn_y: 19,
             msg: "Backup!".to_string(),
         },
         SpawnTrigger {
@@ -2220,7 +2271,7 @@ fn variable_grid_sizes_and_spawn_triggers() {
         .unwrap()
         .things
         .iter()
-        .position(|t| t.spawn_tile == Some((19, 21)))
+        .position(|t| t.spawn_tile == Some((17, 20)))
         .expect("trike spawn tile");
     scare_off(&mut gs, trike_i);
     rex_rumble::combat::tick_triggers(&mut gs, 0.05); // fires T1, arms T2
@@ -2321,5 +2372,302 @@ fn hud_advice_message_durations_are_readable() {
 
     gs.say("Big banner", true);
     let big_life = gs.msgs.last().unwrap().life;
-    assert!(big_life >= 5.0, "big HUD banner too brief: {big_life}");
+    assert!(
+        big_life >= 5.0,
+        "big HUD banner too brief: {big_life}"
+    );
+}
+
+#[test]
+fn elite_carno_stats_and_roar_repeat_guard() {
+    let mut gs = make_game();
+    gs.load_level(0, false);
+    gs.mode = GameMode::Play;
+    {
+        let w = gs.world.as_mut().unwrap();
+        w.things.clear();
+        w.solid_indices.clear();
+        w.spawn_dino(DinoType::Carnotaurus, 5.5, 5.5, false, &mut gs.rng);
+        w.spawn_dino(DinoType::Carnotaurus, 7.5, 5.5, true, &mut gs.rng);
+        assert_eq!(w.things[0].max_hp, 205.0);
+        assert!((w.things[0].scale - 1.16).abs() < 1e-4);
+        assert_eq!(w.things[1].max_hp, (DinoType::Carnotaurus.def().hp * 1.4).floor());
+    }
+
+    // Roar repeat guard prevents immediate accidental double-spend
+    gs.player.max_roars = 3;
+    gs.player.roars = 3;
+    gs.roar_fx = 0.0;
+    rex_rumble::combat::do_roar(&mut gs);
+    assert_eq!(gs.player.roars, 2);
+    rex_rumble::combat::do_roar(&mut gs);
+    assert_eq!(gs.player.roars, 2, "repeat guard should block double roar during roar_fx");
+}
+
+#[test]
+fn pause_music_toggle_label_reflects_state() {
+    use rex_rumble::assets::load_fredoka_font;
+    use rex_rumble::ui::menus::{draw_menu, MenuState};
+    use rex_rumble::ui::{Canvas, FontCache, UH, UW};
+
+    let font = load_fredoka_font().unwrap();
+    let mut fonts = FontCache::new(font);
+    let mut gs = make_game();
+    gs.load_level(0, false);
+    gs.mode = GameMode::Paused;
+
+    let mut ms_on = MenuState::default();
+    let mut c_on = Canvas::new(UW, UH);
+    gs.set.music = true;
+    draw_menu(&mut c_on, &mut fonts, &gs, &mut ms_on);
+
+    let mut ms_off = MenuState::default();
+    let mut c_off = Canvas::new(UW, UH);
+    gs.set.music = false;
+    draw_menu(&mut c_off, &mut fonts, &gs, &mut ms_off);
+    assert_ne!(c_on.buf, c_off.buf, "Pause screen music toggle label should change with state");
+
+    let menus_src = include_str!("../src/ui/menus.rs");
+    assert!(menus_src.contains(r#"if gs.set.music { "Music: ON" } else { "Music: OFF" }"#));
+    assert!(!menus_src.contains(r#"if gs.set.music { "Music off" } else { "Music on" }"#));
+}
+
+#[test]
+fn doors_require_bump_or_strike_and_auto_close() {
+    let mut gs = make_game();
+    gs.load_level(1, false); // Fernback Ruins (has normal '=' doors)
+    gs.mode = GameMode::Play;
+    let gw = gs.world.as_ref().unwrap().width;
+    let door_idx = gs
+        .world
+        .as_ref()
+        .unwrap()
+        .doors
+        .iter()
+        .find(|(_, d)| !d.locked)
+        .map(|(&i, _)| i)
+        .expect("unlocked door");
+    let dx = (door_idx % gw) as f32 + 0.5;
+    let dy = (door_idx / gw) as f32 + 0.5;
+    let w = gs.world.as_ref().unwrap();
+    let (ox, oy, ang) = if !w.solid_at(dx, dy + 1.0) {
+        (dx, dy + 1.35, -PI / 2.0)
+    } else if !w.solid_at(dx, dy - 1.0) {
+        (dx, dy - 1.35, PI / 2.0)
+    } else if !w.solid_at(dx + 1.0, dy) {
+        (dx + 1.35, dy, PI)
+    } else {
+        (dx - 1.35, dy, 0.0)
+    };
+
+    // 1. Passing nearby without bumping or striking must NOT open the door.
+    gs.player.x = ox;
+    gs.player.y = oy;
+    gs.player.ang = ang;
+    gs.player.update_basis();
+    for _ in 0..45 {
+        gs.update(1.0 / 60.0);
+    }
+    assert_eq!(gs.world.as_ref().unwrap().doors[&door_idx].open, 0.0);
+
+    // 2. Claw strike opens the door.
+    rex_rumble::combat::attack(&mut gs, AttackKind::Claw);
+    for _ in 0..60 {
+        gs.update(1.0 / 60.0);
+    }
+    assert!(
+        gs.world.as_ref().unwrap().doors[&door_idx].open >= 1.0,
+        "striking a door with Claw should open it"
+    );
+
+    // 3. Moving away lets the door auto-close cleanly.
+    gs.player.x = 1.5;
+    gs.player.y = 2.5;
+    for _ in 0..240 {
+        gs.update(1.0 / 60.0);
+    }
+    assert_eq!(
+        gs.world.as_ref().unwrap().doors[&door_idx].open,
+        0.0,
+        "door should auto-close after Rex leaves"
+    );
+}
+
+#[test]
+fn mosasaurus_actively_turns_and_strikes_instead_of_circling() {
+    let mut gs = make_game();
+    gs.load_level(3, false); // Glassmere Lake
+    gs.mode = GameMode::Play;
+    let idx = {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..(w.height - 1) {
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
+                w.depth[y * w.width + x] = DEEP;
+            }
+        }
+        w.doors.clear();
+        w.things.clear();
+        w.solid_indices.clear();
+        w.mosa_hold = 0.0;
+        w.spawn_dino(DinoType::Mosasaurus, 12.5, 12.5, false, &mut gs.rng);
+        w.things[0].state = DinoState::Chase;
+        w.things[0].angle = PI * 0.65; // start angled away/sideways
+        0
+    };
+    gs.player.x = 15.5;
+    gs.player.y = 12.5;
+    gs.player.inv_t = 1e9;
+    let mut initiated = false;
+    for _ in 0..300 {
+        update_dino(&mut gs, idx, 1.0 / 60.0);
+        let t = &gs.world.as_ref().unwrap().things[idx];
+        if t.coil > 0.0 || t.lunging > 0.0 {
+            initiated = true;
+            break;
+        }
+    }
+    assert!(initiated, "Mosasaurus should line up and initiate a strike within 5s");
+}
+
+#[test]
+fn bite_lunge_does_not_phase_through_spino() {
+    let mut gs = make_game();
+    gs.load_level(6, false); // The Iron Forge
+    gs.mode = GameMode::Play;
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..(w.height - 1) {
+            for x in 1..(w.width - 1) {
+                w.tiles[y * w.width + x] = 0;
+            }
+        }
+        w.doors.clear();
+        w.things.clear();
+        w.solid_indices.clear();
+        w.spawn_dino(DinoType::Spino, 15.5, 15.5, true, &mut gs.rng);
+        w.things[0].state = DinoState::Stun;
+        w.things[0].stun = 10.0;
+    }
+    gs.player.x = 15.5;
+    gs.player.y = 17.0;
+    gs.player.ang = -PI / 2.0; // face straight north at Robo-Spino
+    gs.player.update_basis();
+    gs.player.inv_t = 1e9;
+    for _ in 0..6 {
+        rex_rumble::combat::attack(&mut gs, AttackKind::Bite);
+        for _ in 0..40 {
+            gs.update(1.0 / 60.0);
+        }
+    }
+    let spino = &gs.world.as_ref().unwrap().things[0];
+    let dist = (gs.player.x - spino.x).hypot(gs.player.y - spino.y);
+    assert!(
+        dist >= 0.78,
+        "Rex should stay blocked by Robo-Spino body (dist={dist:.3})"
+    );
+    assert!(
+        gs.player.y > spino.y,
+        "Rex must never phase behind Robo-Spino via Bite lunge (py={}, sy={})",
+        gs.player.y,
+        spino.y
+    );
+}
+
+#[test]
+fn new_shore_and_container_assets_load_and_f4_uses_shore() {
+    let art = ArtBank::load_embedded().expect("art bank");
+    let shore = art.textures.get("shore").expect("shore texture");
+    assert_eq!((shore.w, shore.h), (256, 256));
+    assert!(art.sprites.contains_key("star_container"));
+    assert!(art.sprites.contains_key("heart_container"));
+    assert_eq!(art.wall_tex_keys[12], Some("shore"));
+
+    let mut gs = make_game();
+    let f4 = &gs.levels[3];
+    assert!(f4.grid[0].chars().all(|c| c == 'F'), "F4 north border should use shore wall 'F'");
+    assert!(f4.grid[f4.grid.len() - 1].chars().all(|c| c == 'F'), "F4 south border should use shore wall 'F'");
+
+    // Render Glassmere Lake facing straight north at the 'F' forest wall (ceilH=2.9)
+    gs.load_level(3, false);
+    gs.set.behind = true;
+    gs.player.view = 1.0;
+    gs.player.x = 5.5;
+    gs.player.y = 4.5;
+    gs.player.ang = -PI / 2.0;
+    gs.player.update_basis();
+    let mut buf = vec![0u32; RW * RH];
+    let mut zbuf = [0.0f32; RW];
+    let w = gs.world.as_ref().unwrap();
+    let cam = camera(&gs.player, w, 0.0);
+    render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+
+    // Sample across the forest wall span (x=200..440) along the upper half (y=25..110):
+    // individual vertical pine trunks are thin, whereas a tiled earth bank spans every column of a row!
+    let mut green_total = 0usize;
+    let mut max_brown_row = 0usize;
+    let span = 200..440usize;
+    for y in 25..110 {
+        let mut row_brown = 0usize;
+        for x in span.clone() {
+            let px = buf[y * RW + x];
+            let r = (px & 0xff) as i32;
+            let g = ((px >> 8) & 0xff) as i32;
+            let b = ((px >> 16) & 0xff) as i32;
+            if g > r + 4 && g > b + 4 {
+                green_total += 1;
+            } else if r > g + 8 && r > b + 8 {
+                row_brown += 1;
+            }
+        }
+        if row_brown > max_brown_row {
+            max_brown_row = row_brown;
+        }
+    }
+    let span_w = span.len();
+    assert!(
+        green_total > span_w * 50,
+        "upper forest wall should be predominantly green foliage (green={green_total})"
+    );
+    assert!(
+        max_brown_row < span_w / 3,
+        "upper forest wall must not contain a horizontal tiled brown bank band (max_brown_row={max_brown_row}/{span_w})"
+    );
+}
+
+#[test]
+#[ignore]
+fn export_shore_wall_preview_png() {
+    let art = ArtBank::load_embedded().expect("art bank");
+    let mut gs = make_game();
+    gs.load_level(3, false);
+    gs.set.behind = true;
+    gs.player.view = 1.0;
+    gs.player.x = 5.5;
+    gs.player.y = 4.5;
+    gs.player.ang = -PI / 2.0;
+    gs.player.update_basis();
+    let mut buf = vec![0u32; RW * RH];
+    let mut zbuf = [0.0f32; RW];
+    let w = gs.world.as_ref().unwrap();
+    let cam = camera(&gs.player, w, 0.0);
+    render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+
+    let out_dir = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch";
+    std::fs::create_dir_all(out_dir).unwrap();
+    let out_path = format!("{out_dir}/shore_wall_preview.png");
+    let file = std::fs::File::create(&out_path).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), RW as u32, RH as u32);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().unwrap();
+    let mut rgba = Vec::with_capacity(RW * RH * 4);
+    for &px in &buf {
+        rgba.push((px & 0xff) as u8);
+        rgba.push(((px >> 8) & 0xff) as u8);
+        rgba.push(((px >> 16) & 0xff) as u8);
+        rgba.push(255);
+    }
+    writer.write_image_data(&rgba).unwrap();
+    println!("Wrote {out_path}");
 }

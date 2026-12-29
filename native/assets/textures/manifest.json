@@ -142,5 +142,11 @@
     "h": 128,
     "unitScale": 21.333333333333332,
     "flatLit": true
+  },
+  "shore": {
+    "w": 256,
+    "h": 256,
+    "unitScale": 256,
+    "flatLit": false
   }
 }

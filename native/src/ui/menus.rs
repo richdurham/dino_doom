@@ -571,7 +571,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     ("Controls", true, true, UiAction::OpenControls),
                     ("Settings", true, true, UiAction::OpenSettings),
                     (
-                        if gs.set.music { "Music off" } else { "Music on" },
+                        if gs.set.music { "Music: ON" } else { "Music: OFF" },
                         true,
                         true,
                         UiAction::ToggleMusic,
@@ -583,7 +583,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     ("Controls", true, true, UiAction::OpenControls),
                     ("Settings", true, true, UiAction::OpenSettings),
                     (
-                        if gs.set.music { "Music off" } else { "Music on" },
+                        if gs.set.music { "Music: ON" } else { "Music: OFF" },
                         true,
                         true,
                         UiAction::ToggleMusic,

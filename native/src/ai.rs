@@ -332,12 +332,13 @@ fn update_mosa(gs: &mut GameState, idx: usize, dt: f32, dist: f32, to_you: f32, 
     let start_strike = {
         let w = gs.world.as_ref().unwrap();
         let t = &w.things[idx];
+        let need = (dist - d.reach - 0.15).max(0.5);
         !(w.mosa_hold > 0.0)
-            && dist > MOSA_RANGE_MIN
-            && dist < MOSA_RANGE_MAX
-            && off.abs() < 0.55
-            && gs.rng.next_f32() < dt * 5.0
-            && swim_room(w, t.id, t.x, t.y, t.angle, dist - d.reach) >= dist - d.reach - 0.01
+            && dist >= MOSA_RANGE_MIN
+            && dist <= MOSA_RANGE_MAX
+            && off.abs() < 0.72
+            && gs.rng.next_f32() < dt * 9.0
+            && swim_room(w, t.id, t.x, t.y, t.angle, need) >= need - 0.01
             && w.los_clear(t.x, t.y, gs.player.x, gs.player.y)
     };
     if start_strike {
@@ -348,8 +349,9 @@ fn update_mosa(gs: &mut GameState, idx: usize, dt: f32, dist: f32, to_you: f32, 
     }
 
     let w = gs.world.as_mut().unwrap();
-    let want = if dist < 2.6 && off.abs() > 0.9 {
-        w.things[idx].angle
+    // If too close and misaligned, deliberately turn away to open attack distance instead of circling forever.
+    let want = if dist < 2.2 && off.abs() > 0.72 {
+        to_you + PI
     } else {
         to_you
     };
@@ -539,7 +541,12 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
             (do_hit, do_bonk)
         };
         if do_hit {
-            crate::combat::hurt_player(gs, d.dmg);
+            let base_dmg = if !is_boss && dtype == DinoType::Carnotaurus {
+                16.0
+            } else {
+                d.dmg
+            };
+            crate::combat::hurt_player(gs, base_dmg);
         } else if do_bonk {
             gs.emit_dino_sfx(idx, SfxKind::Bonk);
         }
@@ -637,7 +644,12 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
             if bonk {
                 gs.emit_dino_sfx(idx, SfxKind::Bonk);
             } else if hit {
-                crate::combat::hurt_player(gs, d.dmg * 1.25);
+                let base_dmg = if !is_boss && dtype == DinoType::Carnotaurus {
+                    16.0
+                } else {
+                    d.dmg
+                };
+                crate::combat::hurt_player(gs, base_dmg * 1.25);
             }
             return;
         }
@@ -2083,35 +2095,43 @@ impl GameState {
                 false,
                 None,
             );
+            w.resolve_player_dino_collision(&mut self.player.x, &mut self.player.y, 0.26, mx, my);
         }
-        // Slight forward lunge during Bite pre-snap so 2x punishes connect crisply in 3rd-person.
+        // Slight forward lunge during Bite pre-snap so 2x punishes connect crisply in 3rd-person,
+        // while still respecting living dino/boss bodies so Rex cannot phase through them.
         if let Some((t, at)) = bite_state {
             if t < at {
                 let lunge_spd = if deep { 1.1 } else { 2.2 };
+                let ldx = self.player.dir_x * lunge_spd * dt;
+                let ldy = self.player.dir_y * lunge_spd * dt;
                 let w = self.world.as_ref().unwrap();
                 w.move_circle_xy(
                     &mut self.player.x,
                     &mut self.player.y,
-                    self.player.dir_x * lunge_spd * dt,
-                    self.player.dir_y * lunge_spd * dt,
+                    ldx,
+                    ldy,
                     0.26,
                     false,
                     None,
                 );
+                w.resolve_player_dino_collision(&mut self.player.x, &mut self.player.y, 0.26, ldx, ldy);
             }
         }
         // Apply gentle lava-wall repel impulse
         if self.player.lava_push_x.abs() > 0.01 || self.player.lava_push_y.abs() > 0.01 {
+            let lpx = self.player.lava_push_x * dt;
+            let lpy = self.player.lava_push_y * dt;
             let w = self.world.as_ref().unwrap();
             w.move_circle_xy(
                 &mut self.player.x,
                 &mut self.player.y,
-                self.player.lava_push_x * dt,
-                self.player.lava_push_y * dt,
+                lpx,
+                lpy,
                 0.26,
                 false,
                 None,
             );
+            w.resolve_player_dino_collision(&mut self.player.x, &mut self.player.y, 0.26, lpx, lpy);
             let decay = (-dt * 14.0).exp();
             self.player.lava_push_x *= decay;
             self.player.lava_push_y *= decay;
@@ -2238,9 +2258,15 @@ impl GameState {
             }
         }
 
-        // Doors
+        // Doors: open only on bump or attack strike, and auto-close after Rex & dinos clear them.
         let mut door_msgs = Vec::new();
         let mut door_sfx = false;
+        let move_mag = mx.hypot(my);
+        let (mdx, mdy) = if move_mag > 1e-4 {
+            (mx / move_mag, my / move_mag)
+        } else {
+            (0.0, 0.0)
+        };
         {
             let w = self.world.as_mut().unwrap();
             let px = self.player.x;
@@ -2249,11 +2275,28 @@ impl GameState {
             let outdoor = w.is_outdoor;
             let boss_key = w.boss_key;
             let has_keys = self.player.keys > 0;
+            // Collect living dino positions for doorway clearance check.
+            let dino_pos: Vec<(f32, f32)> = w
+                .things
+                .iter()
+                .filter(|t| t.kind == ThingKind::Dino && t.alive && t.state != DinoState::Poof)
+                .map(|t| (t.x, t.y))
+                .collect();
             for (&i, d) in w.doors.iter_mut() {
-                let dx2 = (i % gw) as f32 + 0.5 - px;
-                let dy2 = (i / gw) as f32 + 0.5 - py;
+                let gx = (i % gw) as f32;
+                let gy = (i / gw) as f32;
+                let dcx = gx + 0.5;
+                let dcy = gy + 0.5;
+                let dx2 = dcx - px;
+                let dy2 = dcy - py;
                 let dd = dx2.hypot(dy2);
-                if d.open < 1.0 && dd < 2.2 {
+                let cx = px.clamp(gx, gx + 1.0);
+                let cy = py.clamp(gy, gy + 1.0);
+                let edge_d = (px - cx).hypot(py - cy);
+                let pressing = move_mag > 1e-4
+                    && ((mdx * dx2 + mdy * dy2) / dd.max(1e-4) > 0.35 || edge_d < 0.28);
+                let bumping = d.open < 1.0 && !d.moving && edge_d < 0.34 && pressing;
+                if bumping {
                     if d.locked && !has_keys {
                         if !d.nagged {
                             d.nagged = true;
@@ -2268,10 +2311,12 @@ impl GameState {
                                 format!("Locked. {hint}")
                             });
                         }
-                    } else if !d.moving {
+                    } else {
                         d.moving = true;
+                        d.close_t = 0.0;
                         door_sfx = true;
                         if d.locked {
+                            d.locked = false;
                             door_msgs.push(
                                 if outdoor {
                                     "The bone gate unlatches!"
@@ -2283,8 +2328,31 @@ impl GameState {
                         }
                     }
                 }
-                if d.moving && d.open < 1.0 {
-                    d.open = (d.open + dt * 2.0).min(1.0);
+                if d.moving {
+                    d.open = (d.open + dt * 2.2).min(1.0);
+                    if d.open >= 1.0 {
+                        d.moving = false;
+                        d.close_t = 1.6;
+                    }
+                } else if d.open > 0.0 {
+                    let occupied = dd < 1.25
+                        || dino_pos
+                            .iter()
+                            .any(|&(ox, oy)| (ox - dcx).hypot(oy - dcy) < 0.95);
+                    if occupied {
+                        d.close_t = 1.6;
+                        if d.open < 1.0 {
+                            d.moving = true;
+                            door_sfx = true;
+                        }
+                    } else if d.close_t > 0.0 {
+                        d.close_t -= dt;
+                    } else {
+                        d.open = (d.open - dt * 1.6).max(0.0);
+                        if d.open == 0.0 {
+                            d.nagged = false;
+                        }
+                    }
                 }
             }
         }
@@ -2399,6 +2467,13 @@ impl GameState {
                 }
             }
 
+            w.resolve_player_dino_collision(
+                &mut self.player.x,
+                &mut self.player.y,
+                0.26,
+                self.player.dir_x,
+                self.player.dir_y,
+            );
             if !(w.prune_at > w.time) {
                 w.prune_at = w.time + 1.0;
                 w.prune_effects();
@@ -2411,5 +2486,62 @@ impl GameState {
                 self.msgs.remove(i);
             }
         }
+    }
+}
+
+/// Attempt to open a door cell (called when the player strikes a door with Claw or Bite).
+pub fn try_open_door_cell(gs: &mut GameState, door_idx: usize) {
+    let mut msg: Option<String> = None;
+    let mut play_sfx = false;
+    {
+        let Some(ref mut w) = gs.world else {
+            return;
+        };
+        let outdoor = w.is_outdoor;
+        let boss_key = w.boss_key;
+        let has_keys = gs.player.keys > 0;
+        let Some(d) = w.doors.get_mut(&door_idx) else {
+            return;
+        };
+        if d.open >= 1.0 {
+            d.close_t = 1.6;
+            return;
+        }
+        if d.locked && !has_keys {
+            if !d.nagged {
+                d.nagged = true;
+                let hint = if boss_key {
+                    "The boss has the bone key."
+                } else {
+                    "Find the bone key."
+                };
+                msg = Some(if outdoor {
+                    format!("Locked bone gate. {hint}")
+                } else {
+                    format!("Locked. {hint}")
+                });
+            }
+        } else {
+            d.moving = true;
+            d.close_t = 0.0;
+            play_sfx = true;
+            if d.locked {
+                d.locked = false;
+                msg = Some(
+                    if outdoor {
+                        "The bone gate unlatches!"
+                    } else {
+                        "The bone key fits!"
+                    }
+                    .to_string(),
+                );
+            }
+        }
+    }
+    if play_sfx {
+        gs.push_sfx(SfxKind::Door);
+    }
+    if let Some(m) = msg {
+        gs.say(m, false);
     }
 }

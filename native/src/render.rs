@@ -1185,6 +1185,10 @@ pub fn render_world_sized(
         let hm = th as i32 - 1;
         let tsh = tw.trailing_zeros();
 
+        let full_height = tile == 12;
+        if full_height {
+            wall_x /= ceil_h.max(1.0);
+        }
         wall_x -= wall_x.floor();
         let mut tex_x = (wall_x * tw as f32) as i32 & wm;
         if side == 0 && rd_x > 0.0 {
@@ -1204,7 +1208,11 @@ pub fn render_world_sized(
         }
         let bank = &bank_tex.shades[sh];
 
-        let step = (th as f32 * ceil_h) / line_h;
+        let step = if full_height {
+            th as f32 / line_h
+        } else {
+            (th as f32 * ceil_h) / line_h
+        };
         let mut tex_pos = (y0 - orig_y0) as f32 * step;
         if y0 < 0 {
             tex_pos += (-y0) as f32 * step;
@@ -1215,7 +1223,11 @@ pub fn render_world_sized(
         }
         let mut o = y0 as usize * rw + x;
         for _ in y0..y1 {
-            let ty = ((tex_pos as i32) & hm) as usize;
+            let ty = if full_height {
+                (tex_pos as i32).clamp(0, hm) as usize
+            } else {
+                ((tex_pos as i32) & hm) as usize
+            };
             buf[o] = bank[(ty << tsh) + tx];
             tex_pos += step;
             o += rw;
@@ -1474,6 +1486,10 @@ pub fn render_world_sized(
             let hm = th as i32 - 1;
             let tsh = tw.trailing_zeros();
 
+            let full_height = cut.tile == 12;
+            if full_height {
+                wall_x /= ceil_h.max(1.0);
+            }
             wall_x -= wall_x.floor();
             let mut tex_x = (wall_x * tw as f32) as i32 & wm;
             if cut.side == 0 && rd_x > 0.0 {
@@ -1493,7 +1509,11 @@ pub fn render_world_sized(
             }
             let bank = &bank_tex.shades[sh];
 
-            let step = (th as f32 * ceil_h) / line_h;
+            let step = if full_height {
+                th as f32 / line_h
+            } else {
+                (th as f32 * ceil_h) / line_h
+            };
             let mut tex_pos = (y0 - orig_y0) as f32 * step;
             if y0 < 0 {
                 tex_pos += (-y0) as f32 * step;
@@ -1509,7 +1529,11 @@ pub fn render_world_sized(
                 if yi == orig_y0 || yi == orig_y1 - 1 {
                     buf[o] = blend_over_alpha(buf[o], crate::constants::INK, edge_a);
                 } else {
-                    let ty = ((tex_pos as i32) & hm) as usize;
+                    let ty = if full_height {
+                        (tex_pos as i32).clamp(0, hm) as usize
+                    } else {
+                        ((tex_pos as i32) & hm) as usize
+                    };
                     buf[o] = blend_over_alpha(buf[o], bank[(ty << tsh) + tx], a);
                 }
                 tex_pos += step;

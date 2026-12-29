@@ -11,7 +11,10 @@ use crate::storage::{
     custom_levels_to_json, load_custom_levels_from_str, take_levels_dirty, take_settings_dirty,
     BindAction, Settings,
 };
-use crate::ui::editor::{draw_editor, EditorAction, EditorConfirm, EditorFocus, EditorState};
+use crate::ui::editor::{
+    draw_editor, EditorAction, EditorConfirm, EditorFocus, EditorState, EditorTextEdit, EditorTool,
+    GridPickMode,
+};
 use crate::ui::hud::draw_hud;
 use crate::ui::menus::{draw_menu, spatial_menu_move, MenuState, UiAction};
 use crate::ui::{blend_u32, Canvas, FontCache, Rect, UH, UW};
@@ -633,13 +636,20 @@ impl WebApp {
             }
         }
 
-        if self.gs.mode == GameMode::Editor && self.ed.editing_name {
+        if self.gs.mode == GameMode::Editor && self.ed.is_text_editing() {
             match key_name {
-                "Backspace" => {
-                    self.gs.levels[self.ed.floor_idx].name.pop();
-                }
+                "Backspace" => match self.ed.text_edit {
+                    EditorTextEdit::FloorName => { self.gs.levels[self.ed.floor_idx].name.pop(); }
+                    EditorTextEdit::FloorSub => { self.gs.levels[self.ed.floor_idx].sub.pop(); }
+                    EditorTextEdit::TriggerMsg => {
+                        if let Some(tr) = self.gs.levels[self.ed.floor_idx].triggers.get_mut(self.ed.selected_trigger) {
+                            tr.msg.pop();
+                        }
+                    }
+                    EditorTextEdit::None => {}
+                },
                 "Return" | "Escape" => {
-                    self.ed.editing_name = false;
+                    self.ed.text_edit = EditorTextEdit::None;
                     self.ed.save_current(&mut self.gs);
                 }
                 _ => {}
@@ -669,7 +679,7 @@ impl WebApp {
                     self.gs.push_sfx(SfxKind::UiBack);
                 } else if self.ed.focus == EditorFocus::Ui {
                     self.ed.focus = EditorFocus::Grid;
-                    self.ed.editing_name = false;
+                    self.ed.text_edit = EditorTextEdit::None;
                     self.gs.push_sfx(SfxKind::UiMove);
                 } else {
                     self.gs.push_sfx(SfxKind::UiBack);
@@ -699,6 +709,7 @@ impl WebApp {
                             (true, EditorConfirm::PlaytestWithErrors) => {
                                 EditorAction::ConfirmPlaytest
                             }
+                            (true, EditorConfirm::ShrinkSize) => EditorAction::ConfirmResize,
                             _ => EditorAction::CancelConfirm,
                         };
                         self.gs.push_sfx(if matches!(act, EditorAction::CancelConfirm) {
@@ -746,8 +757,15 @@ impl WebApp {
                         if self.ed.focus == EditorFocus::Grid {
                             let (cx, cy) = self.ed.cursor;
                             let ch = self.ed.active_char;
-                            self.ed.paint_cell(&mut self.gs, cx, cy, ch);
-                            self.ed.end_stroke(&mut self.gs);
+                            match self.ed.tool {
+                                EditorTool::Pick => self.ed.pick_at(cx, cy),
+                                EditorTool::Fill => self.ed.flood_fill(&mut self.gs, cx, cy, ch),
+                                _ => {
+                                    self.ed.push_undo(&self.gs);
+                                    self.ed.paint_cell(&mut self.gs, cx, cy, ch);
+                                    self.ed.end_stroke(&mut self.gs);
+                                }
+                            }
                         } else if let Some(hb) = self.ed.hitboxes.get(self.ed.ui_focus).cloned() {
                             self.run_editor_action(hb.action, None, true);
                         }
@@ -755,10 +773,15 @@ impl WebApp {
                     "Backspace" | "Delete" | "X" => {
                         if self.ed.focus == EditorFocus::Grid {
                             let (cx, cy) = self.ed.cursor;
+                            self.ed.push_undo(&self.gs);
                             self.ed.paint_cell(&mut self.gs, cx, cy, '.');
                             self.ed.end_stroke(&mut self.gs);
                         }
                     }
+                    "B" => { self.ed.apply_action(&mut self.gs, EditorAction::SetTool(EditorTool::Brush)); self.gs.push_sfx(SfxKind::UiMove); }
+                    "O" => { self.ed.apply_action(&mut self.gs, EditorAction::SetTool(EditorTool::Room)); self.gs.push_sfx(SfxKind::UiMove); }
+                    "R" => { self.ed.apply_action(&mut self.gs, EditorAction::SetTool(EditorTool::Rect)); self.gs.push_sfx(SfxKind::UiMove); }
+                    "F" => { self.ed.apply_action(&mut self.gs, EditorAction::SetTool(EditorTool::Fill)); self.gs.push_sfx(SfxKind::UiMove); }
                     "I" => self.ed.pick_under_cursor(),
                     _ => {}
                 }
@@ -828,12 +851,34 @@ impl WebApp {
     }
 
     pub fn on_text(&mut self, text: &str) {
-        if self.gs.mode == GameMode::Editor && self.ed.editing_name {
-            let name = &mut self.gs.levels[self.ed.floor_idx].name;
-            for ch in text.chars() {
-                if name.chars().count() < 40 && !ch.is_control() {
-                    name.push(ch);
+        if self.gs.mode == GameMode::Editor && self.ed.is_text_editing() {
+            match self.ed.text_edit {
+                EditorTextEdit::FloorName => {
+                    let name = &mut self.gs.levels[self.ed.floor_idx].name;
+                    for ch in text.chars() {
+                        if name.chars().count() < 28 && !ch.is_control() {
+                            name.push(ch);
+                        }
+                    }
                 }
+                EditorTextEdit::FloorSub => {
+                    let sub = &mut self.gs.levels[self.ed.floor_idx].sub;
+                    for ch in text.chars() {
+                        if sub.chars().count() < 64 && !ch.is_control() {
+                            sub.push(ch);
+                        }
+                    }
+                }
+                EditorTextEdit::TriggerMsg => {
+                    if let Some(tr) = self.gs.levels[self.ed.floor_idx].triggers.get_mut(self.ed.selected_trigger) {
+                        for ch in text.chars() {
+                            if tr.msg.chars().count() < 56 && !ch.is_control() {
+                                tr.msg.push(ch);
+                            }
+                        }
+                    }
+                }
+                EditorTextEdit::None => {}
             }
         }
     }
@@ -848,7 +893,7 @@ impl WebApp {
             }
         } else if self.gs.mode == GameMode::Editor {
             self.ed.hover = self.ed.cell_from_point(mux, uy);
-            if self.ed.drawing {
+            if self.ed.drawing && self.ed.drag_start.is_none() {
                 if let Some((gx, gy)) = self.ed.hover {
                     let ch = if self.ed.erase { '.' } else { self.ed.active_char };
                     if let Some((lx, ly)) = self.ed.last_cell {
@@ -887,7 +932,15 @@ impl WebApp {
         if !down {
             self.dragging_slider = None;
             if self.gs.mode == GameMode::Editor {
-                self.ed.end_stroke(&mut self.gs);
+                if let Some((x0, y0)) = self.ed.drag_start.take() {
+                    let mux = ux - self.menu_offset_x();
+                    let (x1, y1) = self.ed.cell_from_point(mux, uy).or(self.ed.hover).unwrap_or(self.ed.cursor);
+                    let ch = if self.ed.erase { '.' } else { self.ed.active_char };
+                    let hollow = self.ed.tool == EditorTool::Room;
+                    self.ed.paint_rect(&mut self.gs, x0, y0, x1, y1, ch, hollow);
+                } else {
+                    self.ed.end_stroke(&mut self.gs);
+                }
             }
             return;
         }
@@ -906,11 +959,41 @@ impl WebApp {
         } else if self.gs.mode == GameMode::Press && btn == 0 {
             self.apply_menu_action(UiAction::PressStart);
         } else if self.gs.mode == GameMode::Editor {
-            if let Some((gx, gy)) = self.ed.cell_from_point(mux, uy) {
-                if self.ed.confirm == EditorConfirm::None {
-                    self.ed.focus = EditorFocus::Grid;
-                    self.ed.cursor = (gx, gy);
-                    self.ed.editing_name = false;
+            if self.ed.confirm != EditorConfirm::None {
+                if btn == 0 {
+                    let hit = self
+                        .ed
+                        .hitboxes
+                        .iter()
+                        .find(|h| h.rect.contains(mux, uy))
+                        .cloned();
+                    if let Some(hb) = hit {
+                        self.run_editor_action(hb.action, Some((mux, hb.rect)), false);
+                    }
+                }
+            } else if let Some((gx, gy)) = self.ed.cell_from_point(mux, uy) {
+                self.ed.focus = EditorFocus::Grid;
+                self.ed.cursor = (gx, gy);
+                self.ed.text_edit = EditorTextEdit::None;
+                if btn == 1 {
+                    self.ed.pick_at(gx, gy);
+                    self.gs.push_sfx(SfxKind::UiMove);
+                } else if self.ed.pick_mode != GridPickMode::None {
+                    self.ed.handle_grid_pick(&mut self.gs, gx, gy);
+                    self.gs.push_sfx(SfxKind::UiConfirm);
+                } else if btn == 0 && self.ed.tool == EditorTool::Pick {
+                    self.ed.pick_at(gx, gy);
+                    self.gs.push_sfx(SfxKind::UiMove);
+                } else if self.ed.tool == EditorTool::Fill {
+                    let ch = if btn == 2 { '.' } else { self.ed.active_char };
+                    self.ed.flood_fill(&mut self.gs, gx, gy, ch);
+                    self.gs.push_sfx(SfxKind::UiConfirm);
+                } else if matches!(self.ed.tool, EditorTool::Room | EditorTool::Rect) {
+                    self.ed.drag_start = Some((gx, gy));
+                    self.ed.drawing = true;
+                    self.ed.erase = btn == 2;
+                } else {
+                    self.ed.push_undo(&self.gs);
                     self.ed.drawing = true;
                     self.ed.erase = btn == 2;
                     let ch = if self.ed.erase { '.' } else { self.ed.active_char };
@@ -1122,6 +1205,7 @@ impl WebApp {
                                 (true, EditorConfirm::PlaytestWithErrors) => {
                                     EditorAction::ConfirmPlaytest
                                 }
+                                (true, EditorConfirm::ShrinkSize) => EditorAction::ConfirmResize,
                                 _ => EditorAction::CancelConfirm,
                             };
                             self.gs.push_sfx(if matches!(act, EditorAction::CancelConfirm) {
@@ -1139,7 +1223,7 @@ impl WebApp {
                         if (pressed & BTN_B) != 0 {
                             if self.ed.focus == EditorFocus::Ui {
                                 self.ed.focus = EditorFocus::Grid;
-                                self.ed.editing_name = false;
+                                self.ed.text_edit = EditorTextEdit::None;
                                 self.gs.push_sfx(SfxKind::UiMove);
                             } else {
                                 self.gs.push_sfx(SfxKind::UiBack);
@@ -1363,7 +1447,7 @@ impl WebApp {
         }
 
         // Editor & menu stick/d-pad repeat
-        if self.gs.mode == GameMode::Editor && !self.ed.editing_name {
+        if self.gs.mode == GameMode::Editor && !self.ed.is_text_editing() {
             let b = if self.pad_connected {
                 self.pad_buttons_cur
             } else {
@@ -1581,7 +1665,7 @@ impl WebApp {
         if self.gs.mode == GameMode::Play {
             flags |= FLAG_WANT_LOCK;
         }
-        if self.gs.mode == GameMode::Editor && self.ed.editing_name {
+        if self.gs.mode == GameMode::Editor && self.ed.is_text_editing() {
             flags |= FLAG_TEXT_INPUT;
         }
         flags
