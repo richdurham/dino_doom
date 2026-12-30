@@ -114,6 +114,11 @@ pub struct Player {
     pub eye: f32,
     pub view: f32,
     pub cam_back: f32,
+    pub cam_ang: f32,
+    pub cam_hold_t: f32,
+    pub shake_off: f32,
+    pub behind_cam_mode: crate::storage::BehindCamMode,
+    pub desired_back: f32,
     pub fp_arms: f32,
     pub swim: f32,
     pub was_deep: bool,
@@ -149,6 +154,11 @@ impl Default for Player {
             eye: 0.5,
             view: 0.0,
             cam_back: BEHIND_BACK,
+            cam_ang: 0.0,
+            cam_hold_t: 0.0,
+            shake_off: 0.0,
+            behind_cam_mode: crate::storage::BehindCamMode::SpringArm,
+            desired_back: BEHIND_BACK,
             fp_arms: 1.0,
             swim: 0.0,
             was_deep: false,
@@ -1787,8 +1797,19 @@ impl GameState {
         }
         self.player.ang = best_a;
         self.player.update_basis();
+        self.player.cam_ang = self.player.ang;
+        self.player.cam_hold_t = 0.0;
+        self.player.shake_off = 0.0;
+        self.sync_cam_opts();
         let desired_back = self.set.behind_dist.clamp(BEHIND_BACK_MIN, BEHIND_BACK_MAX);
-        self.player.cam_back = crate::render::spring_arm_back(&self.player, &w, desired_back);
+        self.player.cam_back = if matches!(
+            self.set.behind_cam_mode,
+            crate::storage::BehindCamMode::Translucent | crate::storage::BehindCamMode::Peephole
+        ) {
+            desired_back
+        } else {
+            crate::render::spring_arm_back(&self.player, &w, desired_back)
+        };
         self.player.fp_arms = if crate::render::is_first_person_effective(&self.player, &w) {
             1.0
         } else {
@@ -1973,6 +1994,15 @@ impl GameState {
         self.save_set();
         if self.mode == GameMode::Play {
             self.say(if self.set.music { "Music on" } else { "Music off" }, false);
+        }
+    }
+
+    pub fn sync_cam_opts(&mut self) {
+        self.player.behind_cam_mode = self.set.behind_cam_mode;
+        self.player.desired_back = self.set.behind_dist.clamp(BEHIND_BACK_MIN, BEHIND_BACK_MAX);
+        if self.set.behind_cam_mode != crate::storage::BehindCamMode::SteadyArm {
+            self.player.cam_ang = self.player.ang;
+            self.player.cam_hold_t = 0.0;
         }
     }
 

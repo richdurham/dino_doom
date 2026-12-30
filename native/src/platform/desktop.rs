@@ -115,7 +115,16 @@ fn apply_slider_at(gs: &mut GameState, w: &crate::ui::menus::UiWidget, ux: i32) 
                 crate::constants::BEHIND_BACK_MAX,
             );
             gs.set.behind_dist = d;
-            gs.player.cam_back = gs.player.cam_back.min(d);
+            gs.player.desired_back = d;
+            gs.player.cam_back = if matches!(
+                gs.set.behind_cam_mode,
+                crate::storage::BehindCamMode::Translucent
+                    | crate::storage::BehindCamMode::Peephole
+            ) {
+                d
+            } else {
+                gs.player.cam_back.min(d)
+            };
         }
         UiAction::AdjustMusicVol(_) => {
             gs.set.music_vol = t;
@@ -604,9 +613,14 @@ fn apply_menu_action(
         UiAction::ToggleMusic => gs.toggle_music(),
         UiAction::ToggleBehind => {
             gs.toggle_view();
-            if !gs.set.behind && ms.widgets.len() > 1 && ms.focus >= ms.widgets.len() - 1 {
-                ms.focus = ms.focus.saturating_sub(1);
+            if !gs.set.behind && ms.widgets.len() > 5 && ms.focus >= ms.widgets.len() - 5 {
+                ms.focus = ms.focus.saturating_sub(5);
             }
+        }
+        UiAction::SetBehindCamMode(mode) => {
+            gs.set.behind_cam_mode = mode;
+            gs.sync_cam_opts();
+            gs.save_set();
         }
         UiAction::ToggleInvert => {
             gs.set.invert = !gs.set.invert;
@@ -641,6 +655,7 @@ fn apply_menu_action(
                 crate::constants::BEHIND_BACK_MIN,
                 crate::constants::BEHIND_BACK_MAX,
             );
+            gs.player.desired_back = gs.set.behind_dist;
             gs.player.cam_back = gs.set.behind_dist;
             gs.save_set();
         }

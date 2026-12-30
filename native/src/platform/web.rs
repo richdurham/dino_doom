@@ -327,7 +327,16 @@ impl WebApp {
                     crate::constants::BEHIND_BACK_MAX,
                 );
                 self.gs.set.behind_dist = d;
-                self.gs.player.cam_back = self.gs.player.cam_back.min(d);
+                self.gs.player.desired_back = d;
+                self.gs.player.cam_back = if matches!(
+                    self.gs.set.behind_cam_mode,
+                    crate::storage::BehindCamMode::Translucent
+                        | crate::storage::BehindCamMode::Peephole
+                ) {
+                    d
+                } else {
+                    self.gs.player.cam_back.min(d)
+                };
             }
             UiAction::AdjustMusicVol(_) => {
                 self.gs.set.music_vol = t;
@@ -559,9 +568,17 @@ impl WebApp {
             UiAction::ToggleMusic => self.gs.toggle_music(),
             UiAction::ToggleBehind => {
                 self.gs.toggle_view();
-                if !self.gs.set.behind && self.ms.widgets.len() > 1 && self.ms.focus >= self.ms.widgets.len() - 1 {
-                    self.ms.focus = self.ms.focus.saturating_sub(1);
+                if !self.gs.set.behind
+                    && self.ms.widgets.len() > 5
+                    && self.ms.focus >= self.ms.widgets.len() - 5
+                {
+                    self.ms.focus = self.ms.focus.saturating_sub(5);
                 }
+            }
+            UiAction::SetBehindCamMode(mode) => {
+                self.gs.set.behind_cam_mode = mode;
+                self.gs.sync_cam_opts();
+                self.gs.save_set();
             }
             UiAction::ToggleInvert => {
                 self.gs.set.invert = !self.gs.set.invert;
@@ -589,6 +606,7 @@ impl WebApp {
                     crate::constants::BEHIND_BACK_MIN,
                     crate::constants::BEHIND_BACK_MAX,
                 );
+                self.gs.player.desired_back = self.gs.set.behind_dist;
                 self.gs.player.cam_back = self.gs.set.behind_dist;
                 self.gs.save_set();
             }

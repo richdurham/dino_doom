@@ -2218,6 +2218,7 @@ impl GameState {
         } else {
             0.0
         };
+        self.player.shake_off = shake_off;
         let bob = self.player.bob_phase.sin() * bob_amt + shake_off;
         self.player.pitch = self.player.look_pitch + bob;
         self.player.eye = lerp(
@@ -2226,22 +2227,66 @@ impl GameState {
             self.player.swim,
         );
 
+        self.sync_cam_opts();
         let view_dir = if self.set.behind { 1.0 } else { -1.0 };
         self.player.view = clamp(self.player.view + view_dir * dt * 3.0, 0.0, 1.0);
         let desired_back = self.set.behind_dist.clamp(BEHIND_BACK_MIN, BEHIND_BACK_MAX);
-        let target_back = crate::render::spring_arm_back(
-            &self.player,
-            self.world.as_ref().unwrap(),
-            desired_back,
-        );
-        if target_back < self.player.cam_back {
-            // Pull in immediately so the camera never clips into a wall.
-            self.player.cam_back = target_back;
-        } else {
-            // Ease back out smoothly when stepping away from walls or doorways.
-            self.player.cam_back = (self.player.cam_back
-                + (target_back - self.player.cam_back) * (dt * 7.5).min(1.0))
-                .min(target_back);
+        match self.set.behind_cam_mode {
+            crate::storage::BehindCamMode::Translucent
+            | crate::storage::BehindCamMode::Peephole => {
+                self.player.cam_ang = self.player.ang;
+                self.player.cam_hold_t = 0.0;
+                self.player.cam_back = desired_back;
+            }
+            crate::storage::BehindCamMode::SteadyArm => {
+                const MAX_LAG: f32 = 0.26;
+                let diff = wrap_angle(self.player.ang - self.player.cam_ang);
+                if diff > MAX_LAG {
+                    self.player.cam_ang = self.player.ang - MAX_LAG;
+                } else if diff < -MAX_LAG {
+                    self.player.cam_ang = self.player.ang + MAX_LAG;
+                }
+                let diff2 = wrap_angle(self.player.ang - self.player.cam_ang);
+                let rate = 4.5 + self.player.moving * 3.5;
+                self.player.cam_ang += diff2 * (dt * rate).min(1.0);
+                let (bx, by) = (self.player.cam_ang.cos(), self.player.cam_ang.sin());
+                let target_back = crate::render::spring_arm_back_dir(
+                    &self.player,
+                    self.world.as_ref().unwrap(),
+                    bx,
+                    by,
+                    desired_back,
+                );
+                if target_back < self.player.cam_back {
+                    if self.player.cam_back - target_back > 0.02 {
+                        self.player.cam_hold_t = 0.55;
+                    }
+                    self.player.cam_back = target_back;
+                } else if self.player.cam_hold_t > 0.0 {
+                    self.player.cam_hold_t = (self.player.cam_hold_t - dt).max(0.0);
+                } else {
+                    self.player.cam_back = (self.player.cam_back
+                        + (target_back - self.player.cam_back) * (dt * 2.4).min(1.0))
+                        .min(target_back);
+                }
+            }
+            crate::storage::BehindCamMode::SpringArm => {
+                self.player.cam_ang = self.player.ang;
+                let target_back = crate::render::spring_arm_back_dir(
+                    &self.player,
+                    self.world.as_ref().unwrap(),
+                    self.player.dir_x,
+                    self.player.dir_y,
+                    desired_back,
+                );
+                if target_back < self.player.cam_back {
+                    self.player.cam_back = target_back;
+                } else {
+                    self.player.cam_back = (self.player.cam_back
+                        + (target_back - self.player.cam_back) * (dt * 7.5).min(1.0))
+                        .min(target_back);
+                }
+            }
         }
         let fp_target = if crate::render::is_first_person_effective(
             &self.player,

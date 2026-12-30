@@ -262,6 +262,16 @@ fn default_behind_dist() -> f32 {
     BEHIND_BACK
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BehindCamMode {
+    #[default]
+    SpringArm,
+    SteadyArm,
+    Translucent,
+    Peephole,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -281,6 +291,8 @@ pub struct Settings {
     pub behind: bool,
     #[serde(default = "default_behind_dist", rename = "behindDist")]
     pub behind_dist: f32,
+    #[serde(default, rename = "behindCamMode")]
+    pub behind_cam_mode: BehindCamMode,
     pub fullscreen: bool,
     #[serde(rename = "checkUpdates")]
     pub check_updates: bool,
@@ -305,6 +317,7 @@ impl Default for Settings {
             rumble: true,
             behind: false,
             behind_dist: BEHIND_BACK,
+            behind_cam_mode: BehindCamMode::SpringArm,
             fullscreen: false,
             check_updates: true,
             keys: KeyBindings::default(),

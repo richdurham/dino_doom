@@ -587,6 +587,8 @@ pub fn get_editor_validation_with_triggers(
             "{} dino(s) can't be reached, so the exit never appears",
             dinos_lost
         ));
+    } else if dinos_lost > 0 {
+        warnings.push(format!("{} dino(s) can't be reached", dinos_lost));
     }
     if goal == ExitGoal::Eggs && counts.eggs == 0 {
         warnings.push("Exit waits for every egg, but none are placed: it opens at once".to_string());

@@ -1,7 +1,7 @@
 use crate::audio::music::track_meta;
 use crate::constants::{rgba, BEHIND_BACK_MAX, BEHIND_BACK_MIN, INK, SENS};
 use crate::math::clamp;
-use crate::storage::{BindAction, KeyBindings};
+use crate::storage::{BehindCamMode, BindAction, KeyBindings};
 use crate::ui::{Canvas, FontCache, Rect, TextAlign, UH, UW};
 use crate::world::{GameMode, GameState};
 
@@ -42,6 +42,7 @@ pub enum UiAction {
     RestartFloor,
     ToggleMusic,
     ToggleBehind,
+    SetBehindCamMode(BehindCamMode),
     ToggleInvert,
     ToggleRumble,
     ToggleFullscreen,
@@ -222,13 +223,13 @@ fn draw_slider_row(
     time: f32,
 ) -> Rect {
     let rx = 186;
-    let track = Rect::new(426, y + 7, 236, 14);
-    let row_rect = Rect::new(178, y - 2, 604, 32);
+    let track = Rect::new(426, y + 6, 236, 12);
+    let row_rect = Rect::new(178, y - 1, 604, 26);
     if focused {
         c.fill_rect(row_rect.x, row_rect.y, row_rect.w, row_rect.h, rgba(168, 221, 106, 26));
         c.draw_focus_brackets(row_rect, LIME, time);
     }
-    c.draw_text(fonts, label, rx as f32, y as f32 + 14.0, 16, BONE, TextAlign::Left, 1.0);
+    c.draw_text(fonts, label, rx as f32, y as f32 + 12.0, 15, BONE, TextAlign::Left, 1.0);
     c.fill_pixel_bevel_rect(
         track.x,
         track.y,
@@ -242,23 +243,23 @@ fn draw_slider_row(
     let fill_max = track.w - 4;
     let fw = (fill_max as f32 * clamp(t, 0.0, 1.0)) as i32;
     if fw > 0 {
-        c.fill_rect(track.x + 2, track.y + 2, fw, 3, EGG_HI);
-        c.fill_rect(track.x + 2, track.y + 5, fw, track.h - 10, EGG);
-        c.fill_rect(track.x + 2, track.y + track.h - 5, fw, 3, EGG_LO);
+        c.fill_rect(track.x + 2, track.y + 2, fw, 2, EGG_HI);
+        c.fill_rect(track.x + 2, track.y + 4, fw, track.h - 8, EGG);
+        c.fill_rect(track.x + 2, track.y + track.h - 4, fw, 2, EGG_LO);
     }
     let kx = (track.x + 2 + (fill_max as f32 * clamp(t, 0.0, 1.0)) as i32).clamp(track.x + 4, track.x + track.w - 4);
-    c.fill_pixel_bevel_rect(kx - 7, track.y - 4, 14, 22, BONE, rgba(255, 255, 255, 255), EGG, INK);
+    c.fill_pixel_bevel_rect(kx - 7, track.y - 3, 14, 18, BONE, rgba(255, 255, 255, 255), EGG, INK);
     c.draw_text(
         fonts,
         value_text,
         774.0,
-        y as f32 + 14.0,
-        16,
+        y as f32 + 12.0,
+        15,
         EGG,
         TextAlign::Right,
         1.0,
     );
-    Rect::new(track.x - 10, y, track.w + 20, 30)
+    Rect::new(track.x - 10, y - 1, track.w + 20, 26)
 }
 
 fn draw_range_slider_row(
@@ -274,16 +275,16 @@ fn draw_range_slider_row(
     time: f32,
 ) -> Rect {
     let rx = 186;
-    let track = Rect::new(426, y + 7, 236, 14);
-    let row_rect = Rect::new(178, y - 2, 604, 30);
+    let track = Rect::new(426, y + 6, 236, 12);
+    let row_rect = Rect::new(178, y - 1, 604, 26);
     if active && focused {
         c.fill_rect(row_rect.x, row_rect.y, row_rect.w, row_rect.h, rgba(168, 221, 106, 26));
         c.draw_focus_brackets(row_rect, LIME, time);
     }
     let label_col = if active { BONE } else { rgba(140, 158, 148, 120) };
     let end_col = if active { MUTED } else { rgba(140, 158, 148, 100) };
-    c.draw_text(fonts, label, rx as f32, y as f32 + 14.0, 15, label_col, TextAlign::Left, 1.0);
-    c.draw_text(fonts, left_label, 418.0, y as f32 + 14.0, 13, end_col, TextAlign::Right, 1.0);
+    c.draw_text(fonts, label, rx as f32, y as f32 + 12.0, 14, label_col, TextAlign::Left, 1.0);
+    c.draw_text(fonts, left_label, 418.0, y as f32 + 12.0, 13, end_col, TextAlign::Right, 1.0);
     c.fill_pixel_bevel_rect(
         track.x,
         track.y,
@@ -299,30 +300,30 @@ fn draw_range_slider_row(
     let fw = (fill_max as f32 * tc) as i32;
     if fw > 0 {
         if active {
-            c.fill_rect(track.x + 2, track.y + 2, fw, 3, EGG_HI);
-            c.fill_rect(track.x + 2, track.y + 5, fw, track.h - 10, EGG);
-            c.fill_rect(track.x + 2, track.y + track.h - 5, fw, 3, EGG_LO);
+            c.fill_rect(track.x + 2, track.y + 2, fw, 2, EGG_HI);
+            c.fill_rect(track.x + 2, track.y + 4, fw, track.h - 8, EGG);
+            c.fill_rect(track.x + 2, track.y + track.h - 4, fw, 2, EGG_LO);
         } else {
             c.fill_rect(track.x + 2, track.y + 3, fw, track.h - 6, rgba(120, 132, 110, 110));
         }
     }
     let kx = (track.x + 2 + (fill_max as f32 * tc) as i32).clamp(track.x + 4, track.x + track.w - 4);
     if active {
-        c.fill_pixel_bevel_rect(kx - 7, track.y - 4, 14, 22, BONE, rgba(255, 255, 255, 255), EGG, INK);
+        c.fill_pixel_bevel_rect(kx - 7, track.y - 3, 14, 18, BONE, rgba(255, 255, 255, 255), EGG, INK);
     } else {
         c.fill_pixel_bevel_rect(
             kx - 7,
-            track.y - 4,
+            track.y - 3,
             14,
-            22,
+            18,
             rgba(110, 122, 116, 160),
             rgba(136, 148, 142, 150),
             rgba(74, 84, 80, 160),
             rgba(32, 20, 15, 140),
         );
     }
-    c.draw_text(fonts, right_label, 672.0, y as f32 + 14.0, 13, end_col, TextAlign::Left, 1.0);
-    Rect::new(track.x - 10, y, track.w + 20, 30)
+    c.draw_text(fonts, right_label, 672.0, y as f32 + 12.0, 13, end_col, TextAlign::Left, 1.0);
+    Rect::new(track.x - 10, y - 1, track.w + 20, 26)
 }
 
 fn draw_toggle_row(
@@ -335,24 +336,79 @@ fn draw_toggle_row(
     time: f32,
 ) -> Rect {
     let rx = 186;
-    let row_rect = Rect::new(178, y - 2, 604, 32);
+    let row_rect = Rect::new(178, y - 1, 604, 26);
     if focused {
         c.fill_rect(row_rect.x, row_rect.y, row_rect.w, row_rect.h, rgba(168, 221, 106, 26));
         c.draw_focus_brackets(row_rect, LIME, time);
     }
-    c.draw_text(fonts, label, rx as f32, y as f32 + 14.0, 16, BONE, TextAlign::Left, 1.0);
+    c.draw_text(fonts, label, rx as f32, y as f32 + 12.0, 15, BONE, TextAlign::Left, 1.0);
     let sx = 426;
     let sy = y + 1;
     let sw = 88;
-    let sh = 26;
+    let sh = 22;
     if on {
         c.fill_pixel_bevel_rect(sx, sy, sw, sh, EGG, EGG_HI, EGG_LO, INK);
-        c.draw_text(fonts, "ON", (sx + sw / 2) as f32, (sy + sh / 2) as f32, 16, INK, TextAlign::Center, 1.0);
+        c.draw_text(fonts, "ON", (sx + sw / 2) as f32, (sy + sh / 2) as f32, 14, INK, TextAlign::Center, 1.0);
     } else {
         c.fill_pixel_bevel_rect(sx, sy, sw, sh, BTN_GHOST_BG, BTN_GHOST_HI, BTN_GHOST_LO, rgba(120, 140, 126, 170));
-        c.draw_text(fonts, "OFF", (sx + sw / 2) as f32, (sy + sh / 2) as f32, 16, MUTED, TextAlign::Center, 1.0);
+        c.draw_text(fonts, "OFF", (sx + sw / 2) as f32, (sy + sh / 2) as f32, 14, MUTED, TextAlign::Center, 1.0);
     }
-    Rect::new(180, y, 600, 30)
+    Rect::new(180, y - 1, 600, 26)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_compact_toggle_cell(
+    c: &mut Canvas,
+    fonts: &mut FontCache,
+    x: i32,
+    y: i32,
+    w: i32,
+    label: &str,
+    on: bool,
+    active: bool,
+    focused: bool,
+    time: f32,
+) -> Rect {
+    let row_rect = Rect::new(x, y - 1, w, 26);
+    if active && focused {
+        c.fill_rect(row_rect.x, row_rect.y, row_rect.w, row_rect.h, rgba(168, 221, 106, 26));
+        c.draw_focus_brackets(row_rect, LIME, time);
+    }
+    let label_col = if active { BONE } else { rgba(140, 158, 148, 120) };
+    c.draw_text(fonts, label, (x + 10) as f32, y as f32 + 12.0, 14, label_col, TextAlign::Left, 1.0);
+    let sw = 56;
+    let sh = 22;
+    let sx = x + w - 62;
+    let sy = y + 1;
+    if !active {
+        c.fill_pixel_bevel_rect(
+            sx,
+            sy,
+            sw,
+            sh,
+            rgba(18, 34, 27, 130),
+            rgba(28, 48, 38, 110),
+            rgba(10, 20, 15, 130),
+            rgba(90, 108, 98, 90),
+        );
+        c.draw_text(
+            fonts,
+            if on { "ON" } else { "OFF" },
+            (sx + sw / 2) as f32,
+            (sy + sh / 2) as f32,
+            13,
+            rgba(140, 158, 148, 100),
+            TextAlign::Center,
+            1.0,
+        );
+    } else if on {
+        c.fill_pixel_bevel_rect(sx, sy, sw, sh, EGG, EGG_HI, EGG_LO, INK);
+        c.draw_text(fonts, "ON", (sx + sw / 2) as f32, (sy + sh / 2) as f32, 13, INK, TextAlign::Center, 1.0);
+    } else {
+        c.fill_pixel_bevel_rect(sx, sy, sw, sh, BTN_GHOST_BG, BTN_GHOST_HI, BTN_GHOST_LO, rgba(120, 140, 126, 170));
+        c.draw_text(fonts, "OFF", (sx + sw / 2) as f32, (sy + sh / 2) as f32, 13, MUTED, TextAlign::Center, 1.0);
+    }
+    row_rect
 }
 
 fn layout_button_row(
@@ -661,29 +717,28 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
             draw_nav_footer(c, fonts, gs, None);
         }
         GameMode::Settings => {
-            draw_title_claws(c, fonts, "Settings", "", 48.0);
-            c.fill_pixel_panel(160, 84, 640, 352, STONE_BG, STONE_HI, STONE_LO, BONE_TRIM);
+            draw_title_claws(c, fonts, "Settings", "", 36.0);
+            c.fill_pixel_panel(152, 72, 656, 376, STONE_BG, STONE_HI, STONE_LO, BONE_TRIM);
             let time = ms.time;
             let desktop = !cfg!(target_arch = "wasm32");
-            let mut y = if desktop { 92 } else { 96 };
-            let step_s = if desktop { 31 } else { 34 };
-            let step_t = if desktop { 31 } else { 34 };
+            let mut y = if desktop { 80 } else { 84 };
+            let step = if desktop { 28 } else { 30 };
             let look_x = gs.set.sens / SENS;
             let r = draw_slider_row(c, fonts, y, "Look speed", &format!("{look_x:.1}x"), (look_x - 0.3) / 3.1, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::AdjustLook(0.0), is_slider: true });
-            y += step_s;
+            y += step;
 
             let r = draw_slider_row(c, fonts, y, "Stick speed", &format!("{:.1}x", gs.set.pad_sens), (gs.set.pad_sens - 0.3) / 2.2, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::AdjustStick(0.0), is_slider: true });
-            y += step_s;
+            y += step;
 
             let r = draw_toggle_row(c, fonts, y, "Rumble", gs.set.rumble, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleRumble, is_slider: false });
-            y += step_t;
+            y += step;
 
             let r = draw_toggle_row(c, fonts, y, "See from behind", gs.set.behind, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleBehind, is_slider: false });
-            y += step_t;
+            y += step;
 
             let dist_t = (gs.set.behind_dist - BEHIND_BACK_MIN) / (BEHIND_BACK_MAX - BEHIND_BACK_MIN);
             let r = draw_range_slider_row(
@@ -701,26 +756,115 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
             if gs.set.behind {
                 ms.widgets.push(UiWidget { rect: r, action: UiAction::AdjustBehindDist(0.0), is_slider: true });
             }
-            y += step_s;
+            y += step;
+
+            let accent_col = if gs.set.behind {
+                rgba(168, 221, 106, 130)
+            } else {
+                rgba(120, 140, 126, 70)
+            };
+            c.fill_rect(180, y + 1, 2, step + 22, accent_col);
+
+            let behind = gs.set.behind;
+            let mode = gs.set.behind_cam_mode;
+            let r = draw_compact_toggle_cell(
+                c,
+                fonts,
+                186,
+                y,
+                294,
+                "Spring arm",
+                mode == BehindCamMode::SpringArm,
+                behind,
+                behind && ms.focus == ms.widgets.len(),
+                time,
+            );
+            if behind {
+                ms.widgets.push(UiWidget {
+                    rect: r,
+                    action: UiAction::SetBehindCamMode(BehindCamMode::SpringArm),
+                    is_slider: false,
+                });
+            }
+            let r = draw_compact_toggle_cell(
+                c,
+                fonts,
+                490,
+                y,
+                294,
+                "Steady arm",
+                mode == BehindCamMode::SteadyArm,
+                behind,
+                behind && ms.focus == ms.widgets.len(),
+                time,
+            );
+            if behind {
+                ms.widgets.push(UiWidget {
+                    rect: r,
+                    action: UiAction::SetBehindCamMode(BehindCamMode::SteadyArm),
+                    is_slider: false,
+                });
+            }
+            y += step;
+
+            let r = draw_compact_toggle_cell(
+                c,
+                fonts,
+                186,
+                y,
+                294,
+                "Translucent",
+                mode == BehindCamMode::Translucent,
+                behind,
+                behind && ms.focus == ms.widgets.len(),
+                time,
+            );
+            if behind {
+                ms.widgets.push(UiWidget {
+                    rect: r,
+                    action: UiAction::SetBehindCamMode(BehindCamMode::Translucent),
+                    is_slider: false,
+                });
+            }
+            let r = draw_compact_toggle_cell(
+                c,
+                fonts,
+                490,
+                y,
+                294,
+                "Peephole",
+                mode == BehindCamMode::Peephole,
+                behind,
+                behind && ms.focus == ms.widgets.len(),
+                time,
+            );
+            if behind {
+                ms.widgets.push(UiWidget {
+                    rect: r,
+                    action: UiAction::SetBehindCamMode(BehindCamMode::Peephole),
+                    is_slider: false,
+                });
+            }
+            y += step;
 
             let r = draw_toggle_row(c, fonts, y, "Flip up / down", gs.set.invert, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleInvert, is_slider: false });
-            y += step_t;
+            y += step;
 
             let r = draw_toggle_row(c, fonts, y, "Fullscreen (F11)", gs.set.fullscreen, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleFullscreen, is_slider: false });
-            y += step_t;
+            y += step;
 
             if desktop {
                 let r = draw_toggle_row(c, fonts, y, "Check updates", gs.set.check_updates, ms.focus == ms.widgets.len(), time);
                 ms.widgets.push(UiWidget { rect: r, action: UiAction::ToggleCheckUpdates, is_slider: false });
-                y += step_t;
+                y += step;
             }
 
             let mus_txt = if gs.set.music { format!("{}%", (gs.set.music_vol * 100.0).round() as i32) } else { "Off".to_string() };
             let r = draw_slider_row(c, fonts, y, "Music", &mus_txt, gs.set.music_vol, ms.focus == ms.widgets.len(), time);
             ms.widgets.push(UiWidget { rect: r, action: UiAction::AdjustMusicVol(0.0), is_slider: true });
-            y += step_s;
+            y += step;
 
             let sfx_txt = format!("{}%", (gs.set.sfx_vol * 100.0).round() as i32);
             let r = draw_slider_row(c, fonts, y, "Sound effects", &sfx_txt, gs.set.sfx_vol, ms.focus == ms.widgets.len(), time);
@@ -730,7 +874,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 fonts,
                 "Gamepad plug-and-play supported  •  Keyboard controls are remappable",
                 480.0,
-                421.0,
+                432.0,
                 13,
                 MUTED,
                 TextAlign::Center,
@@ -748,7 +892,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     ("Done", false, false, UiAction::Back),
                 ]
             };
-            layout_button_row(c, fonts, ms, 448, btns);
+            layout_button_row(c, fonts, ms, 456, btns);
             draw_nav_footer(c, fonts, gs, None);
         }
         GameMode::Controls => {

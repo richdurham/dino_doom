@@ -5,10 +5,28 @@ use crate::assets::{ArtBank, Texture};
 use crate::constants::{
     rgba, DinoType, BEHIND_EYE, BEHIND_SWIM_EYE, BEHIND_TILT, FOV, MAX_RW,
     REX_BITE, REX_CLAW, REX_HURT, REX_ROAR, REX_SCALE, REX_SNAP, REX_SWIM_SINK, RH, RW, SHADES,
+    SWIM_EYE,
 };
 use crate::levels::LevelDef;
 use crate::math::{clamp, lerp, Rng};
+use crate::storage::BehindCamMode;
 use crate::world::{build_level, AttackKind, DinoState, Player, Thing, ThingKind, World};
+
+#[derive(Clone, Copy, Default)]
+struct CutawayCol {
+    dist: f32,
+    side: i32,
+    tile: u8,
+    door_open: Option<f32>,
+    alpha: f32,
+}
+
+const BAYER4: [f32; 16] = [
+    0.03125, 0.53125, 0.15625, 0.65625,
+    0.78125, 0.28125, 0.90625, 0.40625,
+    0.21875, 0.71875, 0.09375, 0.59375,
+    0.96875, 0.46875, 0.84375, 0.34375,
+];
 
 #[derive(Debug, Clone)]
 pub struct Camera {
@@ -104,6 +122,7 @@ fn draw_third_person_swipe(
     buf: &mut [u32],
     zbuf: &[f32],
     rw: usize,
+    screen_x: i32,
     swing: f32,
     rex_cy: f32,
     swipe_z: f32,
@@ -115,7 +134,7 @@ fn draw_third_person_swipe(
     // Work on the half-res grid (2x2 blocks in rw x 270 = 4x4 at HUD scale).
     // Positioned slightly above Rex's head & centered ahead of his swinging claws so it reads
     // as a bold sweeping slash arc without hugging his crown like a halo.
-    let cx = (rw as f32 * 0.5) * 0.5 + 3.0;
+    let cx = screen_x as f32 * 0.5 + 3.0;
     let cy = (rex_cy + 8.0) * 0.5;
     let a0 = -2.42 + swing * 0.46;
     let a1 = -1.32 + swing * 0.46;
@@ -447,9 +466,9 @@ pub fn rex_thing(p: &Player, roar_fx: f32) -> Thing {
     }
 }
 
-/// Solid spring-arm camera sweep: returns the furthest safe distance in `0.0..=desired`
+/// Solid spring-arm camera sweep along `(dx, dy)`: returns the furthest safe distance in `0.0..=desired`
 /// where a 0.20-tile safety envelope around the camera stays completely outside all solid walls.
-pub fn spring_arm_back(p: &Player, w: &World, desired: f32) -> f32 {
+pub fn spring_arm_back_dir(p: &Player, w: &World, dx: f32, dy: f32, desired: f32) -> f32 {
     if desired <= 0.0 {
         return 0.0;
     }
@@ -469,8 +488,8 @@ pub fn spring_arm_back(p: &Player, w: &World, desired: f32) -> f32 {
     let mut t = step;
     loop {
         let ct = t.min(desired);
-        let cx = p.x - p.dir_x * ct;
-        let cy = p.y - p.dir_y * ct;
+        let cx = p.x - dx * ct;
+        let cy = p.y - dy * ct;
         let clear = OFFSETS.iter().all(|&(ox, oy)| !w.solid_at(cx + ox, cy + oy));
         if !clear {
             break;
@@ -484,13 +503,35 @@ pub fn spring_arm_back(p: &Player, w: &World, desired: f32) -> f32 {
     (best - 0.04).max(0.0)
 }
 
-/// Effective spring-arm boom distance behind Rex (matches `camera().back` exactly).
+/// Solid spring-arm camera sweep: returns the furthest safe distance in `0.0..=desired`
+/// where a 0.20-tile safety envelope around the camera stays completely outside all solid walls.
+pub fn spring_arm_back(p: &Player, w: &World, desired: f32) -> f32 {
+    spring_arm_back_dir(p, w, p.dir_x, p.dir_y, desired)
+}
+
+#[inline]
+fn boom_dir(p: &Player) -> (f32, f32) {
+    if p.behind_cam_mode == BehindCamMode::SteadyArm {
+        (p.cam_ang.cos(), p.cam_ang.sin())
+    } else {
+        (p.dir_x, p.dir_y)
+    }
+}
+
+/// Effective boom distance behind Rex (matches `camera().back` exactly).
 pub fn effective_back(p: &Player, w: &World) -> f32 {
     let v = p.view * p.view * (3.0 - 2.0 * p.view);
     if v == 0.0 {
         return 0.0;
     }
-    spring_arm_back(p, w, p.cam_back.max(0.0)) * v
+    if matches!(
+        p.behind_cam_mode,
+        BehindCamMode::Translucent | BehindCamMode::Peephole
+    ) {
+        return p.desired_back.max(0.0) * v;
+    }
+    let (bx, by) = boom_dir(p);
+    spring_arm_back_dir(p, w, bx, by, p.cam_back.max(0.0)) * v
 }
 
 /// True whenever the player is effectively in first-person view — either toggled to 1st-person
@@ -516,29 +557,53 @@ pub fn camera(p: &Player, w: &World, roar_fx: f32) -> Camera {
             rex: None,
         };
     }
+    let (bx, by) = boom_dir(p);
     let back = effective_back(p, w);
+    let fixed_cutaway = matches!(
+        p.behind_cam_mode,
+        BehindCamMode::Translucent | BehindCamMode::Peephole
+    );
+    let steady = p.behind_cam_mode == BehindCamMode::SteadyArm;
     let ceil_h = if w.def.ceil_h > 0.0 { w.def.ceil_h } else { 1.0 };
     let high = lerp(BEHIND_EYE, BEHIND_SWIM_EYE, p.swim).min((ceil_h - 0.2).max(0.5));
-    // Smoothly lower pitch/height when backed tightly against a wall so transition feels natural.
-    let lift_u = ((back - 0.25) / 0.50).clamp(0.0, 1.0);
+    // Smoothly lower pitch/height when backed tightly against a wall in SpringArm mode only.
+    let lift_u = if fixed_cutaway || steady {
+        1.0
+    } else {
+        ((back - 0.25) / 0.50).clamp(0.0, 1.0)
+    };
     let eff_v = v * lift_u;
-    let rex_fade = ((back - 0.35) / 0.40).clamp(0.0, 1.0);
-    let rex_alpha = (rex_fade * 255.0).round() as u8;
+    let pitch_src = if steady {
+        p.look_pitch + p.shake_off
+    } else {
+        p.pitch
+    };
+    let eye_src = if steady {
+        lerp(0.5, SWIM_EYE, p.swim)
+    } else {
+        p.eye
+    };
+    let rex_alpha = if fixed_cutaway {
+        255
+    } else {
+        let rex_fade = ((back - 0.35) / 0.40).clamp(0.0, 1.0);
+        (rex_fade * 255.0).round() as u8
+    };
     let rex = if p.view > 0.6 && rex_alpha > 0 {
         Some(rex_thing(p, roar_fx))
     } else {
         None
     };
     Camera {
-        x: p.x - p.dir_x * back,
-        y: p.y - p.dir_y * back,
+        x: p.x - bx * back,
+        y: p.y - by * back,
         dir_x: p.dir_x,
         dir_y: p.dir_y,
         plane_x: p.plane_x,
         plane_y: p.plane_y,
-        pitch: lerp(p.pitch, p.look_pitch + (p.pitch - p.look_pitch) * 0.3, eff_v)
+        pitch: lerp(pitch_src, p.look_pitch + (pitch_src - p.look_pitch) * 0.3, eff_v)
             - BEHIND_TILT * eff_v,
-        eye_h: lerp(p.eye, high, eff_v),
+        eye_h: lerp(eye_src, high, eff_v),
         back,
         rex_alpha,
         rex,
@@ -579,6 +644,15 @@ pub fn render_world_sized(
     let ceil_h = if w.def.ceil_h > 0.0 { w.def.ceil_h } else { 1.0 };
     let eye_h = if cam.eye_h != 0.0 { cam.eye_h } else { 0.5 };
     let back = cam.back;
+    let use_cutaway = matches!(
+        p.behind_cam_mode,
+        BehindCamMode::Translucent | BehindCamMode::Peephole
+    ) && back > 0.0;
+    let near = if use_cutaway {
+        (back - 0.2).max(0.02)
+    } else {
+        0.0
+    };
     let shade_from = back;
 
     // Ceiling and floor
@@ -774,8 +848,36 @@ pub fn render_world_sized(
         buf[hline + x] = rgba(0x1a, 0x1a, 0x1a, 255);
     }
 
-    // Walls: 100% solid 3D geometry (the spring-arm camera always stays outside walls).
-    for x in 0..rw {
+    // Walls
+    let you_x = cam.rex.as_ref().map(|r| r.x).unwrap_or(p.x);
+    let you_y = cam.rex.as_ref().map(|r| r.y).unwrap_or(p.y);
+    let cam_sees_you = near > 0.0 && w.walls_clear(pos_x, pos_y, you_x, you_y);
+    let mut cutaway = [CutawayCol::default(); MAX_RW];
+    let mut rock = 0.0f32;
+    let mut rock_anchor_dist = 0.0f32;
+    let mut last_real_dist = 0.0f32;
+    let mut last_real_side = 0i32;
+    let mut last_real_plane = 0.0f32;
+    let mut last_real_tile = 0u8;
+    let mut prev_col_dist = 0.0f32;
+    let half_rw = rw / 2;
+    for n in 0..rw {
+        let x = if near == 0.0 {
+            n
+        } else if n < half_rw {
+            half_rw + n
+        } else {
+            rw - 1 - n
+        };
+        if near > 0.0 && (n == 0 || n == half_rw) {
+            rock = 0.0;
+            rock_anchor_dist = 0.0;
+            last_real_dist = 0.0;
+            last_real_side = 0;
+            last_real_plane = 0.0;
+            last_real_tile = 0;
+            prev_col_dist = 0.0;
+        }
         let cam_x = 2.0 * x as f32 / rw as f32 - 1.0;
         let rd_x = dir_x + plane_x * cam_x;
         let rd_y = dir_y + plane_y * cam_x;
@@ -798,8 +900,305 @@ pub fn render_world_sized(
         let mut tile = 0u8;
         let mut door_open: Option<f32> = None;
         let mut guard = 0i32;
+        let mut dist = -1.0f32;
+        let mut used_rock_fallback = false;
+        let mut hit_opaque_into = false;
+        let mut start_tile = 0u8;
+        let mut cut_enter: Option<(f32, i32, u8, Option<f32>)> = None;
+        let mut cut_exit: Option<(f32, i32, u8, Option<f32>)> = None;
 
-        while guard < 96 {
+        if near > 0.0 {
+            let mut into = -1.0f32;
+            let mut into_side = 0i32;
+            let mut first_hit: Option<(f32, i32, u8, Option<f32>)> = None;
+            let mut was = w.tile_for(map_x, map_y);
+            start_tile = was;
+            let mut next = sd_x.min(sd_y);
+            while next < near && guard < 96 {
+                guard += 1;
+                if sd_x < sd_y {
+                    sd_x += dd_x;
+                    map_x += step_x;
+                    side = 0;
+                } else {
+                    sd_y += dd_y;
+                    map_y += step_y;
+                    side = 1;
+                }
+                let t = w.tile_for(map_x, map_y);
+                if t == 0 {
+                    if was != 0 {
+                        let px_cell = if side == 0 { map_x - step_x } else { map_x };
+                        let py_cell = if side == 1 { map_y - step_y } else { map_y };
+                        let d_open = if (was == 6 || was == 7)
+                            && px_cell >= 0
+                            && py_cell >= 0
+                            && px_cell < w.width as isize
+                            && py_cell < w.height as isize
+                        {
+                            w.doors
+                                .get(&(py_cell as usize * w.width + px_cell as usize))
+                                .map(|d| d.open)
+                        } else {
+                            None
+                        };
+                        if !d_open.is_some_and(|op| op > 0.98) {
+                            cut_exit = Some((next, side, was, d_open));
+                        }
+                    }
+                    into = -1.0;
+                } else {
+                    let d_open = if (t == 6 || t == 7)
+                        && map_x >= 0
+                        && map_y >= 0
+                        && map_x < w.width as isize
+                        && map_y < w.height as isize
+                    {
+                        w.doors
+                            .get(&(map_y as usize * w.width + map_x as usize))
+                            .map(|d| d.open)
+                    } else {
+                        None
+                    };
+                    if start_tile == 0 && first_hit.is_none() && !d_open.is_some_and(|op| op > 0.98)
+                    {
+                        first_hit = Some((next, side, t, d_open));
+                    }
+                    if was == 0 {
+                        into = next;
+                        into_side = side;
+                        if start_tile == 0
+                            && cut_enter.is_none()
+                            && !d_open.is_some_and(|op| op > 0.98)
+                        {
+                            cut_enter = Some((next, side, t, d_open));
+                        }
+                    }
+                }
+                was = t;
+                next = sd_x.min(sd_y);
+            }
+            if start_tile == 0 && cam_sees_you && x != half_rw {
+                if let Some((fh_d, fh_side, fh_tile, fh_door)) = first_hit {
+                    dist = fh_d;
+                    side = fh_side;
+                    tile = fh_tile;
+                    door_open = fh_door;
+                    rock = 0.0;
+                    rock_anchor_dist = 0.0;
+                    hit_opaque_into = true;
+                    cut_enter = None;
+                } else {
+                    rock = 0.0;
+                    rock_anchor_dist = 0.0;
+                }
+            } else if was != 0 {
+                if into > 0.03
+                    && w.walls_clear(
+                        pos_x + rd_x * (into - 0.02),
+                        pos_y + rd_y * (into - 0.02),
+                        you_x,
+                        you_y,
+                    )
+                {
+                    dist = into;
+                    side = into_side;
+                    rock = 0.0;
+                    rock_anchor_dist = 0.0;
+                    hit_opaque_into = true;
+                } else {
+                    let mut t = was;
+                    let mut out = 0.0f32;
+                    let mut out_side = side;
+                    let mut out_tile = was;
+                    while t != 0
+                        && guard < 96
+                        && map_x >= -3
+                        && map_y >= -3
+                        && map_x < w.width as isize + 3
+                        && map_y < w.height as isize + 3
+                    {
+                        guard += 1;
+                        out_tile = t;
+                        if sd_x < sd_y {
+                            out = sd_x;
+                            sd_x += dd_x;
+                            map_x += step_x;
+                            out_side = 0;
+                        } else {
+                            out = sd_y;
+                            sd_y += dd_y;
+                            map_y += step_y;
+                            out_side = 1;
+                        }
+                        t = w.tile_for(map_x, map_y);
+                    }
+                    if t == 0
+                        && w.walls_clear(
+                            pos_x + rd_x * (out + 0.02),
+                            pos_y + rd_y * (out + 0.02),
+                            you_x,
+                            you_y,
+                        )
+                    {
+                        rock = 0.0;
+                        rock_anchor_dist = 0.0;
+                        if start_tile == 0 {
+                            if cut_enter.is_none() {
+                                cut_enter = Some((out, out_side, out_tile, None));
+                            }
+                        } else {
+                            cut_exit = Some((out, out_side, out_tile, None));
+                        }
+                    } else {
+                        used_rock_fallback = true;
+                        cut_enter = None;
+                        cut_exit = None;
+                        let t_plane = if last_real_dist > 0.0 {
+                            if last_real_side == 0 {
+                                if rd_x.abs() > 1e-4 {
+                                    (last_real_plane - pos_x) / rd_x
+                                } else {
+                                    -1.0
+                                }
+                            } else if rd_y.abs() > 1e-4 {
+                                (last_real_plane - pos_y) / rd_y
+                            } else {
+                                -1.0
+                            }
+                        } else {
+                            -1.0
+                        };
+                        if t_plane.is_finite()
+                            && t_plane > 0.05
+                            && prev_col_dist > 0.0
+                            && t_plane <= prev_col_dist * 1.35 + 0.5
+                            && t_plane >= prev_col_dist * 0.5
+                        {
+                            dist = t_plane;
+                            side = last_real_side;
+                            tile = last_real_tile;
+                            rock = 0.0;
+                            rock_anchor_dist = 0.0;
+                        } else {
+                            if rock == 0.0 {
+                                rock = cam_x.abs().max(0.02);
+                                rock_anchor_dist = if prev_col_dist > 0.0 {
+                                    prev_col_dist
+                                } else {
+                                    near
+                                };
+                            }
+                            dist = rock_anchor_dist * rock / rock.max(cam_x.abs());
+                            side = 2;
+                            tile = if last_real_tile != 0 {
+                                last_real_tile
+                            } else {
+                                was
+                            };
+                        }
+                    }
+                }
+                if dist >= 0.0 && tile == 0 {
+                    tile = was;
+                    if (was == 6 || was == 7)
+                        && map_x >= 0
+                        && map_y >= 0
+                        && map_x < w.width as isize
+                        && map_y < w.height as isize
+                    {
+                        let di = map_y as usize * w.width + map_x as usize;
+                        door_open = w.doors.get(&di).map(|d| d.open);
+                    }
+                }
+            } else if start_tile != 0 && x != half_rw {
+                if let Some((exit_d, _, exit_tile, _)) = cut_exit {
+                    if !w.walls_clear(
+                        pos_x + rd_x * (exit_d + 0.02),
+                        pos_y + rd_y * (exit_d + 0.02),
+                        you_x,
+                        you_y,
+                    ) {
+                        used_rock_fallback = true;
+                        cut_enter = None;
+                        cut_exit = None;
+                        let t_plane = if last_real_dist > 0.0 {
+                            if last_real_side == 0 {
+                                if rd_x.abs() > 1e-4 {
+                                    (last_real_plane - pos_x) / rd_x
+                                } else {
+                                    -1.0
+                                }
+                            } else if rd_y.abs() > 1e-4 {
+                                (last_real_plane - pos_y) / rd_y
+                            } else {
+                                -1.0
+                            }
+                        } else {
+                            -1.0
+                        };
+                        if t_plane.is_finite()
+                            && t_plane > 0.05
+                            && prev_col_dist > 0.0
+                            && t_plane <= prev_col_dist * 1.35 + 0.5
+                            && t_plane >= prev_col_dist * 0.5
+                        {
+                            dist = t_plane;
+                            side = last_real_side;
+                            tile = last_real_tile;
+                            rock = 0.0;
+                            rock_anchor_dist = 0.0;
+                        } else {
+                            if rock == 0.0 {
+                                rock = cam_x.abs().max(0.02);
+                                rock_anchor_dist = if prev_col_dist > 0.0 {
+                                    prev_col_dist
+                                } else {
+                                    near
+                                };
+                            }
+                            dist = rock_anchor_dist * rock / rock.max(cam_x.abs());
+                            side = 2;
+                            tile = if last_real_tile != 0 {
+                                last_real_tile
+                            } else {
+                                exit_tile
+                            };
+                        }
+                    } else {
+                        rock = 0.0;
+                        rock_anchor_dist = 0.0;
+                    }
+                } else {
+                    rock = 0.0;
+                    rock_anchor_dist = 0.0;
+                }
+            } else if start_tile == 0 && !cam_sees_you && x != half_rw {
+                if let Some((fh_d, fh_side, fh_tile, fh_door)) = first_hit {
+                    if !w.walls_clear(pos_x + rd_x * near, pos_y + rd_y * near, you_x, you_y) {
+                        dist = fh_d;
+                        side = fh_side;
+                        tile = fh_tile;
+                        door_open = fh_door;
+                        rock = 0.0;
+                        rock_anchor_dist = 0.0;
+                        hit_opaque_into = true;
+                        cut_enter = None;
+                    } else {
+                        rock = 0.0;
+                        rock_anchor_dist = 0.0;
+                    }
+                } else {
+                    rock = 0.0;
+                    rock_anchor_dist = 0.0;
+                }
+            } else {
+                rock = 0.0;
+                rock_anchor_dist = 0.0;
+            }
+        }
+
+        while dist < 0.0 && guard < 96 {
             guard += 1;
             if sd_x < sd_y {
                 sd_x += dd_x;
@@ -831,9 +1230,63 @@ pub fn render_world_sized(
             break;
         }
 
-        let dist = if side == 0 { sd_x - dd_x } else { sd_y - dd_y };
+        if dist < 0.0 {
+            dist = if side == 0 { sd_x - dd_x } else { sd_y - dd_y };
+        }
         let pd = dist.max(0.02);
         zbuf[x] = pd;
+        prev_col_dist = pd;
+        if near > 0.0 && !used_rock_fallback && !hit_opaque_into {
+            let (cand, base_alpha) = if start_tile == 0 {
+                (cut_enter, 0.34f32)
+            } else {
+                (cut_exit, 0.28f32)
+            };
+            if let Some((cd, cs, ct, cdoor)) = cand {
+                if cd < pd - 0.01 && cd > 0.02 {
+                    if p.behind_cam_mode == BehindCamMode::Peephole {
+                        cutaway[x] = CutawayCol {
+                            dist: cd,
+                            side: cs,
+                            tile: ct,
+                            door_open: cdoor,
+                            alpha: ((cd - 0.02) / 0.22).clamp(0.45, 1.0),
+                        };
+                    } else {
+                        let d_fade = ((cd - 0.02) / 0.35).clamp(0.45, 1.0);
+                        let dx_center = (x as f32 - rw as f32 * 0.5).abs();
+                        let center_mul = if dx_center < 56.0 {
+                            lerp(0.68, 1.0, dx_center / 56.0)
+                        } else {
+                            1.0
+                        };
+                        cutaway[x] = CutawayCol {
+                            dist: cd,
+                            side: cs,
+                            tile: ct,
+                            door_open: cdoor,
+                            alpha: base_alpha * d_fade * center_mul,
+                        };
+                    }
+                }
+            }
+        }
+        if near > 0.0 && !used_rock_fallback && (side == 0 || side == 1) {
+            last_real_dist = pd;
+            last_real_side = side;
+            last_real_plane = if side == 0 {
+                if step_x > 0 {
+                    map_x as f32
+                } else {
+                    (map_x + 1) as f32
+                }
+            } else if step_y > 0 {
+                map_y as f32
+            } else {
+                (map_y + 1) as f32
+            };
+            last_real_tile = if tile == 6 || tile == 7 { 1 } else { tile };
+        }
 
         let orig_y0 = horizon as i32 - (((ceil_h - eye_h) * RH as f32) / pd).round() as i32;
         let orig_y1 = horizon as i32 + ((eye_h * RH as f32) / pd).round() as i32;
@@ -842,8 +1295,10 @@ pub fn render_world_sized(
         let line_h = (y1 - y0).max(1) as f32;
         let mut wall_x = if side == 0 {
             pos_y + pd * rd_y
-        } else {
+        } else if side == 1 {
             pos_x + pd * rd_x
+        } else {
+            dir_x * pos_x + dir_y * pos_y + pd
         };
         let bank_tex = if tile == 6 {
             art.tex(w.door_tex_key)
@@ -923,7 +1378,8 @@ pub fn render_world_sized(
         }
         if back > 0.0 && t.kind != ThingKind::Fx && !w.walls_clear(t.x, t.y, you_x, you_y) {
             let always_cull = matches!(t.kind, ThingKind::Dino | ThingKind::Item | ThingKind::Exit);
-            if always_cull || dx * dir_x + dy * dir_y < back - 0.2 {
+            let cut_lim = if near > 0.0 { near } else { back - 0.2 };
+            if always_cull || dx * dir_x + dy * dir_y < cut_lim {
                 continue;
             }
         }
@@ -1070,14 +1526,14 @@ pub fn render_world_sized(
             if let Some(a) = p.atk {
                 if a.kind == AttackKind::Claw {
                     let sw = (clamp(a.t / a.dur, 0.0, 1.0) * PI).sin();
-                    draw_third_person_swipe(buf, zbuf, rw, sw, cy, back + 0.35);
+                    draw_third_person_swipe(buf, zbuf, rw, screen_x, sw, cy, back + 0.35);
                 }
             }
         }
         for xi in x_start..x_end {
             let x = xi as usize;
             let wall_in_front = zbuf[x] < t_y;
-            if wall_in_front {
+            if wall_in_front && !(use_cutaway && is_self) {
                 continue;
             }
             let raw_tex_x = ((xi - x0) as f32 * tstep) as usize;
@@ -1102,7 +1558,9 @@ pub fn render_world_sized(
                             let b = lb[((c >> 16) & 0xff) as usize];
                             last_out = rgba(r, g, b, 255);
                         }
-                        if is_self && cam.rex_alpha < 255 {
+                        if is_self && wall_in_front {
+                            buf[o] = blend_over_alpha(buf[o], last_out, 178);
+                        } else if is_self && cam.rex_alpha < 255 {
                             buf[o] = blend_over_alpha(buf[o], last_out, cam.rex_alpha as u32);
                         } else {
                             buf[o] = last_out;
@@ -1125,6 +1583,127 @@ pub fn render_world_sized(
                         buf[(fy2 - 1) * rw + x] = rgba(0xc0, 0xcf, 0xd8, 255);
                     }
                 }
+            }
+        }
+    }
+
+    // Cutaway overlay pass for Translucent & Peephole 3rd-person modes.
+    if near > 0.0 {
+        let is_peephole = p.behind_cam_mode == BehindCamMode::Peephole;
+        let cx_win = rw as f32 * 0.5;
+        let cy_win = RH as f32 * 0.52;
+        let rx_win = rw as f32 * 0.35;
+        let ry_win = RH as f32 * 0.46;
+        for (x, cut) in cutaway[..rw].iter().enumerate() {
+            if cut.alpha <= 0.02 {
+                continue;
+            }
+            let cam_x = 2.0 * x as f32 / rw as f32 - 1.0;
+            let rd_x = dir_x + plane_x * cam_x;
+            let rd_y = dir_y + plane_y * cam_x;
+            let pd = cut.dist.max(0.02);
+            let tex_pd = pd.max(0.65);
+            let orig_y0 = horizon as i32 - (((ceil_h - eye_h) * RH as f32) / pd).round() as i32;
+            let orig_y1 = horizon as i32 + ((eye_h * RH as f32) / pd).round() as i32;
+            let mut y0 = orig_y0;
+            let mut y1 = orig_y1;
+            let mut wall_x = if cut.side == 0 {
+                pos_y + tex_pd * rd_y
+            } else {
+                pos_x + tex_pd * rd_x
+            };
+            let bank_tex = if cut.tile == 6 {
+                art.tex(w.door_tex_key)
+            } else if cut.tile == 7 {
+                art.tex(w.key_door_tex_key)
+            } else {
+                art.wall_tex(cut.tile)
+            };
+            let tw = bank_tex.w;
+            let th = bank_tex.h;
+            let wm = tw as i32 - 1;
+            let hm = th as i32 - 1;
+            let tsh = tw.trailing_zeros();
+
+            let full_height = cut.tile == 12;
+            if full_height {
+                wall_x /= ceil_h.max(1.0);
+            }
+            wall_x -= wall_x.floor();
+            let mut tex_x = (wall_x * tw as f32) as i32 & wm;
+            if cut.side == 0 && rd_x > 0.0 {
+                tex_x = wm - tex_x;
+            }
+            if cut.side == 1 && rd_y < 0.0 {
+                tex_x = wm - tex_x;
+            }
+            if let Some(op) = cut.door_open {
+                tex_x = (tex_x + (op * tw as f32) as i32) & wm;
+            }
+            let tx = tex_x as usize;
+
+            let mut sh = shade_idx(tex_pd, shade_from, sky_lit);
+            if cut.side != 0 && sh > 0 {
+                sh -= 1;
+            }
+            let bank = &bank_tex.shades[sh];
+
+            let tex_y0 = horizon as i32 - (((ceil_h - eye_h) * RH as f32) / tex_pd).round() as i32;
+            let tex_y1 = horizon as i32 + ((eye_h * RH as f32) / tex_pd).round() as i32;
+            let tex_line_h = (tex_y1 - tex_y0).max(1) as f32;
+            let step = if full_height {
+                th as f32 / tex_line_h
+            } else {
+                (th as f32 * ceil_h) / tex_line_h
+            };
+            let mut tex_pos = (y0 - tex_y0) as f32 * step;
+            if y0 < 0 {
+                tex_pos += (-y0) as f32 * step;
+                y0 = 0;
+            }
+            if y1 > RH as i32 {
+                y1 = RH as i32;
+            }
+            let a = (cut.alpha * 255.0).round() as u32;
+            let edge_a = ((cut.alpha * 1.65).min(0.62) * 255.0).round() as u32;
+            let mut o = y0 as usize * rw + x;
+            for yi in y0..y1 {
+                if is_peephole {
+                    let nx = (x as f32 - cx_win) / rx_win;
+                    let ny = (yi as f32 - cy_win) / ry_win;
+                    let r = (nx * nx + ny * ny).sqrt();
+                    let solid = if r >= 1.0 {
+                        true
+                    } else if r > 0.56 {
+                        let u = ((r - 0.56) / 0.44) * cut.alpha;
+                        u > BAYER4[(((yi & 3) * 4) + (x as i32 & 3)) as usize]
+                    } else {
+                        false
+                    };
+                    if solid {
+                        if yi == orig_y0 || yi == orig_y1 - 1 {
+                            buf[o] = crate::constants::INK;
+                        } else {
+                            let ty = if full_height {
+                                (tex_pos as i32).clamp(0, hm) as usize
+                            } else {
+                                ((tex_pos as i32) & hm) as usize
+                            };
+                            buf[o] = bank[(ty << tsh) + tx];
+                        }
+                    }
+                } else if yi == orig_y0 || yi == orig_y1 - 1 {
+                    buf[o] = blend_over_alpha(buf[o], crate::constants::INK, edge_a);
+                } else {
+                    let ty = if full_height {
+                        (tex_pos as i32).clamp(0, hm) as usize
+                    } else {
+                        ((tex_pos as i32) & hm) as usize
+                    };
+                    buf[o] = blend_over_alpha(buf[o], bank[(ty << tsh) + tx], a);
+                }
+                tex_pos += step;
+                o += rw;
             }
         }
     }

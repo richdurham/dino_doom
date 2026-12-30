@@ -1699,20 +1699,40 @@ fn third_person_behind_dist_setting_and_slider() {
     let mut gs = make_game();
     gs.mode = GameMode::Settings;
 
-    // 1st-person: slider widget is inactive (not focusable)
+    // 1st-person: slider widget and 4 behind-camera mode widgets are inactive (not focusable)
     gs.set.behind = false;
     let mut ms_fp = MenuState::default();
     let mut cv_fp = Canvas::new(UW, UH);
     draw_menu(&mut cv_fp, &mut fonts, &gs, &mut ms_fp);
     assert!(!ms_fp.widgets.iter().any(|w| matches!(w.action, UiAction::AdjustBehindDist(_))));
+    assert!(!ms_fp.widgets.iter().any(|w| matches!(w.action, UiAction::SetBehindCamMode(_))));
 
-    // 3rd-person: slider widget is active and increases widget count by 1
+    // 3rd-person: slider widget + 4 mode widgets are active and increase widget count by 5
     gs.set.behind = true;
     let mut ms_tp = MenuState::default();
     let mut cv_tp = Canvas::new(UW, UH);
     draw_menu(&mut cv_tp, &mut fonts, &gs, &mut ms_tp);
     assert!(ms_tp.widgets.iter().any(|w| matches!(w.action, UiAction::AdjustBehindDist(_))));
-    assert_eq!(ms_tp.widgets.len(), ms_fp.widgets.len() + 1);
+    let mode_count = ms_tp
+        .widgets
+        .iter()
+        .filter(|w| matches!(w.action, UiAction::SetBehindCamMode(_)))
+        .count();
+    assert_eq!(mode_count, 4);
+    assert_eq!(ms_tp.widgets.len(), ms_fp.widgets.len() + 5);
+
+    // Every Settings widget fits inside the canvas and none overlap each other.
+    for (i, a) in ms_tp.widgets.iter().enumerate() {
+        let ra = a.rect;
+        assert!(ra.x >= 0 && ra.y >= 0 && ra.x + ra.w <= UW as i32 && ra.y + ra.h <= UH as i32,
+            "widget {i} out of bounds: {ra:?}");
+        for (j, b) in ms_tp.widgets.iter().enumerate().skip(i + 1) {
+            let rb = b.rect;
+            let overlap_x = ra.x < rb.x + rb.w && ra.x + ra.w > rb.x;
+            let overlap_y = ra.y < rb.y + rb.h && ra.y + ra.h > rb.y;
+            assert!(!(overlap_x && overlap_y), "Settings widgets {i} ({ra:?}) and {j} ({rb:?}) overlap");
+        }
+    }
 }
 
 #[test]
@@ -3131,4 +3151,314 @@ fn double_doors_open_together_and_factory_levels_have_no_door_gaps() {
     rex_rumble::ai::try_open_door_cell(&mut gs, left_d);
     assert!(gs.world.as_ref().unwrap().doors[&left_d].moving, "left half should start opening");
     assert!(gs.world.as_ref().unwrap().doors[&right_d].moving, "right half should open in unison");
+}
+
+#[test]
+fn factory_levels_have_no_unreachable_dinos_or_pickups() {
+    let factory = load_factory_levels();
+    for (li, lvl) in factory.iter().enumerate() {
+        let val = rex_rumble::validation::get_editor_validation_with_triggers(
+            &lvl.grid,
+            rex_rumble::levels::goal_of(lvl),
+            lvl.boss_key,
+            lvl.floor == "water",
+            &lvl.triggers,
+        );
+        assert!(val.valid, "Floor {} ({}) failed validation: {:?}", li + 1, lvl.name, val.errors);
+        assert!(
+            !val.warnings.iter().any(|w| w.contains("can't be reached")),
+            "Floor {} ({}) has unreachable warnings: {:?}",
+            li + 1,
+            lvl.name,
+            val.warnings
+        );
+        assert!(
+            !val.issue_tiles.values().any(|m| m.contains("cannot be reached")),
+            "Floor {} ({}) has unreachable issue_tiles: {:?}",
+            li + 1,
+            lvl.name,
+            val.issue_tiles
+        );
+    }
+
+    // Synthetic sealed-room level with goal=none still emits an unreachable dino warning.
+    let sealed = vec![
+        "########".to_string(),
+        "#P..#p.#".to_string(),
+        "#...#..#".to_string(),
+        "#.$E####".to_string(),
+        "########".to_string(),
+    ];
+    let val = rex_rumble::validation::get_editor_validation_with_triggers(
+        &sealed,
+        rex_rumble::levels::ExitGoal::None,
+        false,
+        false,
+        &[],
+    );
+    assert!(
+        val.warnings.iter().any(|w| w == "1 dino(s) can't be reached"),
+        "expected unreachable dino warning, got: {:?}",
+        val.warnings
+    );
+}
+
+#[test]
+fn third_person_camera_option_toggles_behave_distinctly() {
+    use rex_rumble::constants::{BEHIND_EYE, BEHIND_TILT};
+    use rex_rumble::storage::BehindCamMode;
+
+    // JSON round-trip and backwards compatibility when behindCamMode is absent.
+    let old = Settings::from_json_str(r#"{"behind":true}"#, 7, 3);
+    assert_eq!(old.behind_cam_mode, BehindCamMode::SpringArm);
+
+    for mode in [
+        BehindCamMode::SpringArm,
+        BehindCamMode::SteadyArm,
+        BehindCamMode::Translucent,
+        BehindCamMode::Peephole,
+    ] {
+        let mut set = Settings::default();
+        set.behind_cam_mode = mode;
+        let json = serde_json::to_string(&set).expect("serialize settings");
+        let loaded = Settings::from_json_str(&json, 7, 3);
+        assert_eq!(loaded.behind_cam_mode, mode);
+    }
+
+    let art = ArtBank::load_embedded().expect("art bank");
+    let mut gs = make_game();
+    gs.load_level(0, false);
+    gs.mode = GameMode::Play;
+    gs.set.behind = true;
+    {
+        let w = gs.world.as_mut().unwrap();
+        w.def.ceil_h = 3.0;
+        for y in 1..w.height - 1 {
+            for x in 1..w.width - 1 {
+                w.tiles[y * w.width + x] = 0;
+            }
+        }
+        w.things.clear();
+        w.solid_indices.clear();
+    }
+    gs.player.x = 12.5;
+    gs.player.y = 12.5;
+    gs.player.ang = 0.0;
+    gs.player.update_basis();
+    gs.player.cam_ang = 0.0;
+    gs.player.view = 1.0;
+    gs.player.swim = 0.0;
+    gs.player.look_pitch = 4.0;
+    gs.player.pitch = 4.0;
+    gs.player.eye = 0.5;
+    gs.player.cam_back = gs.set.behind_dist;
+
+    // 1. SpringArm pulls in and lowers height/tilt when backed tightly against a wall.
+    let gw = gs.world.as_ref().unwrap().width;
+    let wall_behind = 12 * gw + 11;
+    gs.world.as_mut().unwrap().tiles[wall_behind] = 1;
+    gs.set.behind_cam_mode = BehindCamMode::SpringArm;
+    gs.sync_cam_opts();
+    gs.player.cam_back = 1.55;
+    gs.update(0.016);
+    let cam_spring = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    assert!(cam_spring.back < 0.5, "SpringArm should compress tightly near wall: {}", cam_spring.back);
+    assert!(cam_spring.eye_h < BEHIND_EYE - 0.5, "SpringArm should lower near wall: {}", cam_spring.eye_h);
+
+    // 2. SteadyArm stays outside walls, keeps BEHIND_EYE & -BEHIND_TILT, holds zoom 0.55s,
+    //    soft-follows turns (<= 0.261 rad lag, instant aim), and strips walk bob.
+    gs.set.behind_cam_mode = BehindCamMode::SteadyArm;
+    gs.sync_cam_opts();
+    gs.player.cam_back = 1.55;
+    gs.update(0.016);
+    let pulled = gs.player.cam_back;
+    let cam_steady_wall = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    assert!(cam_steady_wall.back < 0.5, "SteadyArm stays outside wall: {}", cam_steady_wall.back);
+    assert!((cam_steady_wall.eye_h - BEHIND_EYE).abs() < 1e-4, "SteadyArm locks eye_h");
+    assert!(
+        (cam_steady_wall.pitch - (gs.player.look_pitch - BEHIND_TILT)).abs() < 1e-4,
+        "SteadyArm locks pitch & strips walk bob"
+    );
+
+    // Open wall behind and verify hold window then gentle ease-out.
+    gs.world.as_mut().unwrap().tiles[wall_behind] = 0;
+    for _ in 0..18 {
+        gs.update(0.016);
+    }
+    assert!(
+        (gs.player.cam_back - pulled).abs() < 1e-4,
+        "SteadyArm holds zoom during hold window: before={pulled} now={}",
+        gs.player.cam_back
+    );
+    for _ in 0..30 {
+        gs.update(0.016);
+    }
+    assert!(
+        gs.player.cam_back > pulled + 0.05,
+        "SteadyArm eases out gently after hold expires: pulled={pulled} now={}",
+        gs.player.cam_back
+    );
+
+    // Soft-follow lag clamped <= 0.261 rad with instant aim.
+    gs.player.cam_back = 1.55;
+    gs.player.ang = 1.0;
+    gs.player.update_basis();
+    gs.player.cam_ang = 0.0;
+    gs.update(0.016);
+    let lag = (gs.player.ang - gs.player.cam_ang).abs();
+    assert!(lag > 0.05 && lag <= 0.261, "SteadyArm lag clamped: {lag}");
+    let cam_soft = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    assert!((cam_soft.dir_x - gs.player.dir_x).abs() < 1e-5);
+    assert!((cam_soft.dir_y - gs.player.dir_y).abs() < 1e-5);
+    assert!(!gs.world.as_ref().unwrap().solid_at(cam_soft.x, cam_soft.y));
+
+    // Walk bob stripped while combat shake preserved.
+    gs.player.look_pitch = 2.0;
+    gs.player.pitch = gs.player.look_pitch + 2.6;
+    gs.player.shake_off = 0.0;
+    let cam_nobob = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    assert!((cam_nobob.pitch - (gs.player.look_pitch - BEHIND_TILT)).abs() < 1e-4);
+    gs.player.shake_off = 5.0;
+    let cam_shake = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    assert!(cam_shake.pitch > cam_nobob.pitch + 1.0);
+
+    // 3 & 4. Translucent and Peephole: fixed camera behind Rex when backed against a solid wall,
+    //        distinct cutaway overlay output, and STRICT hidden-enemy occlusion (0 leaking pixels).
+    gs.player.ang = 0.0;
+    gs.player.update_basis();
+    gs.player.cam_ang = 0.0;
+    gs.player.shake_off = 0.0;
+    gs.player.look_pitch = 0.0;
+    gs.player.pitch = 0.0;
+    gs.world.as_mut().unwrap().tiles[wall_behind] = 1;
+    // Also place a distant wall ahead with a hidden raptor behind it (blocked from Rex).
+    for y in 9..=15 {
+        gs.world.as_mut().unwrap().tiles[y * gw + 16] = 1;
+    }
+    let hidden_idx = {
+        let w = gs.world.as_mut().unwrap();
+        w.spawn_dino(DinoType::Raptor, 18.5, 12.5, false, &mut gs.rng);
+        assert!(!w.walls_clear(18.5, 12.5, gs.player.x, gs.player.y));
+        0usize
+    };
+
+    let render_mode = |gs: &mut GameState, mode: BehindCamMode| -> (rex_rumble::render::Camera, Vec<u32>) {
+        gs.set.behind_cam_mode = mode;
+        gs.sync_cam_opts();
+        let w = gs.world.as_ref().unwrap();
+        let cam = camera(&gs.player, w, 0.0);
+        let mut buf = vec![0u32; RW * RH];
+        let mut zbuf = [0.0f32; RW];
+        render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+        (cam, buf)
+    };
+
+    let (cam_tr, buf_tr_with) = render_mode(&mut gs, BehindCamMode::Translucent);
+    let (cam_ph, buf_ph_with) = render_mode(&mut gs, BehindCamMode::Peephole);
+    assert!((cam_tr.back - gs.set.behind_dist).abs() < 1e-4, "Translucent keeps fixed back");
+    assert!((cam_tr.eye_h - BEHIND_EYE).abs() < 1e-4, "Translucent keeps fixed eye_h");
+    assert_eq!(cam_tr.rex_alpha, 255);
+    assert!((cam_ph.back - gs.set.behind_dist).abs() < 1e-4, "Peephole keeps fixed back");
+    assert!((cam_ph.eye_h - BEHIND_EYE).abs() < 1e-4, "Peephole keeps fixed eye_h");
+    assert_eq!(cam_ph.rex_alpha, 255);
+    assert_ne!(buf_tr_with, buf_ph_with, "Translucent and Peephole must render distinctly");
+
+    gs.world.as_mut().unwrap().things[hidden_idx].alive = false;
+    let (_, buf_tr_without) = render_mode(&mut gs, BehindCamMode::Translucent);
+    let (_, buf_ph_without) = render_mode(&mut gs, BehindCamMode::Peephole);
+    assert_eq!(buf_tr_with, buf_tr_without, "Translucent must never leak hidden enemies");
+    assert_eq!(buf_ph_with, buf_ph_without, "Peephole must never leak hidden enemies");
+}
+
+#[test]
+#[ignore]
+fn export_settings_camera_toggles_png() {
+    use rex_rumble::assets::load_fredoka_font;
+    use rex_rumble::storage::BehindCamMode;
+    use rex_rumble::ui::menus::{draw_menu, MenuState};
+    use rex_rumble::ui::{Canvas, FontCache, UH, UW};
+
+    let write_png = |path: &str, px: &[u32], w: usize, h: usize| {
+        let file = std::fs::File::create(path).expect("create preview png");
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut wr = enc.write_header().expect("png header");
+        let mut rgba_bytes = Vec::with_capacity(w * h * 4);
+        for &p in px {
+            rgba_bytes.push((p & 0xff) as u8);
+            rgba_bytes.push(((p >> 8) & 0xff) as u8);
+            rgba_bytes.push(((p >> 16) & 0xff) as u8);
+            rgba_bytes.push(255);
+        }
+        wr.write_image_data(&rgba_bytes).expect("write png");
+    };
+
+    let font = load_fredoka_font().unwrap();
+    let mut fonts = FontCache::new(font);
+    let mut gs = make_game();
+    gs.mode = GameMode::Settings;
+    gs.set.behind = true;
+    gs.set.behind_cam_mode = BehindCamMode::Peephole;
+    let mut ms = MenuState::default();
+    ms.focus = 8; // highlight Peephole cell
+    let mut cv = Canvas::new(UW, UH);
+    cv.buf.fill(rex_rumble::constants::rgba(0x0b, 0x18, 0x12, 255));
+    draw_menu(&mut cv, &mut fonts, &gs, &mut ms);
+    write_png(
+        "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch/settings_camera_toggles.png",
+        &cv.buf,
+        UW,
+        UH,
+    );
+
+    // Render Floor 2 (Fernback Ruins) backed right up against a brick wall in both cutaway modes.
+    let art = ArtBank::load_embedded().expect("art bank");
+    gs.load_level(1, false);
+    gs.mode = GameMode::Play;
+    gs.set.behind = true;
+    gs.player.view = 1.0;
+    // Pick a floor tile on Floor 2 that has a solid brick wall 1 tile behind Rex (west).
+    let gw = gs.world.as_ref().unwrap().width;
+    let gh = gs.world.as_ref().unwrap().height;
+    let mut placed = false;
+    for y in 2..gh - 2 {
+        for x in 2..gw - 4 {
+            let w = gs.world.as_ref().unwrap();
+            if w.tiles[y * gw + x - 1] != 0
+                && w.tiles[y * gw + x] == 0
+                && w.tiles[y * gw + x + 1] == 0
+                && w.tiles[y * gw + x + 2] == 0
+            {
+                gs.player.x = x as f32 + 0.45;
+                gs.player.y = y as f32 + 0.5;
+                gs.player.ang = 0.0;
+                gs.player.update_basis();
+                gs.player.cam_ang = 0.0;
+                placed = true;
+                break;
+            }
+        }
+        if placed {
+            break;
+        }
+    }
+    assert!(placed, "found wall-backed spot on Floor 2");
+    for (mode, name) in [
+        (BehindCamMode::Translucent, "preview_translucent.png"),
+        (BehindCamMode::Peephole, "preview_peephole.png"),
+    ] {
+        gs.set.behind_cam_mode = mode;
+        gs.sync_cam_opts();
+        gs.player.cam_back = gs.set.behind_dist;
+        let w = gs.world.as_ref().unwrap();
+        let cam = camera(&gs.player, w, 0.0);
+        let mut buf = vec![0u32; RW * RH];
+        let mut zbuf = [0.0f32; RW];
+        render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+        let path = format!(
+            "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch/{name}"
+        );
+        write_png(&path, &buf, RW, RH);
+    }
 }
