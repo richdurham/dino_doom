@@ -1,0 +1,26 @@
+{
+  "name": "Rex Rumble",
+  "short_name": "Rex Rumble",
+  "description": "Retro 1st/3rd-person dinosaur brawler with a built-in level editor.",
+  "start_url": "./play.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "landscape",
+  "background_color": "#070f0b",
+  "theme_color": "#070f0b",
+  "icons": [
+    {
+      "src": "media/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "media/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

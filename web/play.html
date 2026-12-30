@@ -2,13 +2,22 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#070f0b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Rex Rumble">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="media/apple-touch-icon.png">
 <title>Rex Rumble</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body {
   width: 100%;
   height: 100%;
+  width: 100dvw;
+  height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
   touch-action: none;
@@ -23,6 +32,8 @@ html, body {
 #wrap {
   width: 100%;
   height: 100%;
+  width: 100dvw;
+  height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -79,8 +90,8 @@ body.touch.playing #touchzone { display: block; }
 /* Bottom-right thumb-arc button cluster */
 #pad {
   position: absolute;
-  right: 12px;
-  bottom: 12px;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
   display: none;
   z-index: 20;
   grid-template-columns: auto auto;
@@ -145,17 +156,19 @@ body.touch.playing #pad { display: grid; }
   background: #f4be38;
 }
 
-/* Top-left compact touch bar (Pause + 1st/3rd-person View) docked cleanly above HUD vitals */
+/* Top-left compact touch bar (Pause + 1st/3rd-person View + Fullscreen) docked cleanly above HUD vitals */
 #topTouch {
   position: absolute;
-  top: 8px;
-  left: 10px;
+  top: max(8px, env(safe-area-inset-top));
+  left: max(10px, env(safe-area-inset-left));
   z-index: 20;
   display: none;
   gap: 6px;
   align-items: center;
 }
 body.touch.playing #topTouch { display: flex; }
+#bFs { display: none; }
+body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; justify-content: center; }
 .tmini {
   min-width: 38px;
   height: 34px;
@@ -246,6 +259,7 @@ body.touch.playing #topTouch { display: flex; }
   <div id="topTouch">
     <button id="bPause" class="tmini" type="button" aria-label="Pause">II</button>
     <button id="bView" class="tmini" type="button" aria-label="Change view">View</button>
+    <button id="bFs" class="tmini" type="button" aria-label="Toggle fullscreen">&#x26F6;</button>
   </div>
   <div id="pad">
     <button id="bRoar" class="tbtn" type="button">
@@ -573,23 +587,119 @@ body.touch.playing #topTouch { display: flex; }
 
   let parentFullscreen = false;
 
+  function isStandaloneDisplay() {
+    try {
+      return !!(
+        window.navigator.standalone ||
+        (window.matchMedia && (
+          window.matchMedia('(display-mode: fullscreen)').matches ||
+          window.matchMedia('(display-mode: standalone)').matches
+        ))
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function supportsNativeFullscreen() {
+    const el = document.documentElement;
+    return !!(el && (el.requestFullscreen || el.webkitRequestFullscreen));
+  }
+
+  function updateFsButton() {
+    const canFs = supportsNativeFullscreen() && !isStandaloneDisplay();
+    document.body.classList.toggle('can-fs', canFs);
+    const fsBtn = document.getElementById('bFs');
+    if (fsBtn) {
+      const active = !!(document.fullscreenElement || document.webkitFullscreenElement || parentFullscreen);
+      fsBtn.innerHTML = active ? '&#x2715;' : '&#x26F6;';
+      fsBtn.setAttribute('aria-label', active ? 'Exit fullscreen' : 'Enter fullscreen');
+    }
+  }
+
   function syncFullscreen() {
-    const fs = !!(document.fullscreenElement || document.webkitFullscreenElement || parentFullscreen);
+    const fs = !!(document.fullscreenElement || document.webkitFullscreenElement || parentFullscreen || isStandaloneDisplay());
     if (wasm) wasm.rex_set_fullscreen(fs ? 1 : 0);
+    if (!fs && screen.orientation && screen.orientation.unlock) {
+      try { screen.orientation.unlock(); } catch (_) {}
+    }
+    updateFsButton();
     resizeCanvas();
   }
 
+  function lockLandscapeIfTouch() {
+    if (touchMode && screen.orientation && screen.orientation.lock) {
+      screen.orientation.lock('landscape').catch(() => {});
+    }
+  }
+
   function toggleFullscreen() {
-    if (window.parent && window.parent !== window) {
+    const el = document.documentElement;
+    const req = el && (el.requestFullscreen || el.webkitRequestFullscreen);
+    const isNativeFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+
+    if (isNativeFs) {
+      const ex = document.exitFullscreen || document.webkitExitFullscreen;
+      if (ex) {
+        try {
+          const p = ex.call(document);
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch (_) {}
+      }
+      if (screen.orientation && screen.orientation.unlock) {
+        try { screen.orientation.unlock(); } catch (_) {}
+      }
+      return;
+    }
+
+    if (parentFullscreen && window.parent && window.parent !== window) {
       window.parent.postMessage({ rexRumble: 'fullscreen' }, '*');
       return;
     }
-    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
-      const req = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
-      if (req) req.call(document.documentElement);
-    } else {
-      const ex = document.exitFullscreen || document.webkitExitFullscreen;
-      if (ex) ex.call(document);
+
+    if (req && !isStandaloneDisplay()) {
+      const fallbackToParent = () => {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ rexRumble: 'fullscreen' }, '*');
+        }
+      };
+      try {
+        const res = req === el.requestFullscreen
+          ? req.call(el, { navigationUI: 'hide' })
+          : req.call(el);
+        if (res && typeof res.then === 'function') {
+          res.then(lockLandscapeIfTouch).catch(() => {
+            try {
+              const res2 = req.call(el);
+              if (res2 && typeof res2.then === 'function') {
+                res2.then(lockLandscapeIfTouch).catch(fallbackToParent);
+              } else {
+                lockLandscapeIfTouch();
+              }
+            } catch (_) {
+              fallbackToParent();
+            }
+          });
+        } else {
+          lockLandscapeIfTouch();
+        }
+      } catch (_) {
+        try {
+          const res2 = req.call(el);
+          if (res2 && typeof res2.then === 'function') {
+            res2.then(lockLandscapeIfTouch).catch(fallbackToParent);
+          } else {
+            lockLandscapeIfTouch();
+          }
+        } catch (__) {
+          fallbackToParent();
+        }
+      }
+      return;
+    }
+
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ rexRumble: 'fullscreen' }, '*');
     }
   }
 
@@ -729,37 +839,36 @@ body.touch.playing #topTouch { display: flex; }
     audioNode = node;
   }
 
-  function triggerDownload(filename, text) {
-    const blob = new Blob([text], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  function copyTextFallback(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    } catch (_) {}
   }
 
-  async function handleExportJson() {
-    const json = readWasmString(wasm.rex_export_ptr(), wasm.rex_export_len());
-    if (!json) return;
+  async function handleClipboardWrite() {
+    const text = readWasmString(wasm.rex_export_ptr(), wasm.rex_export_len());
+    if (!text) return;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(json);
+        await navigator.clipboard.writeText(text);
+      } else {
+        copyTextFallback(text);
       }
-    } catch (_) {}
-    let safeName = 'rex_floor';
-    try {
-      const parsed = JSON.parse(json);
-      if (parsed && parsed.name) {
-        safeName = String(parsed.name).replace(/[^a-zA-Z0-9_-]+/g, '_');
-      }
-    } catch (_) {}
-    triggerDownload(safeName + '.json', json);
+    } catch (_) {
+      copyTextFallback(text);
+    }
   }
 
-  async function handleImportJson() {
+  async function handleClipboardRead() {
     let raw = '';
     try {
       if (navigator.clipboard && navigator.clipboard.readText) {
@@ -767,10 +876,28 @@ body.touch.playing #topTouch { display: flex; }
       }
     } catch (_) {}
     if (!raw || !raw.trim()) {
-      raw = window.prompt('Paste level JSON (or 24x24 grid):') || '';
+      raw = window.prompt('Paste REX1 share code, playable web link, or level JSON:') || '';
     }
     if (raw.trim()) {
-      withString(raw, (p, n) => wasm.rex_import_editor(p, n));
+      if (wasm.rex_on_paste) {
+        withString(raw, (p, n) => wasm.rex_on_paste(p, n));
+      } else {
+        withString(raw, (p, n) => wasm.rex_import_editor(p, n));
+      }
+    }
+  }
+
+  function flushImmediateFlags() {
+    if (!wasm || !wasm.rex_take_pending_flags) return;
+    const flags = wasm.rex_take_pending_flags();
+    if (flags & FLAG_TOGGLE_FULLSCREEN) toggleFullscreen();
+    if (flags & FLAG_EXPORT_JSON) handleClipboardWrite();
+    if (flags & FLAG_IMPORT_JSON) handleClipboardRead();
+    if (flags & FLAG_OPEN_URL) {
+      const url = readWasmString(wasm.rex_open_url_ptr(), wasm.rex_open_url_len());
+      if (url && /^https?:\/\//.test(url)) {
+        window.open(url, '_blank', 'noopener');
+      }
     }
   }
 
@@ -844,10 +971,10 @@ body.touch.playing #topTouch { display: flex; }
       toggleFullscreen();
     }
     if (flags & FLAG_EXPORT_JSON) {
-      handleExportJson();
+      handleClipboardWrite();
     }
     if (flags & FLAG_IMPORT_JSON) {
-      handleImportJson();
+      handleClipboardRead();
     }
     if (flags & FLAG_SETTINGS_DIRTY) {
       const s = readWasmString(wasm.rex_settings_ptr(), wasm.rex_settings_len());
@@ -980,6 +1107,25 @@ body.touch.playing #topTouch { display: flex; }
   bindTouchBtn('bRoar', 2);
   bindTouchBtn('bPause', 3);
   bindTouchBtn('bView', 4);
+  const bFsEl = document.getElementById('bFs');
+  if (bFsEl) {
+    let lastFsTouch = 0;
+    bFsEl.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      lastFsTouch = performance.now();
+      setTouchMode(true);
+      initAudio();
+      toggleFullscreen();
+    }, { passive: false });
+    bFsEl.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (performance.now() - lastFsTouch < 400) return;
+      initAudio();
+      toggleFullscreen();
+    });
+  }
 
   // Keyboard wiring
   window.addEventListener('keydown', (e) => {
@@ -997,6 +1143,7 @@ body.touch.playing #topTouch { display: flex; }
     }
     if (keyName) {
       withString(keyName, (p, n) => wasm.rex_on_key(p, n, 1, e.shiftKey ? 1 : 0, e.repeat ? 1 : 0));
+      flushImmediateFlags();
     }
     if (!touchMode && wasm.rex_wants_lock()) {
       tryRequestPointerLock();
@@ -1011,6 +1158,15 @@ body.touch.playing #topTouch { display: flex; }
     }
   });
 
+  window.addEventListener('paste', (e) => {
+    if (!wasm || !textInputActive) return;
+    const text = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+    if (text && wasm.rex_on_paste) {
+      e.preventDefault();
+      withString(text, (p, n) => wasm.rex_on_paste(p, n));
+    }
+  });
+
   // Pointer events for canvas (works seamlessly for mouse AND touch on menus/sliders/editor)
   canvas.addEventListener('pointerdown', (e) => {
     if (!wasm) return;
@@ -1020,6 +1176,7 @@ body.touch.playing #topTouch { display: flex; }
     const [ux, uy] = toUiCoords(e.clientX, e.clientY);
     const wasWantLock = wasm.rex_wants_lock() !== 0;
     wasm.rex_on_mouse_button(e.button, 1, ux, uy);
+    flushImmediateFlags();
     if (e.pointerType === 'mouse' && !touchMode && (wasWantLock || wasm.rex_wants_lock() !== 0)) {
       tryRequestPointerLock();
     }
@@ -1127,6 +1284,17 @@ body.touch.playing #topTouch { display: flex; }
         if (savedSet) withString(savedSet, (p, n) => wasm.rex_load_settings(p, n));
         const savedLvl = localStorage.getItem(LEVELS_KEY);
         if (savedLvl) withString(savedLvl, (p, n) => wasm.rex_load_custom_levels(p, n));
+      } catch (_) {}
+      try {
+        const params = new URLSearchParams(window.location.search);
+        let shared = params.get('level');
+        if (!shared && window.location.hash && window.location.hash.includes('level=')) {
+          const hp = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+          shared = hp.get('level');
+        }
+        if (shared && wasm.rex_load_shared_level) {
+          withString(shared, (p, n) => wasm.rex_load_shared_level(p, n));
+        }
       } catch (_) {}
       syncFullscreen();
       if (window.parent && window.parent !== window) {
