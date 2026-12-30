@@ -1,7 +1,7 @@
 use std::f32::consts::TAU;
 
 use crate::assets::ArtBank;
-use crate::constants::{rgba, DinoType, DEEP, INK, SHALLOW};
+use crate::constants::{rgba, DinoType, INK};
 use crate::math::{clamp, lerp};
 use crate::storage::KeyBindings;
 use crate::ui::{Canvas, FontCache, TextAlign, UH};
@@ -63,7 +63,7 @@ fn draw_fp_claws(c: &mut Canvas, art: &ArtBank, gs: &GameState, rise: f32) {
     let ease = 1.0 - (1.0 - clamp(rise, 0.0, 1.0)).powi(2);
     let slide_y = (1.0 - ease) * 260.0;
 
-    let (frame_idx, punch_y) = match p.atk {
+    let (frame_idx, punch_y, spread_dx) = match p.atk {
         Some(a) => {
             let u = clamp(a.t / a.dur, 0.0, 1.0);
             if a.kind == AttackKind::Claw {
@@ -74,13 +74,17 @@ fn draw_fp_claws(c: &mut Canvas, art: &ArtBank, gs: &GameState, rise: f32) {
                 } else {
                     3
                 };
-                (idx, if idx == 2 { -6.0 } else { 0.0 })
+                if idx == 2 {
+                    (idx, -14.0, -10.0)
+                } else {
+                    (idx, 0.0, 0.0)
+                }
             } else {
-                let close = (clamp(u / 0.62, 0.0, 1.0) * std::f32::consts::PI).sin();
-                (0, close * 76.0)
+                let close = fp_jaw_close(u);
+                (0, close * 76.0, 0.0)
             }
         }
-        None => (0, 0.0),
+        None => (0, 0.0, 0.0),
     };
 
     // Preserve exact 16:9 arm proportions on Hor+ ultrawide viewports by splitting left/right arms.
@@ -88,11 +92,25 @@ fn draw_fp_claws(c: &mut Canvas, art: &ArtBank, gs: &GameState, rise: f32) {
         let frame = &claws[frame_idx % claws.len()];
         let mid = frame.w / 2;
         let half_w = 498i32;
-        let ay = (-12.0 + (dy + punch_y).max(-8.0) + slide_y).round() as i32;
-        let lx = (-18.0 + dx).round() as i32;
-        let rx = c.w as i32 - half_w + 18 + dx.round() as i32;
+        let ay = (-12.0 + (dy + punch_y).max(-18.0) + slide_y).round() as i32;
+        let lx = (-18.0 + dx - spread_dx).round() as i32;
+        let rx = c.w as i32 - half_w + 18 + (dx + spread_dx).round() as i32;
         c.blit_sprite_sub_nearest(frame, 0, mid, lx, ay, half_w, 560);
         c.blit_sprite_sub_nearest(frame, mid, frame.w, rx, ay, half_w, 560);
+    }
+}
+
+/// Snappy comic chomp curve: rapid snap-shut, brief clenched hold, smooth relax.
+#[inline]
+fn fp_jaw_close(u: f32) -> f32 {
+    if u < 0.34 {
+        (u / 0.34).max(0.0).powf(0.55)
+    } else if u < 0.46 {
+        1.0
+    } else if u < 0.78 {
+        (1.0 - ((u - 0.46) / 0.32)).clamp(0.0, 1.0).powf(1.25)
+    } else {
+        0.0
     }
 }
 
@@ -100,7 +118,7 @@ fn draw_fp_jaws(c: &mut Canvas, art: &ArtBank, gs: &GameState) {
     let bite_close = match gs.player.atk {
         Some(a) if a.kind == AttackKind::Bite => {
             let u = clamp(a.t / a.dur, 0.0, 1.0);
-            (clamp(u / 0.62, 0.0, 1.0) * std::f32::consts::PI).sin()
+            fp_jaw_close(u)
         }
         _ => 0.0,
     };
@@ -174,14 +192,17 @@ fn draw_minimap(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState) {
                 continue;
             }
             let t = w.tiles[y * gw + x];
-            let wet = if w.mixed_floor { w.depth[y * gw + x] } else { 0 };
+            let fidx = w.floor_tex[y * gw + x];
             let col = if t == 0 {
-                if wet == DEEP {
-                    rgba(0x2f, 0x5f, 0xa8, 255)
-                } else if wet == SHALLOW {
-                    rgba(0x4f, 0x9c, 0xb4, 255)
-                } else {
-                    rgba(0x6f, 0x9c, 0x7d, 255)
+                match fidx {
+                    7 => rgba(0x2f, 0x5f, 0xa8, 255), // deep water
+                    1 => rgba(0x4f, 0x9c, 0xb4, 255), // shallow water
+                    5 => rgba(0x6e, 0x56, 0x38, 255), // mud
+                    4 => rgba(0x88, 0x58, 0x34, 255), // wood
+                    3 => rgba(0x8a, 0x82, 0x73, 255), // stone tile
+                    2 => rgba(0x56, 0x45, 0x3f, 255), // ash
+                    6 => rgba(0x5a, 0x71, 0x90, 255), // iron plate
+                    _ => rgba(0x6f, 0x9c, 0x7d, 255), // grass
                 }
             } else if t == 6 || t == 7 {
                 rgba(0xe0, 0xa4, 0x4a, 255)
@@ -496,7 +517,7 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         fonts,
         &w.def.name,
         cx,
-        24.0,
+        21.0,
         22,
         rgba(0xff, 0xff, 0xff, 255),
         rgba(0xf7, 0xf0, 0xdd, 255),
@@ -513,7 +534,7 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         let bw = 340i32;
         let bh = 18i32;
         let bx = cx as i32 - bw / 2;
-        let by = 44i32;
+        let by = 40i32;
         let f = clamp(boss.hp / boss.max_hp.max(1.0), 0.0, 1.0);
         c.fill_pixel_bevel_rect(
             bx - 4,
@@ -561,13 +582,13 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
             };
             let pw = fonts.measure(&plate_txt, 16).ceil() as i32 + 24;
             let px = cx as i32 - pw / 2;
-            c.fill_rect(px, by + 24, pw, 22, rgba(12, 24, 18, 200));
-            c.stroke_rect(px, by + 24, pw, 22, 1, rgba(255, 140, 120, 110));
+            c.fill_rect(px, by + 22, pw, 20, rgba(12, 24, 18, 200));
+            c.stroke_rect(px, by + 22, pw, 20, 1, rgba(255, 140, 120, 110));
             c.draw_text_arcade(
                 fonts,
                 &plate_txt,
                 cx,
-                (by + 35) as f32,
+                (by + 32) as f32,
                 16,
                 rgba(0xff, 0xf0, 0xe6, 255),
                 if boss.overheat {
@@ -587,10 +608,44 @@ pub fn draw_hud(c: &mut Canvas, fonts: &mut FontCache, art: &ArtBank, gs: &GameS
         }
     }
 
+    // Persistent compact Goal pill (always visible at top center, updates live)
+    let (goal_txt, goal_ready) = w.objective_text(gs.player.keys);
+    let goal_y: f32 = if has_boss { 94.0 } else { 44.0 };
+    let max_goal_w = (cw - 440).max(200);
+    let goal_tw = fonts.measure(&goal_txt, 13).ceil() as i32;
+    let goal_pw = (goal_tw + 20).min(max_goal_w);
+    let goal_px = cx as i32 - goal_pw / 2;
+    let goal_py = goal_y.round() as i32 - 10;
+    let goal_border = if goal_ready {
+        rgba(142, 228, 120, 125)
+    } else {
+        rgba(255, 210, 63, 110)
+    };
+    let goal_fg = if goal_ready {
+        rgba(0x9e, 0xe8, 0x7a, 255)
+    } else {
+        rgba(0xff, 0xd8, 0x6b, 255)
+    };
+    c.fill_rect(goal_px, goal_py, goal_pw, 20, rgba(10, 22, 17, 150));
+    c.stroke_rect(goal_px, goal_py, goal_pw, 20, 1, goal_border);
+    let goal_draw_sz = if goal_tw + 20 > max_goal_w { 11 } else { 13 };
+    c.draw_text_outlined(
+        fonts,
+        &goal_txt,
+        cx,
+        goal_y,
+        goal_draw_sz,
+        goal_fg,
+        INK,
+        1,
+        TextAlign::Center,
+        1.0,
+    );
+
     draw_minimap(c, fonts, gs);
 
-    // Non-blocking upper-center event ticker (max 2 messages, below floor name / boss bar)
-    let ticker_base_y = if has_boss { 108.0 } else { 58.0 };
+    // Non-blocking upper-center event ticker (max 2 messages, below floor name / boss bar / goal pill)
+    let ticker_base_y = if has_boss { 122.0 } else { 72.0 };
     for (i, m) in gs.msgs.iter().rev().take(2).enumerate() {
         let fade = clamp((m.life - m.t) * 2.5, 0.0, 1.0) * clamp(m.t * 6.0, 0.0, 1.0);
         if fade <= 0.02 {

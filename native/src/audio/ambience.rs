@@ -128,7 +128,7 @@ pub fn amb_start(w: &World) -> Vec<AmbSource> {
         for y in 0..w.height {
             for x in 0..w.width {
                 let tile = w.tiles[y * w.width + x];
-                let hit = tile == target_tile || (kind == AmbKind::Leaves && tile == 12);
+                let hit = tile == target_tile || (kind == AmbKind::Leaves && (tile == 12 || tile == 13));
                 if !hit {
                     continue;
                 }

@@ -53,6 +53,12 @@ pub enum UiAction {
     AdjustMusicVol(f32),
     AdjustSfxVol(f32),
     NextFloor,
+    OpenFloorSelect,
+    PlayFloorSelect(usize),
+    OpenVictory,
+    OpenSharedPreview,
+    PlaySharedLevel,
+    ImportSharedToEditor,
     ToTitle,
     BackToEditor,
     OpenUrl(&'static str),
@@ -457,7 +463,12 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
             c.fill_gradient_v(0, 0, UW as i32, 150, rgba(10, 22, 17, 130), rgba(10, 22, 17, 0));
             c.fill_gradient_v(0, 300, UW as i32, 240, rgba(10, 22, 17, 0), rgba(10, 22, 17, 185));
         }
-        GameMode::Paused | GameMode::Clear | GameMode::Dead => {
+        GameMode::Paused
+        | GameMode::Clear
+        | GameMode::Dead
+        | GameMode::Victory
+        | GameMode::FloorSelect
+        | GameMode::SharedPreview => {
             c.fill_rect(0, 0, UW as i32, UH as i32, rgba(10, 24, 18, 200));
         }
         _ => {
@@ -504,6 +515,8 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
             } else {
                 None
             };
+            let s_ranks = gs.s_rank_count();
+            let has_any_rank = gs.set.floor_best.iter().any(|b| !b.rank.is_empty());
             if let Some(tag) = update_avail {
                 let upd_lbl = format!("Update {tag} available!");
                 let uw = (fonts.measure(&upd_lbl, 16).ceil() as i32 + 36).max(220);
@@ -524,12 +537,27 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                     draw_button(c, fonts, ur, &upd_lbl, false, true, ms.focus == idx, ms.time);
                     ms.widgets.push(UiWidget { rect: ur, action: UiAction::OpenUpdate, is_slider: false });
                 }
-            } else if gs.set.best > 0 {
-                let best_txt = format!("BEST SCORE: {}", gs.set.best);
-                let bw = fonts.measure(&best_txt, 16).ceil() as i32 + 32;
-                let bx = (UW as i32 - bw) / 2;
-                c.fill_pixel_bevel_rect(bx, 254, bw, 30, rgba(16, 36, 27, 224), STONE_HI, STONE_LO, EGG);
-                c.draw_text(fonts, &best_txt, 480.0, 269.0, 16, EGG, TextAlign::Center, 1.0);
+            } else if gs.set.best > 0 || has_any_rank {
+                let mut pills: Vec<(String, u32, u32)> = Vec::new();
+                if gs.set.best > 0 {
+                    pills.push((format!("BEST SCORE: {}", gs.set.best), EGG, EGG));
+                }
+                if has_any_rank {
+                    let s_col = if s_ranks >= gs.levels.len() { EGG } else { LIME };
+                    pills.push((format!("S-RANKS: {}/{}", s_ranks, gs.levels.len()), s_col, s_col));
+                }
+                let widths: Vec<i32> = pills
+                    .iter()
+                    .map(|(t, _, _)| fonts.measure(t, 16).ceil() as i32 + 30)
+                    .collect();
+                let gap = 12i32;
+                let total_w: i32 = widths.iter().sum::<i32>() + gap * (widths.len() as i32 - 1);
+                let mut px = (UW as i32 - total_w) / 2;
+                for ((txt, fg, border), bw) in pills.iter().zip(widths.iter()) {
+                    c.fill_pixel_bevel_rect(px, 254, *bw, 30, rgba(16, 36, 27, 224), STONE_HI, STONE_LO, *border);
+                    c.draw_text(fonts, txt, (px + bw / 2) as f32, 269.0, 16, *fg, TextAlign::Center, 1.0);
+                    px += bw + gap;
+                }
             }
 
             // One crisp, platform- and binding-aware control line (full reference lives in Controls)
@@ -561,9 +589,14 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 row1.push(("Continue", false, false, UiAction::Continue));
                 row1.push(("New game", true, false, UiAction::NewGame(false)));
                 row1.push(("Easier", true, false, UiAction::NewGame(true)));
+                row1.push(("Floor Select", true, false, UiAction::OpenFloorSelect));
             } else {
                 row1.push(("Start stomping", false, false, UiAction::NewGame(false)));
                 row1.push(("Easier mode", true, false, UiAction::NewGame(true)));
+                row1.push(("Floor Select", true, false, UiAction::OpenFloorSelect));
+            }
+            if gs.shared_level.is_some() {
+                row1.push(("Shared Floor", false, false, UiAction::OpenSharedPreview));
             }
             layout_button_row(c, fonts, ms, 352, &row1);
             if let Some(ref run) = gs.set.run {
@@ -643,20 +676,46 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
             c.fill_pixel_panel(120, 158, 720, 304, STONE_BG, STONE_HI, STONE_LO, BONE_TRIM);
             draw_title_claws(c, fonts, "Paused", sub, 80.0);
             if let Some(ref w) = gs.world {
-                let mut info = vec![
-                    format!("Eggs: {}/{}   •   Dinos scared: {}", w.eggs, w.eggs_total, w.scared),
-                ];
-                if !w.goal_met {
-                    info.push(format!("Exit: {}", w.goal.hint_text()));
-                }
+                let floor_prefix = if gs.playing_shared {
+                    w.def.name.clone()
+                } else {
+                    format!("Floor {}: {}", gs.cur_level + 1, w.def.name)
+                };
+                let summary = format!(
+                    "{floor_prefix}   •   Eggs {}/{}   •   Dinos {}/{}",
+                    w.eggs, w.eggs_total, w.scared, w.dinos_total
+                );
+                let sum_sz = if fonts.measure(&summary, 16) <= 660.0 { 16 } else { 15 };
+                c.draw_text(fonts, &summary, 480.0, 184.0, sum_sz, BODY, TextAlign::Center, 1.0);
+
+                let (goal_txt, goal_ready) = w.objective_text(gs.player.keys);
+                let goal_col = if goal_ready { LIME } else { EGG };
+                let goal_sz = if fonts.measure(&goal_txt, 17) <= 660.0 { 17 } else { 15 };
+                c.draw_text(fonts, &goal_txt, 480.0, 214.0, goal_sz, goal_col, TextAlign::Center, 1.0);
+
                 if let Some(tm) = track_meta(&w.def.music) {
-                    info.push(format!("Music: {}", tm.name));
+                    c.draw_text(
+                        fonts,
+                        &format!("Music: {}", tm.name),
+                        480.0,
+                        242.0,
+                        15,
+                        BODY,
+                        TextAlign::Center,
+                        1.0,
+                    );
                 }
                 if gs.ed_edited_running {
-                    info.push("Floor edited — restart to play changes.".to_string());
-                }
-                for (i, line) in info.iter().enumerate() {
-                    c.draw_text(fonts, line, 480.0, 192.0 + i as f32 * 26.0, 16, BODY, TextAlign::Center, 1.0);
+                    c.draw_text(
+                        fonts,
+                        "Floor edited — restart to play changes.",
+                        480.0,
+                        266.0,
+                        14,
+                        EGG,
+                        TextAlign::Center,
+                        1.0,
+                    );
                 }
             }
             let ctrl_hint = if gs.touch_on {
@@ -1466,11 +1525,318 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                         ("Title", true, false, UiAction::ToTitle),
                     ],
                 );
+            } else if gs.playing_shared {
+                layout_button_row(
+                    c,
+                    fonts,
+                    ms,
+                    446,
+                    &[
+                        ("Play again", false, false, UiAction::PlaySharedLevel),
+                        ("Edit floor", true, false, UiAction::ImportSharedToEditor),
+                        ("Title", true, false, UiAction::ToTitle),
+                    ],
+                );
+            } else if gs.single_floor_mode {
+                let rank_is_s = gs.last_report.as_ref().is_some_and(|r| r.rank == "S");
+                let retry_lbl = if rank_is_s { "Replay floor" } else { "Retry for S" };
+                let mut btns = vec![(retry_lbl, false, false, UiAction::RestartFloor)];
+                if !last && gs.cur_level + 1 <= gs.set.unlocked_floor {
+                    btns.push(("Next floor", true, false, UiAction::PlayFloorSelect(gs.cur_level + 1)));
+                }
+                btns.push(("Floor Select", true, false, UiAction::OpenFloorSelect));
+                btns.push(("Title", true, false, UiAction::ToTitle));
+                layout_button_row(c, fonts, ms, 446, &btns);
             } else if last {
-                layout_button_row(c, fonts, ms, 446, &[("Play again", false, false, UiAction::ToTitle)]);
+                layout_button_row(c, fonts, ms, 446, &[("Campaign Summary", false, false, UiAction::OpenVictory)]);
             } else {
                 layout_button_row(c, fonts, ms, 446, &[("Next floor", false, false, UiAction::NextFloor)]);
             }
+        }
+        GameMode::Victory => {
+            let sub = if gs.set.easy {
+                "All 7 floors conquered (Easier mode — x0.6 score scale)."
+            } else {
+                "All 7 floors conquered — the prehistoric crown is yours!"
+            };
+            draw_title_claws(c, fonts, "Victory!", sub, 54.0);
+
+            let card = Rect::new(56, 122, 848, 302);
+            c.fill_pixel_panel(card.x, card.y, card.w, card.h, STONE_BG, STONE_HI, STONE_LO, EGG);
+            c.fill_rect(616, card.y + 18, 2, card.h - 36, rgba(216, 204, 176, 72));
+
+            let n = gs.levels.len().min(7);
+            for i in 0..n {
+                let ry = 148 + i as i32 * 38;
+                let lvl = &gs.levels[i];
+                let run_entry = gs.run_floors.get(i).and_then(|o| o.as_ref());
+                let best_entry = gs.set.floor_best.get(i);
+                let rank_str = run_entry
+                    .map(|b| b.rank.as_str())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| best_entry.map(|b| b.rank.as_str()).filter(|s| !s.is_empty()))
+                    .unwrap_or("-");
+                let score_val = run_entry
+                    .map(|b| b.score)
+                    .or_else(|| best_entry.map(|b| b.score).filter(|&s| s > 0))
+                    .unwrap_or(0);
+                let is_best_s = best_entry.is_some_and(|b| b.rank == "S");
+
+                if i % 2 == 0 {
+                    c.fill_rect(70, ry - 14, 534, 30, rgba(255, 255, 255, 10));
+                }
+                c.fill_pixel_bevel_rect(
+                    76,
+                    ry - 11,
+                    26,
+                    22,
+                    rgba(0x1f, 0x42, 0x30, 255),
+                    STONE_HI,
+                    STONE_LO,
+                    BONE_TRIM,
+                );
+                c.draw_text(fonts, &format!("{}", i + 1), 89.0, ry as f32, 13, BONE, TextAlign::Center, 1.0);
+                c.draw_text(fonts, &lvl.name, 114.0, ry as f32, 15, BONE, TextAlign::Left, 1.0);
+                c.draw_text(
+                    fonts,
+                    &if score_val > 0 { score_val.to_string() } else { "—".to_string() },
+                    468.0,
+                    ry as f32,
+                    15,
+                    EGG,
+                    TextAlign::Right,
+                    1.0,
+                );
+                let (rt, rm, rb) = rank_colors(rank_str);
+                c.fill_pixel_bevel_rect(492, ry - 12, 34, 24, rgba(14, 26, 20, 240), STONE_HI, STONE_LO, rm);
+                c.draw_text_arcade(fonts, rank_str, 509.0, ry as f32, 16, rt, rm, rb, INK, TextAlign::Center, 1.0);
+                if is_best_s {
+                    c.draw_text(fonts, "BEST S", 566.0, ry as f32, 11, EGG, TextAlign::Center, 1.0);
+                } else if let Some(b) = best_entry.filter(|b| !b.rank.is_empty()) {
+                    c.draw_text(fonts, &format!("BEST {}", b.rank), 566.0, ry as f32, 11, MUTED, TextAlign::Center, 1.0);
+                }
+            }
+
+            // Right column: overall campaign rank, total score, S-rank chase pips
+            let rcx = 760.0;
+            c.draw_text(fonts, "CAMPAIGN RANK", rcx, 154.0, 15, LIME, TextAlign::Center, 1.0);
+            let overall = gs.campaign_overall_rank();
+            let (rt, rm, rb) = rank_colors(overall);
+            c.fill_circle(rcx, 214.0, 44.0, rgba(255, 232, 140, 26));
+            c.draw_text_arcade(fonts, overall, rcx, 212.0, 68, rt, rm, rb, INK, TextAlign::Center, 1.0);
+
+            c.draw_text(fonts, "TOTAL RUN SCORE", rcx, 274.0, 13, MUTED, TextAlign::Center, 1.0);
+            c.draw_text_arcade(
+                fonts,
+                &gs.total_score.to_string(),
+                rcx,
+                302.0,
+                28,
+                rgba(0xff, 0xf5, 0xb8, 255),
+                EGG,
+                rgba(0xe6, 0x9a, 0x1c, 255),
+                INK,
+                TextAlign::Center,
+                1.0,
+            );
+            if gs.victory_new_record {
+                let pulse = 0.85 + 0.15 * (ms.time * 6.0).sin().abs();
+                c.fill_pixel_bevel_rect(
+                    694,
+                    328,
+                    132,
+                    22,
+                    rgba(0xff, 0xd2, 0x3f, (255.0 * pulse) as u8),
+                    EGG_HI,
+                    EGG_LO,
+                    INK,
+                );
+                c.draw_text(fonts, "NEW RECORD!", rcx, 339.0, 12, INK, TextAlign::Center, 1.0);
+            }
+
+            let s_cnt = gs.s_rank_count();
+            c.draw_text(
+                fonts,
+                &format!("S-RANKS: {s_cnt} / {}", gs.levels.len()),
+                rcx,
+                372.0,
+                14,
+                if s_cnt >= gs.levels.len() { EGG } else { BONE },
+                TextAlign::Center,
+                1.0,
+            );
+            let pip_gap = 24i32;
+            let pip_start = 760 - (gs.levels.len() as i32 - 1) * pip_gap / 2;
+            for i in 0..gs.levels.len() {
+                let got_s = gs.set.floor_best.get(i).is_some_and(|b| b.rank == "S");
+                let px = pip_start + i as i32 * pip_gap;
+                let bg = if got_s { EGG } else { rgba(40, 62, 50, 220) };
+                let bd = if got_s { INK } else { rgba(140, 165, 148, 120) };
+                c.fill_pixel_bevel_rect(px - 8, 388, 16, 16, bg, if got_s { EGG_HI } else { STONE_HI }, if got_s { EGG_LO } else { STONE_LO }, bd);
+                if got_s {
+                    c.draw_text(fonts, "S", px as f32, 396.0, 10, INK, TextAlign::Center, 1.0);
+                }
+            }
+
+            layout_button_row(
+                c,
+                fonts,
+                ms,
+                448,
+                &[
+                    ("Floor Select", false, false, UiAction::OpenFloorSelect),
+                    ("New Campaign", true, false, UiAction::NewGame(false)),
+                    ("Title", true, false, UiAction::ToTitle),
+                ],
+            );
+            draw_nav_footer(c, fonts, gs, None);
+        }
+        GameMode::FloorSelect => {
+            let s_cnt = gs.s_rank_count();
+            let sub = if s_cnt >= gs.levels.len() {
+                "ALL 7 S-RANKED — APEX REX!".to_string()
+            } else {
+                format!("S-Ranks: {s_cnt} / {}  •  Chase S on every floor!", gs.levels.len())
+            };
+            draw_title_claws(c, fonts, "Floor Select", &sub, 52.0);
+
+            let card = Rect::new(68, 114, 824, 326);
+            c.fill_pixel_panel(card.x, card.y, card.w, card.h, STONE_BG, STONE_HI, STONE_LO, EGG);
+
+            let n = gs.levels.len().min(7);
+            for i in 0..n {
+                let row_y = 124 + i as i32 * 44;
+                let row_r = Rect::new(82, row_y, 796, 38);
+                let unlocked = i <= gs.set.unlocked_floor || gs.set.campaign_cleared;
+                let idx = ms.widgets.len();
+                let focused = unlocked && ms.focus == idx;
+                let (bg, hi, lo, border) = if !unlocked {
+                    (rgba(14, 24, 19, 175), STONE_LO, STONE_LO, rgba(90, 108, 96, 90))
+                } else if focused {
+                    (rgba(0x28, 0x52, 0x3b, 255), rgba(0x4b, 0x8a, 0x5c, 255), rgba(0x13, 0x2a, 0x1e, 255), EGG)
+                } else {
+                    (rgba(0x16, 0x30, 0x24, 245), STONE_HI, STONE_LO, rgba(160, 175, 158, 120))
+                };
+                c.fill_pixel_bevel_rect(row_r.x, row_r.y, row_r.w, row_r.h, bg, hi, lo, border);
+
+                let lvl = &gs.levels[i];
+                let cy = row_r.y as f32 + row_r.h as f32 * 0.5;
+                let badge_bg = if unlocked { rgba(0x24, 0x4d, 0x38, 255) } else { rgba(24, 32, 28, 200) };
+                c.fill_pixel_bevel_rect(row_r.x + 8, row_r.y + 7, 28, 24, badge_bg, STONE_HI, STONE_LO, BONE_TRIM);
+                c.draw_text(fonts, &format!("{}", i + 1), (row_r.x + 22) as f32, cy, 14, if unlocked { BONE } else { MUTED }, TextAlign::Center, 1.0);
+
+                let is_custom = gs
+                    .factory_levels
+                    .get(i)
+                    .is_some_and(|f| f.level_key() != lvl.level_key());
+                let title = if is_custom {
+                    format!("{} [Custom]", lvl.name)
+                } else {
+                    lvl.name.clone()
+                };
+                c.draw_text(
+                    fonts,
+                    &title,
+                    (row_r.x + 48) as f32,
+                    cy,
+                    16,
+                    if unlocked { BONE } else { rgba(145, 160, 150, 160) },
+                    TextAlign::Left,
+                    1.0,
+                );
+
+                let (hp, roars) = GameState::floor_select_loadout(&gs.factory_levels, i);
+                let hearts = (hp / 20.0).round() as i32;
+                c.draw_text(
+                    fonts,
+                    &format!("{hearts}H • {roars}R"),
+                    (row_r.x + 480) as f32,
+                    cy,
+                    13,
+                    if unlocked { MUTED } else { rgba(115, 130, 120, 130) },
+                    TextAlign::Center,
+                    1.0,
+                );
+
+                if unlocked {
+                    let best = gs.set.floor_best.get(i);
+                    let score_txt = best
+                        .filter(|b| b.score > 0)
+                        .map(|b| format!("Best: {}", b.score))
+                        .unwrap_or_else(|| "—".to_string());
+                    c.draw_text(fonts, &score_txt, (row_r.x + 680) as f32, cy, 14, EGG, TextAlign::Right, 1.0);
+                    let r_str = best
+                        .map(|b| b.rank.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("-");
+                    let (rt, rm, rb) = rank_colors(r_str);
+                    c.fill_pixel_bevel_rect(row_r.x + 716, row_r.y + 6, 46, 26, rgba(12, 24, 18, 240), STONE_HI, STONE_LO, rm);
+                    c.draw_text_arcade(fonts, r_str, (row_r.x + 739) as f32, cy, 18, rt, rm, rb, INK, TextAlign::Center, 1.0);
+                    if focused {
+                        c.draw_focus_brackets(row_r, EGG, ms.time);
+                    }
+                    ms.widgets.push(UiWidget {
+                        rect: row_r,
+                        action: UiAction::PlayFloorSelect(i),
+                        is_slider: false,
+                    });
+                } else {
+                    c.fill_pixel_bevel_rect(row_r.x + 684, row_r.y + 7, 94, 24, rgba(28, 34, 30, 220), STONE_LO, STONE_LO, rgba(110, 125, 115, 120));
+                    c.draw_text(fonts, "LOCKED", (row_r.x + 731) as f32, cy, 12, rgba(150, 165, 155, 190), TextAlign::Center, 1.0);
+                }
+            }
+
+            layout_button_row(c, fonts, ms, 458, &[("Back", true, false, UiAction::Back)]);
+            draw_nav_footer(c, fonts, gs, None);
+        }
+        GameMode::SharedPreview => {
+            c.fill_pixel_panel(130, 118, 700, 294, STONE_BG, STONE_HI, STONE_LO, EGG);
+            if let Some(ref lvl) = gs.shared_level {
+                let sub = if lvl.sub.is_empty() {
+                    "Shared custom floor"
+                } else {
+                    lvl.sub.as_str()
+                };
+                draw_title_claws(c, fonts, &lvl.name, sub, 168.0);
+                let (w, h) = lvl.dims();
+                let eggs = lvl.grid.iter().flat_map(|r| r.chars()).filter(|&ch| ch == '$').count();
+                let dinos = lvl
+                    .grid
+                    .iter()
+                    .flat_map(|r| r.chars())
+                    .filter(|&ch| matches!(ch, 'r' | 't' | 'p' | 'c' | 'b' | 'v' | 'C' | 'X' | 'S'))
+                    .count();
+                let stats = format!(
+                    "{w}x{h}  •  {eggs} eggs  •  {dinos} dinos  •  Mood: {}",
+                    crate::levels::resolved_mood(lvl)
+                );
+                c.draw_text(fonts, &stats, 480.0, 250.0, 16, EGG, TextAlign::Center, 1.0);
+                c.draw_text(
+                    fonts,
+                    "Plays cleanly without overwriting your saved campaign.",
+                    480.0,
+                    286.0,
+                    14,
+                    MUTED,
+                    TextAlign::Center,
+                    1.0,
+                );
+                layout_button_row(
+                    c,
+                    fonts,
+                    ms,
+                    336,
+                    &[
+                        ("Play Floor", false, false, UiAction::PlaySharedLevel),
+                        ("Open in Editor", true, false, UiAction::ImportSharedToEditor),
+                        ("Main Menu", true, false, UiAction::ToTitle),
+                    ],
+                );
+            } else {
+                draw_title_claws(c, fonts, "Shared Floor", "No shared floor loaded.", 196.0);
+                layout_button_row(c, fonts, ms, 320, &[("Main Menu", false, false, UiAction::ToTitle)]);
+            }
+            draw_nav_footer(c, fonts, gs, None);
         }
         GameMode::Dead => {
             c.fill_pixel_panel(116, 128, 728, 260, STONE_BG, STONE_HI, STONE_LO, rgba(0xff, 0x6b, 0x6b, 210));
@@ -1508,6 +1874,17 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
 
     if !ms.widgets.is_empty() && ms.focus >= ms.widgets.len() {
         ms.focus = 0;
+    }
+}
+
+fn rank_colors(rank: &str) -> (u32, u32, u32) {
+    match rank {
+        "S" => (rgba(0xff, 0xf5, 0xb8, 255), rgba(0xff, 0xd2, 0x3f, 255), rgba(0xe8, 0x8c, 0x1e, 255)),
+        "A" => (rgba(0xe6, 0xff, 0xb8, 255), rgba(0xa8, 0xdd, 0x6a, 255), rgba(0x4d, 0xa6, 0x44, 255)),
+        "B" => (rgba(0xe0, 0xfa, 0xff, 255), rgba(0x6e, 0xe0, 0xf5, 255), rgba(0x2b, 0x9e, 0xc2, 255)),
+        "C" => (rgba(0xff, 0xff, 0xff, 255), rgba(0xf7, 0xf0, 0xdd, 255), rgba(0xb8, 0xad, 0x94, 255)),
+        "D" => (rgba(0xff, 0xe0, 0xdb, 255), rgba(0xff, 0x7a, 0x6b, 255), rgba(0xc9, 0x3b, 0x3b, 255)),
+        _ => (rgba(170, 185, 175, 180), rgba(115, 130, 120, 160), rgba(60, 75, 68, 160)),
     }
 }
 

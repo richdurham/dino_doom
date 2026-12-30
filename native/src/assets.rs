@@ -17,6 +17,16 @@ pub struct Texture {
     pub shades: Vec<Vec<u32>>, // SHADES pre-shaded copies in 0xAABBGGRR
     pub unit_scale: f32,
     pub flat_lit: bool,
+    pub top_px: usize,
+    pub bot_px: usize,
+    pub full_height: bool,
+}
+
+impl Texture {
+    #[inline]
+    pub fn is_v_sliced(&self) -> bool {
+        (self.top_px > 0 || self.bot_px > 0) && self.top_px + self.bot_px < self.h
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -43,6 +53,12 @@ struct TexManifestEntry {
     unit_scale: f32,
     #[serde(rename = "flatLit")]
     flat_lit: bool,
+    #[serde(rename = "topPx", default)]
+    top_px: usize,
+    #[serde(rename = "botPx", default)]
+    bot_px: usize,
+    #[serde(rename = "fullHeight", default)]
+    full_height: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,7 +75,9 @@ pub struct ArtBank {
     pub spr_shade: [TintLut; SHADES],
     pub spr_flash: TintLut,
     pub spr_tell: TintLut,
-    pub wall_tex_keys: [Option<&'static str>; 13],
+    pub spr_parry: TintLut,
+    pub spr_rage: TintLut,
+    pub wall_tex_keys: [Option<&'static str>; 14],
 }
 
 fn decode_png_rgba(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
@@ -102,7 +120,7 @@ fn decode_png_rgba(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
     Ok((w, h, rgba_bytes))
 }
 
-fn make_tint(
+pub(crate) fn make_tint(
     fr: impl Fn(u8) -> f32,
     fg: impl Fn(u8) -> f32,
     fb: impl Fn(u8) -> f32,
@@ -147,6 +165,9 @@ pub fn bake_texture_rgba(
         shades,
         unit_scale,
         flat_lit,
+        top_px: 0,
+        bot_px: 0,
+        full_height: false,
     }
 }
 
@@ -188,10 +209,23 @@ impl ArtBank {
             |v| 200.0 + v as f32 * 0.22,
             |v| 190.0 + v as f32 * 0.22,
         );
+        // High-contrast warm amber/white flash so wind-ups pop on both green jungle and red lava/dinos.
         let spr_tell = make_tint(
-            |v| 190.0 + v as f32 * 0.26,
-            |v| 36.0 + v as f32 * 0.26,
-            |v| 26.0 + v as f32 * 0.24,
+            |v| 220.0 + v as f32 * 0.14,
+            |v| 145.0 + v as f32 * 0.30,
+            |v| 45.0 + v as f32 * 0.20,
+        );
+        // Electric-gold shimmer during the 1.25s parry-punish window.
+        let spr_parry = make_tint(
+            |v| 215.0 + v as f32 * 0.16,
+            |v| 185.0 + v as f32 * 0.24,
+            |v| 50.0 + v as f32 * 0.22,
+        );
+        // Fiery crimson-orange glow for Enraged Bone King / Overheated Robo-Spino.
+        let spr_rage = make_tint(
+            |v| 135.0 + v as f32 * 0.58,
+            |v| 30.0 + v as f32 * 0.55,
+            |v| 10.0 + v as f32 * 0.42,
         );
 
         let mut bank = Self {
@@ -201,6 +235,8 @@ impl ArtBank {
             spr_shade,
             spr_flash,
             spr_tell,
+            spr_parry,
+            spr_rage,
             wall_tex_keys: [
                 None,
                 Some("stone"),
@@ -215,6 +251,7 @@ impl ArtBank {
                 Some("mud"),
                 Some("iron"),
                 Some("shore"),
+                Some("forest"),
             ],
         };
 
@@ -223,7 +260,13 @@ impl ArtBank {
             let meta = tex_manifest.get(*name);
             let unit_scale = meta.map(|m| m.unit_scale).unwrap_or(w as f32);
             let flat_lit = meta.map(|m| m.flat_lit).unwrap_or(false);
-            bank.add_texture_rgba(name, w, h, &rgba_bytes, unit_scale, flat_lit);
+            let mut tex = bake_texture_rgba(w, h, &rgba_bytes, unit_scale, flat_lit);
+            if let Some(m) = meta {
+                tex.top_px = m.top_px;
+                tex.bot_px = m.bot_px;
+                tex.full_height = m.full_height;
+            }
+            bank.textures.insert((*name).to_string(), tex);
         }
 
         let frame_map: HashMap<&str, &[u8]> = EMBEDDED_SPRITE_FRAMES.iter().copied().collect();

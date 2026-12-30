@@ -176,7 +176,12 @@ impl AudioEngine {
 
     pub fn wanted_track<'a>(&self, gs: &'a GameState) -> Option<&'static str> {
         match gs.mode {
-            GameMode::Press | GameMode::Title | GameMode::ConfirmNew => return Some("title"),
+            GameMode::Press
+            | GameMode::Title
+            | GameMode::ConfirmNew
+            | GameMode::FloorSelect
+            | GameMode::Victory
+            | GameMode::SharedPreview => return Some("title"),
             GameMode::Settings | GameMode::Controls | GameMode::Credits => {
                 return if gs.world.is_none() {
                     Some("title")

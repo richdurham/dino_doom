@@ -318,7 +318,18 @@ pub fn hurt_dino(gs: &mut GameState, idx: usize, dmg: f32, kind: AttackKind, pun
         )
     };
 
-    crate::ai::hit_sparks(gs, idx, kind == AttackKind::Bite && (!armored || punish));
+    let spark_style = if armored && !punish {
+        crate::ai::HitSparkStyle::Armor
+    } else if interrupt {
+        crate::ai::HitSparkStyle::Parry
+    } else if punish {
+        crate::ai::HitSparkStyle::Punish
+    } else if kind == AttackKind::Bite {
+        crate::ai::HitSparkStyle::HeavyBite
+    } else {
+        crate::ai::HitSparkStyle::Normal
+    };
+    crate::ai::hit_sparks(gs, idx, spark_style);
     if was_sleep {
         crate::ai::wake(gs, idx);
     }
@@ -328,18 +339,20 @@ pub fn hurt_dino(gs: &mut GameState, idx: usize, dmg: f32, kind: AttackKind, pun
     } else if kind == AttackKind::Bite {
         gs.push_sfx(SfxKind::Chomp(punish));
         if punish {
-            gs.hitstop = gs.hitstop.max(0.052);
+            gs.hitstop = gs.hitstop.max(0.060);
             gs.impact_fx = 1.0;
             gs.push_rumble(0.6, 0.3, 140);
             if hp_after > 0.0 {
                 gs.tip("punish", "Caught it mid-swing — double damage!");
             }
+        } else {
+            gs.hitstop = gs.hitstop.max(0.022);
         }
     } else {
         gs.push_sfx(SfxKind::Hit);
     }
     if interrupt {
-        gs.hitstop = gs.hitstop.max(0.042);
+        gs.hitstop = gs.hitstop.max(0.045);
         gs.impact_fx = 1.0;
         gs.push_sfx(SfxKind::Parry);
         gs.tip("stagger", "Clawed it off its strike — bite now!");
@@ -592,6 +605,8 @@ pub fn scare_off(gs: &mut GameState, idx: usize) {
     };
     let _ = (drop_meat, no_active_boss);
 
+    gs.hitstop = gs.hitstop.max(if is_boss { 0.065 } else { 0.028 });
+    crate::ai::ko_burst(gs, tx, ty, is_boss);
     gs.push_sfx(SfxKind::Scare);
     let d = dtype.def();
     if dtype == DinoType::Spino {

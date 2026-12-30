@@ -83,10 +83,76 @@ pub const DINO_VOICE_LIFE: f64 = 3.0;
 
 pub const FLOOR_TEXS: [&str; 7] = ["grass", "water", "ash", "tile", "wood", "mud", "plate"];
 pub const CEIL_TEXS: [&str; 4] = ["canopy", "cave", "temple", "sky"];
+pub const MOOD_IDS: [&str; 8] = [
+    "auto", "canopy", "bayou", "lake", "magma", "temple", "forge", "neutral",
+];
 pub const EXIT_GOALS: [&str; 4] = ["none", "boss", "dinos", "eggs"];
 pub const TRACK_IDS: [&str; 9] = [
     "jungle", "mist", "bayou", "temple", "magma", "forge", "boss", "riff", "none",
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BiomeMood {
+    pub fog_r: u8,
+    pub fog_g: u8,
+    pub fog_b: u8,
+    pub fog_strength: f32,
+    pub horizon: u32,
+}
+
+pub fn biome_mood_spec(id: &str) -> BiomeMood {
+    match id {
+        "canopy" => BiomeMood {
+            fog_r: 34,
+            fog_g: 62,
+            fog_b: 38,
+            fog_strength: 0.34,
+            horizon: rgb(48, 78, 52),
+        },
+        "bayou" => BiomeMood {
+            fog_r: 26,
+            fog_g: 66,
+            fog_b: 60,
+            fog_strength: 0.42,
+            horizon: rgb(38, 80, 72),
+        },
+        "lake" => BiomeMood {
+            fog_r: 62,
+            fog_g: 108,
+            fog_b: 148,
+            fog_strength: 0.36,
+            horizon: rgb(108, 158, 198),
+        },
+        "magma" => BiomeMood {
+            fog_r: 92,
+            fog_g: 32,
+            fog_b: 20,
+            fog_strength: 0.40,
+            horizon: rgb(78, 28, 18),
+        },
+        "temple" => BiomeMood {
+            fog_r: 68,
+            fog_g: 50,
+            fog_b: 32,
+            fog_strength: 0.36,
+            horizon: rgb(56, 42, 28),
+        },
+        "forge" => BiomeMood {
+            fog_r: 74,
+            fog_g: 44,
+            fog_b: 28,
+            fog_strength: 0.38,
+            horizon: rgb(62, 38, 26),
+        },
+        _ => BiomeMood {
+            fog_r: 26,
+            fog_g: 26,
+            fog_b: 26,
+            fog_strength: 0.0,
+            horizon: rgb(26, 26, 26),
+        },
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DinoType {
@@ -423,6 +489,7 @@ pub const ED_PALETTE: &[EdTileInfo] = &[
     EdTileInfo { ch: 'M', category: EdCategory::Walls, label: "Mud", desc: "Swamp mud wall", color: 0x5f563a, accent: 0x1c1a0e, pattern: EdPattern::Speckle },
     EdTileInfo { ch: 'I', category: EdCategory::Walls, label: "Iron", desc: "Riveted forge plating", color: 0x34466a, accent: 0xff7a1a, pattern: EdPattern::Bricks },
     EdTileInfo { ch: 'F', category: EdCategory::Walls, label: "Shore", desc: "Lakeside treeline & reeds", color: 0x1d4d2c, accent: 0x6ba84f, pattern: EdPattern::StripesV },
+    EdTileInfo { ch: 'O', category: EdCategory::Walls, label: "Forest", desc: "Dense pine treeline & ferns", color: 0x466d24, accent: 0x82b84a, pattern: EdPattern::StripesV },
     // Doors
     EdTileInfo { ch: '=', category: EdCategory::Doors, label: "Door / Vine", desc: "Doorway or nature vine curtain", color: 0x2f9db5, accent: 0x2f9db5, pattern: EdPattern::Solid },
     EdTileInfo { ch: 'K', category: EdCategory::Doors, label: "Key Gate", desc: "Locked door or bone gate (requires key)", color: 0xe0b23c, accent: 0xe0b23c, pattern: EdPattern::Solid },
@@ -478,6 +545,73 @@ pub const fn char_to_wall_tile(ch: char) -> u8 {
         'M' => 10,
         'I' => 11,
         'F' => 12,
+        'O' => 13,
         _ => 0,
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct EdFloorInfo {
+    pub ch: char,
+    pub key: &'static str,
+    pub label: &'static str,
+    pub desc: &'static str,
+    pub color: u32,
+    pub accent: u32,
+    pub pattern: EdPattern,
+    pub organic: bool,
+}
+
+pub const ED_FLOOR_PALETTE: &[EdFloorInfo] = &[
+    EdFloorInfo { ch: 'g', key: "grass", label: "Grass", desc: "Lush meadow turf", color: 0x3b762a, accent: 0x5aa640, pattern: EdPattern::Speckle, organic: true },
+    EdFloorInfo { ch: 'm', key: "mud", label: "Mud", desc: "Soft mud patch", color: 0x685235, accent: 0x443420, pattern: EdPattern::Speckle, organic: true },
+    EdFloorInfo { ch: 'd', key: "wood", label: "Wood", desc: "Timber planks", color: 0x7c4b2b, accent: 0x4e2d18, pattern: EdPattern::Grain, organic: false },
+    EdFloorInfo { ch: 't', key: "tile", label: "Stone Tile", desc: "Temple stone floor", color: 0x837b6c, accent: 0x575045, pattern: EdPattern::Bricks, organic: false },
+    EdFloorInfo { ch: 'a', key: "ash", label: "Ash", desc: "Volcanic cinders", color: 0x4a3b36, accent: 0x8c4728, pattern: EdPattern::Crack, organic: true },
+    EdFloorInfo { ch: 'p', key: "plate", label: "Iron Plate", desc: "Riveted forge plate", color: 0x4a6080, accent: 0x7a96bc, pattern: EdPattern::Bricks, organic: false },
+    EdFloorInfo { ch: 'w', key: "water", label: "Water", desc: "Shallow water", color: 0x1f6d8c, accent: 0x6ec4d8, pattern: EdPattern::Ripple, organic: true },
+];
+
+pub fn floor_char_to_key(ch: char) -> Option<&'static str> {
+    ED_FLOOR_PALETTE.iter().find(|f| f.ch == ch).map(|f| f.key)
+}
+
+pub fn floor_info_by_key(key: &str) -> Option<&'static EdFloorInfo> {
+    ED_FLOOR_PALETTE.iter().find(|f| f.key == key)
+}
+
+pub fn floor_info_by_char(ch: char) -> Option<&'static EdFloorInfo> {
+    ED_FLOOR_PALETTE.iter().find(|f| f.ch == ch)
+}
+
+pub fn floor_key_to_idx(key: &str) -> u8 {
+    match key {
+        "grass" => 0,
+        "water" => 1,
+        "ash" => 2,
+        "tile" => 3,
+        "wood" => 4,
+        "mud" => 5,
+        "plate" => 6,
+        "deep" => 7,
+        _ => 0,
+    }
+}
+
+pub fn floor_idx_to_key(idx: u8) -> &'static str {
+    match idx {
+        0 => "grass",
+        1 => "water",
+        2 => "ash",
+        3 => "tile",
+        4 => "wood",
+        5 => "mud",
+        6 => "plate",
+        7 => "deep",
+        _ => "grass",
+    }
+}
+
+pub const fn floor_idx_is_organic(idx: u8) -> bool {
+    matches!(idx, 0 | 1 | 2 | 5 | 7)
 }

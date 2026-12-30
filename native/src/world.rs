@@ -25,6 +25,9 @@ pub enum GameMode {
     Update,
     Clear,
     Dead,
+    Victory,
+    FloorSelect,
+    SharedPreview,
     Editor,
 }
 
@@ -401,6 +404,7 @@ pub struct World {
     pub height: usize,
     pub tiles: Vec<u8>,
     pub depth: Vec<u8>,
+    pub floor_tex: Vec<u8>,
     pub mixed_floor: bool,
     pub doors: HashMap<usize, Door>,
     pub things: Vec<Thing>,
@@ -413,6 +417,10 @@ pub struct World {
     pub door_tex_key: &'static str,
     pub key_door_tex_key: &'static str,
     pub floor_by_depth_keys: [String; 3],
+    pub mood: crate::constants::BiomeMood,
+    pub spr_shade: [crate::assets::TintLut; crate::constants::SHADES],
+    pub amb_mote_t: f32,
+    pub landmark_mote_t: f32,
     pub eggs_total: usize,
     pub eggs: usize,
     pub scared: usize,
@@ -493,6 +501,13 @@ impl World {
             return DRY;
         }
         self.depth[(y as usize) * self.width + (x as usize)]
+    }
+
+    pub fn floor_key_at(&self, x: f32, y: f32) -> &'static str {
+        if x < 0.0 || y < 0.0 || x >= self.width as f32 || y >= self.height as f32 {
+            return crate::constants::floor_idx_to_key(crate::constants::floor_key_to_idx(&self.def.floor));
+        }
+        crate::constants::floor_idx_to_key(self.floor_tex[(y as usize) * self.width + (x as usize)])
     }
 
     pub fn blocked_at(&self, swims: bool, x: f32, y: f32) -> bool {
@@ -793,7 +808,10 @@ impl World {
             scale: it.scale,
             v_off: it.v_off,
             sink: 0.0,
-            bright: false,
+            bright: matches!(
+                item_type,
+                ItemType::Key | ItemType::StarContainer | ItemType::HeartContainer
+            ),
             mote: false,
             solid: false,
             col_r: 0.0,
@@ -973,6 +991,58 @@ impl World {
         })
     }
 
+    /// Live floor objective label and whether the exit is currently ready to reach.
+    pub fn objective_text(&self, keys_held: usize) -> (String, bool) {
+        let has_closed_key_door = self
+            .tiles
+            .iter()
+            .enumerate()
+            .any(|(i, &t)| t == 7 && self.doors.get(&i).is_none_or(|d| d.open < 0.98));
+        let has_living_boss = self.things.iter().any(|t| {
+            t.kind == ThingKind::Dino && t.is_boss && t.alive && t.state != DinoState::Poof
+        }) || self
+            .triggers
+            .iter()
+            .any(|tr| !tr.fired && crate::constants::is_boss_tile(tr.def.spawn_ch));
+
+        if !self.goal_met {
+            match self.goal {
+                ExitGoal::Boss => {
+                    if self.boss_key && has_closed_key_door && keys_held == 0 {
+                        ("Goal: Defeat boss to unlock exit & gate".to_string(), false)
+                    } else {
+                        ("Goal: Defeat boss to unlock exit".to_string(), false)
+                    }
+                }
+                ExitGoal::Dinos => (
+                    format!(
+                        "Goal: Scare all dinos ({}/{}) to unlock exit",
+                        self.scared, self.dinos_total
+                    ),
+                    false,
+                ),
+                ExitGoal::Eggs => (
+                    format!(
+                        "Goal: Collect all eggs ({}/{}) to unlock exit",
+                        self.eggs, self.eggs_total
+                    ),
+                    false,
+                ),
+                ExitGoal::None => ("Goal: Reach the exit".to_string(), true),
+            }
+        } else if has_closed_key_door && keys_held == 0 {
+            if self.boss_key && has_living_boss {
+                ("Goal: Defeat boss for the gate key".to_string(), false)
+            } else {
+                ("Goal: Find the key to unlock the gate".to_string(), false)
+            }
+        } else if has_closed_key_door && keys_held > 0 {
+            ("Goal: Unlock the gate & reach the exit!".to_string(), true)
+        } else {
+            ("Goal: Reach the exit!".to_string(), true)
+        }
+    }
+
     pub fn rebuild_solid_indices(&mut self) {
         self.solid_indices.clear();
         for (i, t) in self.things.iter().enumerate() {
@@ -1045,7 +1115,24 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
         || lvl.ceil == "canopy"
         || lvl.ceil == "sky";
     let base_depth = if lvl.floor == "water" { SHALLOW } else { DRY };
+    let default_floor_idx = crate::constants::floor_key_to_idx(&lvl.floor);
     let goal = goal_of(lvl);
+    let mood = crate::constants::biome_mood_spec(crate::levels::resolved_mood(lvl));
+    let mut spr_shade = [[[0u8; 256]; 3]; crate::constants::SHADES];
+    for s in 0..crate::constants::SHADES {
+        let f = 0.30 + 0.70 * (s as f32 / (crate::constants::SHADES - 1) as f32);
+        let fog_t = ((1.0 - s as f32 / (crate::constants::SHADES - 1) as f32) * mood.fog_strength)
+            .clamp(0.0, 0.75);
+        let inv = 1.0 - fog_t;
+        let fr = mood.fog_r as f32 * fog_t;
+        let fg = mood.fog_g as f32 * fog_t;
+        let fb = mood.fog_b as f32 * fog_t;
+        spr_shade[s] = crate::assets::make_tint(
+            |v| v as f32 * f * inv + fr,
+            |v| v as f32 * f * inv + fg,
+            |v| v as f32 * f * inv + fb,
+        );
+    }
     let mut w = World {
         def: lvl.clone(),
         index: idx,
@@ -1053,6 +1140,7 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
         height,
         tiles: vec![0; width * height],
         depth: vec![base_depth; width * height],
+        floor_tex: vec![default_floor_idx; width * height],
         mixed_floor: false,
         doors: HashMap::new(),
         things: Vec::new(),
@@ -1065,6 +1153,10 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
         door_tex_key: if is_outdoor { "vinedoor" } else { "door" },
         key_door_tex_key: if is_outdoor { "bonegate" } else { "keydoor" },
         floor_by_depth_keys: [lvl.floor.clone(), "water".to_string(), "deep".to_string()],
+        mood,
+        spr_shade,
+        amb_mote_t: 0.0,
+        landmark_mote_t: 0.0,
         eggs_total: 0,
         eggs: 0,
         scared: 0,
@@ -1098,17 +1190,27 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
     let mut tree_cells = Vec::new();
     for y in 0..height {
         let row = lvl.grid.get(y).map(|s| s.as_str()).unwrap_or("");
+        let f_row = lvl.floors.get(y).map(|s| s.as_str()).unwrap_or("");
+        let f_chars: Vec<char> = f_row.chars().collect();
         for (x, ch) in row.chars().take(width).enumerate() {
             let i = y * width + x;
-            let d = if ch == 'D' || ch == 'v' {
-                DEEP
+            let ov_key = f_chars
+                .get(x)
+                .copied()
+                .and_then(crate::constants::floor_char_to_key);
+            let (d, f_idx) = if ch == 'D' || ch == 'v' {
+                (DEEP, 7u8)
             } else if ch == '~' {
-                SHALLOW
+                (SHALLOW, 1u8)
+            } else if let Some(fk) = ov_key {
+                let d_ov = if fk == "water" { SHALLOW } else { DRY };
+                (d_ov, crate::constants::floor_key_to_idx(fk))
             } else {
-                base_depth
+                (base_depth, default_floor_idx)
             };
             w.depth[i] = d;
-            if d != base_depth {
+            w.floor_tex[i] = f_idx;
+            if f_idx != default_floor_idx || d != base_depth {
                 w.mixed_floor = true;
             }
             let t = char_to_wall_tile(ch);
@@ -1174,7 +1276,7 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
                         scale: 0.95,
                         v_off: 0.02,
                         sink: 0.0,
-                        bright: false,
+                        bright: true,
                         mote: false,
                         solid: false,
                         col_r: 0.0,
@@ -1328,7 +1430,7 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
             scale,
             v_off,
             sink: 0.0,
-            bright: false,
+            bright: kind == "torch",
             mote: false,
             solid: false,
             col_r: 0.0,
@@ -1399,7 +1501,6 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
         });
     };
 
-    let floor_key = w.floor_by_depth_keys[0].clone();
     let tree_coords: Vec<(f32, f32)> = w
         .things
         .iter()
@@ -1413,20 +1514,22 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
         if dp == DEEP {
             continue;
         }
+        let tile_floor = w.floor_key_at(tx, ty);
         let (chance, max_count, pool): (f32, usize, &[&'static str]) =
-            if w.mixed_floor && dp == SHALLOW {
+            if tile_floor == "water" || (w.mixed_floor && dp == SHALLOW) {
                 (0.65, 1, &["reeds", "lilypad"])
             } else {
-                match floor_key.as_str() {
+                match tile_floor {
                     "grass" => (0.75, 2, &["tuft", "tuft", "wildflower"]),
-                    "water" => (0.65, 1, &["reeds", "lilypad"]),
+                    "mud" => (0.55, 1, &["fern", "reeds"]),
+                    "wood" => (0.0, 0, &[]),
                     "ash" => (0.50, 1, &["cinder"]),
                     "tile" => (0.50, 1, &["rubble"]),
                     "plate" => (0.50, 1, &["scrap"]),
                     _ => (0.40, 1, &["rubble"]),
                 }
             };
-        if decor_rng.next_f32() < chance {
+        if !pool.is_empty() && decor_rng.next_f32() < chance {
             let count = if max_count > 1 && decor_rng.next_f32() < 0.65 {
                 2
             } else {
@@ -1470,30 +1573,33 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
         if is_blocked_passage_raw(&w.tiles, w.width, w.height, &door_indices, p.0, p.1) {
             continue;
         }
-        let (chance, pool): (f32, &[&'static str]) = if w.mixed_floor && dp == SHALLOW {
-            (0.08, &["lilypad", "lilypad", "reeds", "reeds"])
-        } else {
-            match floor_key.as_str() {
-                "grass" => (
-                    0.09,
-                    &[
-                        "tuft",
-                        "tuft",
-                        "tuft",
-                        "wildflower",
-                        "wildflower",
-                        "fern",
-                        "fern",
-                        "stump",
-                    ],
-                ),
-                "water" => (0.08, &["lilypad", "lilypad", "reeds", "reeds", "fern"]),
-                "ash" => (0.08, &["cinder", "cinder", "cinder", "bones", "torch"]),
-                "tile" => (0.07, &["rubble", "rubble", "rubble", "bones", "bones", "torch"]),
-                "plate" => (0.07, &["scrap", "scrap", "scrap", "cinder", "torch"]),
-                _ => (0.06, &["rubble", "bones"]),
-            }
-        };
+        let tile_floor = w.floor_key_at(p.0, p.1);
+        let (chance, pool): (f32, &[&'static str]) =
+            if tile_floor == "water" || (w.mixed_floor && dp == SHALLOW) {
+                (0.08, &["lilypad", "lilypad", "reeds", "reeds"])
+            } else {
+                match tile_floor {
+                    "grass" => (
+                        0.09,
+                        &[
+                            "tuft",
+                            "tuft",
+                            "tuft",
+                            "wildflower",
+                            "wildflower",
+                            "fern",
+                            "fern",
+                            "stump",
+                        ],
+                    ),
+                    "mud" => (0.06, &["fern", "reeds", "bones"]),
+                    "wood" => (0.015, &["bones"]),
+                    "ash" => (0.08, &["cinder", "cinder", "cinder", "bones", "torch"]),
+                    "tile" => (0.05, &["rubble", "rubble", "bones", "torch"]),
+                    "plate" => (0.07, &["scrap", "scrap", "scrap", "cinder", "torch"]),
+                    _ => (0.06, &["rubble", "bones"]),
+                }
+            };
         if decor_rng.next_f32() < chance {
             let jx = p.0 + (decor_rng.next_f32() - 0.5) * 0.44;
             let jy = p.1 + (decor_rng.next_f32() - 0.5) * 0.44;
@@ -1539,6 +1645,13 @@ pub struct GameState {
     pub floor_start_roars: i32,
     pub floor_start_max_roars: i32,
     pub floor_start_max_hp: f32,
+    pub single_floor_mode: bool,
+    pub shared_level: Option<LevelDef>,
+    pub playing_shared: bool,
+    pub shared_prompted: bool,
+    pub run_floors: Vec<Option<crate::storage::FloorBest>>,
+    pub run_total_time: f32,
+    pub victory_new_record: bool,
     pub playtesting: bool,
     pub ed_edited_running: bool,
     pub ed_prev_mode: GameMode,
@@ -1577,6 +1690,7 @@ pub struct GameState {
 
 impl GameState {
     pub fn new(factory_levels: Vec<LevelDef>, set: Settings, seed: u32) -> Self {
+        let level_count = factory_levels.len();
         Self {
             levels: factory_levels.clone(),
             factory_levels,
@@ -1588,6 +1702,13 @@ impl GameState {
             floor_start_roars: 1,
             floor_start_max_roars: 1,
             floor_start_max_hp: 60.0,
+            single_floor_mode: false,
+            shared_level: None,
+            playing_shared: false,
+            shared_prompted: false,
+            run_floors: vec![None; level_count],
+            run_total_time: 0.0,
+            victory_new_record: false,
             playtesting: false,
             ed_edited_running: false,
             ed_prev_mode: GameMode::Title,
@@ -1674,8 +1795,120 @@ impl GameState {
         }
     }
 
+    pub fn floor_select_loadout(factory: &[LevelDef], idx: usize) -> (f32, i32) {
+        let mut h_count = 0usize;
+        let mut u_count = 0usize;
+        for lvl in factory.iter().take(idx.min(factory.len())) {
+            for row in &lvl.grid {
+                for ch in row.chars() {
+                    if ch == 'H' {
+                        h_count += 1;
+                    } else if ch == 'U' {
+                        u_count += 1;
+                    }
+                }
+            }
+            for tr in &lvl.triggers {
+                if tr.spawn_ch == 'H' {
+                    h_count += tr.count as usize;
+                } else if tr.spawn_ch == 'U' {
+                    u_count += tr.count as usize;
+                }
+            }
+        }
+        (
+            (60.0 + h_count as f32 * 20.0).min(100.0),
+            (1 + u_count as i32).min(3),
+        )
+    }
+
+    pub fn s_rank_count(&self) -> usize {
+        self.set
+            .floor_best
+            .iter()
+            .filter(|b| b.rank == "S")
+            .count()
+    }
+
+    pub fn campaign_overall_rank(&self) -> &'static str {
+        let n = self.levels.len().max(1);
+        let mut sum = 0u32;
+        let mut all_s = true;
+        for i in 0..n {
+            let tier = self
+                .run_floors
+                .get(i)
+                .and_then(|o| o.as_ref())
+                .map(|b| crate::storage::rank_tier(&b.rank))
+                .unwrap_or(1); // D fallback for missing entries
+            if tier < 5 {
+                all_s = false;
+            }
+            sum += tier as u32;
+        }
+        let avg = sum as f32 / n as f32;
+        if !self.set.easy && (all_s || avg >= 4.75) {
+            "S"
+        } else if !self.set.easy && avg >= 3.8 {
+            "A"
+        } else if avg >= 2.8 {
+            "B"
+        } else if avg >= 1.8 {
+            "C"
+        } else {
+            "D"
+        }
+    }
+
+    pub fn load_shared_level(&mut self, raw: &str) -> bool {
+        let Some(base) = self.factory_levels.first() else {
+            return false;
+        };
+        if let Some(lvl) = crate::levels::parse_import_level(raw, base) {
+            self.shared_level = Some(lvl);
+            self.shared_prompted = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn start_shared_level(&mut self) {
+        let Some(lvl) = self.shared_level.clone() else {
+            return;
+        };
+        self.playtesting = false;
+        self.playing_shared = true;
+        self.single_floor_mode = false;
+        self.total_score = 0;
+        self.floor_start_score = 0;
+        self.player.eggs = 0;
+        self.player.max_hp = 80.0;
+        self.player.hp = 80.0;
+        self.player.max_roars = 2;
+        self.player.roars = 2;
+        self.player.roar_meter = 0.0;
+        self.load_level_def(0, lvl, false);
+    }
+
+    pub fn start_floor_select(&mut self, idx: usize) {
+        let idx = idx.min(self.levels.len().saturating_sub(1));
+        self.playtesting = false;
+        self.playing_shared = false;
+        self.single_floor_mode = true;
+        let (max_hp, max_roars) = Self::floor_select_loadout(&self.factory_levels, idx);
+        self.total_score = 0;
+        self.player.eggs = 0;
+        self.player.max_hp = max_hp;
+        self.player.hp = max_hp;
+        self.player.max_roars = max_roars;
+        self.player.roars = max_roars;
+        self.player.roar_meter = 0.0;
+        self.load_level(idx, false);
+    }
+
     pub fn save_run(&mut self, floor: usize, score: u32, roars: i32, max_roars: i32, max_hp: f32) {
-        if self.playtesting {
+        if self.playtesting || self.single_floor_mode || self.playing_shared {
             return;
         }
         self.set.run = if floor > 0 && floor < self.levels.len() {
@@ -1686,6 +1919,7 @@ impl GameState {
                 max_roars: max_roars.clamp(1, 3),
                 max_hp: max_hp.clamp(60.0, 100.0),
                 easy: self.set.easy,
+                run_floors: self.run_floors.clone(),
             })
         } else {
             None
@@ -1697,8 +1931,13 @@ impl GameState {
         self.set.easy = easy;
         self.save_set();
         self.playtesting = false;
+        self.single_floor_mode = false;
+        self.playing_shared = false;
         self.total_score = 0;
         self.cur_level = 0;
+        self.run_floors = vec![None; self.levels.len()];
+        self.run_total_time = 0.0;
+        self.victory_new_record = false;
         self.player.eggs = 0;
         self.player.max_roars = 1;
         self.player.roars = 1;
@@ -1714,7 +1953,14 @@ impl GameState {
         };
         self.set.easy = g.easy;
         self.playtesting = false;
+        self.single_floor_mode = false;
+        self.playing_shared = false;
         self.total_score = g.score;
+        self.run_floors = g.run_floors;
+        if self.run_floors.len() < self.levels.len() {
+            self.run_floors.resize(self.levels.len(), None);
+        }
+        self.victory_new_record = false;
         self.player.eggs = 0;
         self.player.max_roars = g.max_roars.clamp(1, 3);
         self.player.roars = g.roars.clamp(0, self.player.max_roars);
@@ -1725,7 +1971,23 @@ impl GameState {
     }
 
     pub fn load_level(&mut self, idx: usize, retry: bool) {
+        if self.playing_shared {
+            if let Some(lvl) = self.shared_level.clone() {
+                self.load_level_def(0, lvl, retry);
+                return;
+            }
+            self.playing_shared = false;
+        }
         let idx = idx.min(self.levels.len().saturating_sub(1));
+        if !self.playtesting && idx > self.set.unlocked_floor {
+            self.set.unlocked_floor = idx;
+            self.save_set();
+        }
+        let lvl = self.levels[idx].clone();
+        self.load_level_def(idx, lvl, retry);
+    }
+
+    fn load_level_def(&mut self, idx: usize, lvl: LevelDef, retry: bool) {
         if retry {
             self.total_score = self.floor_start_score;
             self.player.max_roars = self.floor_start_max_roars.clamp(1, 3);
@@ -1761,7 +2023,6 @@ impl GameState {
         self.last_report = None;
         self.clear_tally = ClearTally::default();
 
-        let lvl = self.levels[idx].clone();
         let w = build_level(idx, &lvl, &mut self.rng);
         self.player.x = w.spawn.0;
         self.player.y = w.spawn.1;
@@ -1817,21 +2078,11 @@ impl GameState {
         };
 
         let sub = w.def.sub.clone();
-        let goal_hint = if !w.goal_met {
-            Some(w.goal.hint_text())
-        } else {
-            None
-        };
         self.world = Some(w);
         self.mode = GameMode::Play;
-        // Floor title is permanently shown at top center, so only toast the subtitle & goal hint.
+        // Floor title and live Goal pill stay permanently at top center; only toast the flavor subtitle.
         if !sub.is_empty() {
             self.say(sub, true);
-        }
-        if let Some(h) = goal_hint {
-            if !h.is_empty() {
-                self.say(h, false);
-            }
         }
     }
 
@@ -1948,7 +2199,8 @@ impl GameState {
         self.last_bonus = report.all_eggs_bonus;
         let total = self.total_score;
 
-        if !self.playtesting {
+        let last = self.cur_level >= self.levels.len() - 1;
+        if !self.playtesting && !self.playing_shared {
             if self.set.floor_best.len() < self.levels.len() {
                 self.set
                     .floor_best
@@ -1958,9 +2210,28 @@ impl GameState {
                 if report.floor_total > slot.score {
                     report.is_new_best = true;
                     slot.score = report.floor_total;
+                }
+                if crate::storage::rank_tier(report.rank) > crate::storage::rank_tier(&slot.rank) {
                     slot.rank = report.rank.to_string();
                 }
                 report.floor_best = slot.score;
+            }
+            if !self.single_floor_mode {
+                let next_unlock = (self.cur_level + 1).min(self.levels.len().saturating_sub(1));
+                self.set.unlocked_floor = self.set.unlocked_floor.max(next_unlock);
+                if last {
+                    self.set.campaign_cleared = true;
+                }
+                if self.run_floors.len() < self.levels.len() {
+                    self.run_floors.resize(self.levels.len(), None);
+                }
+                if let Some(rf) = self.run_floors.get_mut(self.cur_level) {
+                    *rf = Some(crate::storage::FloorBest {
+                        score: report.floor_total,
+                        rank: report.rank.to_string(),
+                    });
+                }
+                self.run_total_time += report.time_secs;
             }
             self.save_set();
         }
@@ -1970,15 +2241,21 @@ impl GameState {
             ..ClearTally::default()
         };
 
-        let last = self.cur_level >= self.levels.len() - 1;
         let next_floor = if last { 0 } else { self.cur_level + 1 };
         let roars = self.player.roars;
         let max_roars = self.player.max_roars;
         let max_hp = self.player.max_hp;
-        self.save_run(next_floor, total, roars, max_roars, max_hp);
-        if last && !self.playtesting && total > self.set.best {
-            self.set.best = total;
-            self.save_set();
+        if !self.playtesting && !self.single_floor_mode && !self.playing_shared {
+            if last {
+                self.victory_new_record = total > self.set.best;
+                if total > self.set.best {
+                    self.set.best = total;
+                }
+                self.set.run = None;
+                self.save_set();
+            } else {
+                self.save_run(next_floor, total, roars, max_roars, max_hp);
+            }
         }
     }
 

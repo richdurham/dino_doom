@@ -12,8 +12,8 @@ use crate::storage::{
     BindAction, Settings,
 };
 use crate::ui::editor::{
-    draw_editor, EditorAction, EditorConfirm, EditorFocus, EditorState, EditorTextEdit, EditorTool,
-    GridPickMode,
+    draw_editor, EditorAction, EditorConfirm, EditorFocus, EditorModal, EditorState, EditorTextEdit,
+    EditorTool, GridPickMode,
 };
 use crate::ui::hud::draw_hud;
 use crate::ui::menus::{draw_menu, spatial_menu_move, MenuState, UiAction};
@@ -399,12 +399,46 @@ impl WebApp {
         match action {
             EditorAction::ExportJson => {
                 self.gs.push_sfx(SfxKind::UiConfirm);
-                self.export_json_buf = self.ed.export_to_disk(&self.gs);
+                self.ed.open_export_modal(&self.gs);
+                self.export_json_buf = self.ed.export_code.clone();
+                self.pending_flags |= FLAG_EXPORT_JSON;
+            }
+            EditorAction::CopyShareCode => {
+                self.gs.push_sfx(SfxKind::UiConfirm);
+                self.export_json_buf = self.ed.export_code.clone();
+                self.ed.modal_status = "Copied share code to clipboard!".to_string();
+                self.ed.modal_status_ok = true;
+                self.pending_flags |= FLAG_EXPORT_JSON;
+            }
+            EditorAction::CopyShareUrl => {
+                self.gs.push_sfx(SfxKind::UiConfirm);
+                self.export_json_buf = self.ed.export_url.clone();
+                self.ed.modal_status = "Copied playable web link to clipboard!".to_string();
+                self.ed.modal_status_ok = true;
+                self.pending_flags |= FLAG_EXPORT_JSON;
+            }
+            EditorAction::CopyShareJson => {
+                self.gs.push_sfx(SfxKind::UiConfirm);
+                self.export_json_buf = self.ed.export_json(&self.gs);
+                self.ed.modal_status = "Copied full level JSON to clipboard!".to_string();
+                self.ed.modal_status_ok = true;
                 self.pending_flags |= FLAG_EXPORT_JSON;
             }
             EditorAction::ImportJson => {
                 self.gs.push_sfx(SfxKind::UiConfirm);
+                self.ed.open_import_modal();
+            }
+            EditorAction::PasteImportCode => {
+                self.gs.push_sfx(SfxKind::UiConfirm);
                 self.pending_flags |= FLAG_IMPORT_JSON;
+            }
+            EditorAction::ConfirmImportCode => {
+                let ok = self.ed.confirm_import_modal(&mut self.gs);
+                self.gs.push_sfx(if ok { SfxKind::UiConfirm } else { SfxKind::UiBack });
+            }
+            EditorAction::CloseModal => {
+                self.gs.push_sfx(SfxKind::UiBack);
+                self.ed.close_modal();
             }
             EditorAction::AdjustCeilH(v) => {
                 if let Some((ux, rect)) = ux_opt {
@@ -424,6 +458,13 @@ impl WebApp {
                     self.ed.focus = EditorFocus::Grid;
                 }
             }
+            EditorAction::SelectFloorPaint(ch) => {
+                self.gs.push_sfx(SfxKind::UiConfirm);
+                self.ed.apply_action(&mut self.gs, EditorAction::SelectFloorPaint(ch));
+                if from_key_or_pad {
+                    self.ed.focus = EditorFocus::Grid;
+                }
+            }
             EditorAction::Close | EditorAction::CancelConfirm => {
                 self.gs.push_sfx(SfxKind::UiBack);
                 self.ed.apply_action(&mut self.gs, action);
@@ -437,8 +478,8 @@ impl WebApp {
     }
 
     fn step_editor_dir(&mut self, dir: i8, paint_held: bool, erase_held: bool) {
-        if self.ed.confirm != EditorConfirm::None {
-            if dir == 3 || dir == 4 {
+        if self.ed.has_blocking_overlay() {
+            if self.ed.confirm != EditorConfirm::None && (dir == 3 || dir == 4) {
                 self.ed.confirm_yes = !self.ed.confirm_yes;
                 self.gs.push_sfx(SfxKind::UiMove);
             }
@@ -449,7 +490,7 @@ impl WebApp {
                 self.ed.move_cursor(dir);
                 let (cx, cy) = self.ed.cursor;
                 if paint_held {
-                    let ch = self.ed.active_char;
+                    let ch = self.ed.effective_paint_char(false);
                     self.ed.paint_cell(&mut self.gs, cx, cy, ch);
                 } else if erase_held {
                     self.ed.paint_cell(&mut self.gs, cx, cy, '.');
@@ -490,7 +531,12 @@ impl WebApp {
         match action {
             UiAction::PressStart => {
                 self.gs.push_sfx(SfxKind::Roar);
-                self.gs.mode = GameMode::Title;
+                if self.gs.shared_level.is_some() && !self.gs.shared_prompted {
+                    self.gs.shared_prompted = true;
+                    self.gs.mode = GameMode::SharedPreview;
+                } else {
+                    self.gs.mode = GameMode::Title;
+                }
                 self.ms.focus = 0;
             }
             UiAction::Continue => {
@@ -623,6 +669,44 @@ impl WebApp {
                 let next = (self.gs.cur_level + 1).min(self.gs.levels.len().saturating_sub(1));
                 self.gs.load_level(next, false);
             }
+            UiAction::OpenFloorSelect => {
+                self.ms.back_stack.push(self.gs.mode);
+                self.ms.rebinding = None;
+                self.gs.mode = GameMode::FloorSelect;
+                self.ms.focus = 0;
+            }
+            UiAction::PlayFloorSelect(idx) => {
+                self.ms.back_stack.clear();
+                self.ms.rebinding = None;
+                self.gs.start_floor_select(idx);
+            }
+            UiAction::OpenVictory => {
+                self.ms.back_stack.clear();
+                self.ms.rebinding = None;
+                self.gs.mode = GameMode::Victory;
+                self.ms.focus = 0;
+            }
+            UiAction::OpenSharedPreview => {
+                self.ms.back_stack.clear();
+                self.ms.rebinding = None;
+                self.gs.mode = GameMode::SharedPreview;
+                self.ms.focus = 0;
+            }
+            UiAction::PlaySharedLevel => {
+                self.ms.back_stack.clear();
+                self.ms.rebinding = None;
+                self.gs.start_shared_level();
+            }
+            UiAction::ImportSharedToEditor => {
+                self.ms.back_stack.clear();
+                self.ms.rebinding = None;
+                if let Some(lvl) = self.gs.shared_level.clone() {
+                    self.gs.levels[0] = lvl;
+                    self.ed.open(&mut self.gs, 0);
+                    self.ed.save_current(&mut self.gs);
+                    self.ed.note = format!("Loaded shared floor \"{}\" into Floor 1.", self.gs.levels[0].name);
+                }
+            }
             UiAction::ToTitle => {
                 self.ms.back_stack.clear();
                 self.ms.rebinding = None;
@@ -690,11 +774,27 @@ impl WebApp {
                             tr.msg.pop();
                         }
                     }
+                    EditorTextEdit::ImportCode => {
+                        self.ed.import_buf.pop();
+                        self.ed.modal_status.clear();
+                    }
                     EditorTextEdit::None => {}
                 },
-                "Return" | "Escape" => {
-                    self.ed.text_edit = EditorTextEdit::None;
-                    self.ed.save_current(&mut self.gs);
+                "Return" => {
+                    if self.ed.text_edit == EditorTextEdit::ImportCode {
+                        let _ = self.ed.confirm_import_modal(&mut self.gs);
+                    } else {
+                        self.ed.text_edit = EditorTextEdit::None;
+                        self.ed.save_current(&mut self.gs);
+                    }
+                }
+                "Escape" => {
+                    if self.ed.text_edit == EditorTextEdit::ImportCode {
+                        self.ed.close_modal();
+                    } else {
+                        self.ed.text_edit = EditorTextEdit::None;
+                        self.ed.save_current(&mut self.gs);
+                    }
                 }
                 _ => {}
             }
@@ -718,7 +818,10 @@ impl WebApp {
 
         if key_name == "Escape" {
             if self.gs.mode == GameMode::Editor {
-                if self.ed.confirm != EditorConfirm::None {
+                if self.ed.modal != EditorModal::None {
+                    self.ed.close_modal();
+                    self.gs.push_sfx(SfxKind::UiBack);
+                } else if self.ed.confirm != EditorConfirm::None {
                     self.ed.confirm = EditorConfirm::None;
                     self.gs.push_sfx(SfxKind::UiBack);
                 } else if self.ed.focus == EditorFocus::Ui {
@@ -731,9 +834,11 @@ impl WebApp {
                 }
             } else if matches!(
                 self.gs.mode,
-                GameMode::Settings | GameMode::Controls | GameMode::Credits
+                GameMode::Settings | GameMode::Controls | GameMode::Credits | GameMode::FloorSelect
             ) {
                 self.apply_menu_action(UiAction::Back);
+            } else if matches!(self.gs.mode, GameMode::Victory | GameMode::SharedPreview) {
+                self.apply_menu_action(UiAction::ToTitle);
             } else if self.gs.mode == GameMode::Play {
                 self.gs.mode = GameMode::Paused;
                 self.ms.focus = 0;
@@ -741,7 +846,12 @@ impl WebApp {
                 self.gs.mode = GameMode::Play;
             }
         } else if self.gs.mode == GameMode::Editor {
-            if self.ed.confirm != EditorConfirm::None {
+            if self.ed.modal == EditorModal::Export {
+                if key_name == "Return" || key_name == "Space" {
+                    self.ed.close_modal();
+                    self.gs.push_sfx(SfxKind::UiBack);
+                }
+            } else if self.ed.confirm != EditorConfirm::None {
                 match key_name {
                     "Left" | "Right" | "A" | "D" | "Tab" => {
                         self.ed.confirm_yes = !self.ed.confirm_yes;
@@ -768,7 +878,7 @@ impl WebApp {
             } else {
                 let paint_held = self.held("Space");
                 let erase_held =
-                    self.held("Backspace") || self.held("Delete") || self.held("X");
+                    self.held("Backspace") || self.held("Delete");
                 match key_name {
                     "Tab" => {
                         self.ed.toggle_focus();
@@ -800,7 +910,7 @@ impl WebApp {
                     "Space" | "Return" => {
                         if self.ed.focus == EditorFocus::Grid {
                             let (cx, cy) = self.ed.cursor;
-                            let ch = self.ed.active_char;
+                            let ch = self.ed.effective_paint_char(false);
                             match self.ed.tool {
                                 EditorTool::Pick => self.ed.pick_at(cx, cy),
                                 EditorTool::Fill => self.ed.flood_fill(&mut self.gs, cx, cy, ch),
@@ -814,7 +924,7 @@ impl WebApp {
                             self.run_editor_action(hb.action, None, true);
                         }
                     }
-                    "Backspace" | "Delete" | "X" => {
+                    "Backspace" | "Delete" => {
                         if self.ed.focus == EditorFocus::Grid {
                             let (cx, cy) = self.ed.cursor;
                             self.ed.push_undo(&self.gs);
@@ -823,6 +933,7 @@ impl WebApp {
                         }
                     }
                     "B" => { self.ed.apply_action(&mut self.gs, EditorAction::SetTool(EditorTool::Brush)); self.gs.push_sfx(SfxKind::UiMove); }
+                    "X" => { self.ed.apply_action(&mut self.gs, EditorAction::SetTool(EditorTool::Erase)); self.gs.push_sfx(SfxKind::UiMove); }
                     "O" => { self.ed.apply_action(&mut self.gs, EditorAction::SetTool(EditorTool::Room)); self.gs.push_sfx(SfxKind::UiMove); }
                     "R" => { self.ed.apply_action(&mut self.gs, EditorAction::SetTool(EditorTool::Rect)); self.gs.push_sfx(SfxKind::UiMove); }
                     "F" => { self.ed.apply_action(&mut self.gs, EditorAction::SetTool(EditorTool::Fill)); self.gs.push_sfx(SfxKind::UiMove); }
@@ -922,6 +1033,14 @@ impl WebApp {
                         }
                     }
                 }
+                EditorTextEdit::ImportCode => {
+                    for ch in text.chars() {
+                        if self.ed.import_buf.chars().count() < 16384 && !ch.is_control() {
+                            self.ed.import_buf.push(ch);
+                        }
+                    }
+                    self.ed.modal_status.clear();
+                }
                 EditorTextEdit::None => {}
             }
         }
@@ -937,9 +1056,9 @@ impl WebApp {
             }
         } else if self.gs.mode == GameMode::Editor {
             self.ed.hover = self.ed.cell_from_point(mux, uy);
-            if self.ed.drawing && self.ed.drag_start.is_none() {
+            if !self.ed.has_blocking_overlay() && self.ed.drawing && self.ed.drag_start.is_none() {
                 if let Some((gx, gy)) = self.ed.hover {
-                    let ch = if self.ed.erase { '.' } else { self.ed.active_char };
+                    let ch = self.ed.effective_paint_char(self.ed.erase);
                     if let Some((lx, ly)) = self.ed.last_cell {
                         self.ed.paint_line(&mut self.gs, lx, ly, gx, gy, ch);
                     } else {
@@ -979,7 +1098,7 @@ impl WebApp {
                 if let Some((x0, y0)) = self.ed.drag_start.take() {
                     let mux = ux - self.menu_offset_x();
                     let (x1, y1) = self.ed.cell_from_point(mux, uy).or(self.ed.hover).unwrap_or(self.ed.cursor);
-                    let ch = if self.ed.erase { '.' } else { self.ed.active_char };
+                    let ch = self.ed.effective_paint_char(self.ed.erase);
                     let hollow = self.ed.tool == EditorTool::Room;
                     self.ed.paint_rect(&mut self.gs, x0, y0, x1, y1, ch, hollow);
                 } else {
@@ -1003,7 +1122,7 @@ impl WebApp {
         } else if self.gs.mode == GameMode::Press && btn == 0 {
             self.apply_menu_action(UiAction::PressStart);
         } else if self.gs.mode == GameMode::Editor {
-            if self.ed.confirm != EditorConfirm::None {
+            if self.ed.has_blocking_overlay() {
                 if btn == 0 {
                     let hit = self
                         .ed
@@ -1029,7 +1148,7 @@ impl WebApp {
                     self.ed.pick_at(gx, gy);
                     self.gs.push_sfx(SfxKind::UiMove);
                 } else if self.ed.tool == EditorTool::Fill {
-                    let ch = if btn == 2 { '.' } else { self.ed.active_char };
+                    let ch = self.ed.effective_paint_char(btn == 2);
                     self.ed.flood_fill(&mut self.gs, gx, gy, ch);
                     self.gs.push_sfx(SfxKind::UiConfirm);
                 } else if matches!(self.ed.tool, EditorTool::Room | EditorTool::Rect) {
@@ -1040,7 +1159,7 @@ impl WebApp {
                     self.ed.push_undo(&self.gs);
                     self.ed.drawing = true;
                     self.ed.erase = btn == 2;
-                    let ch = if self.ed.erase { '.' } else { self.ed.active_char };
+                    let ch = self.ed.effective_paint_char(self.ed.erase);
                     self.ed.paint_cell(&mut self.gs, gx, gy, ch);
                     self.ed.last_cell = Some((gx, gy));
                 }
@@ -1238,7 +1357,12 @@ impl WebApp {
                     }
                 }
                 GameMode::Editor => {
-                    if self.ed.confirm != EditorConfirm::None {
+                    if self.ed.modal != EditorModal::None {
+                        if (pressed & (BTN_B | BTN_START)) != 0 {
+                            self.gs.push_sfx(SfxKind::UiBack);
+                            self.ed.close_modal();
+                        }
+                    } else if self.ed.confirm != EditorConfirm::None {
                         if (pressed & (BTN_LEFT | BTN_RIGHT)) != 0 {
                             self.ed.confirm_yes = !self.ed.confirm_yes;
                             self.gs.push_sfx(SfxKind::UiMove);
@@ -1500,7 +1624,6 @@ impl WebApp {
             let paint_held = self.held("Space") || (b & BTN_A) != 0;
             let erase_held = self.held("Backspace")
                 || self.held("Delete")
-                || self.held("X")
                 || (b & BTN_X) != 0;
             let dpad_dir = if (b & BTN_UP) != 0 {
                 1
@@ -1653,6 +1776,9 @@ impl WebApp {
                     | GameMode::Controls
                     | GameMode::Credits
                     | GameMode::ConfirmNew
+                    | GameMode::FloorSelect
+                    | GameMode::Victory
+                    | GameMode::SharedPreview
             ) {
                 self.title_bg.update(dt);
                 self.title_bg
@@ -2066,6 +2192,51 @@ mod wasm_api {
                 app.import_editor_json(raw);
             }
         });
+    }
+
+    #[no_mangle]
+    pub extern "C" fn rex_take_pending_flags() -> u32 {
+        APP.with(|cell| {
+            if let Some(app) = cell.borrow_mut().as_mut() {
+                let immediate = super::FLAG_EXPORT_JSON
+                    | super::FLAG_IMPORT_JSON
+                    | super::FLAG_TOGGLE_FULLSCREEN
+                    | super::FLAG_OPEN_URL;
+                let out = app.pending_flags & immediate;
+                app.pending_flags &= !immediate;
+                out
+            } else {
+                0
+            }
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn rex_on_paste(ptr: *const u8, len: usize) {
+        let raw = unsafe { slice_to_str(ptr, len) };
+        APP.with(|cell| {
+            if let Some(app) = cell.borrow_mut().as_mut() {
+                if app.gs.mode == super::GameMode::Editor
+                    && app.ed.modal == super::EditorModal::Import
+                {
+                    app.ed.set_import_text(raw);
+                } else if app.gs.mode == super::GameMode::Editor && app.ed.is_text_editing() {
+                    app.on_text(raw);
+                }
+            }
+        });
+    }
+
+    #[no_mangle]
+    pub extern "C" fn rex_load_shared_level(ptr: *const u8, len: usize) -> u32 {
+        let raw = unsafe { slice_to_str(ptr, len) };
+        APP.with(|cell| {
+            if let Some(app) = cell.borrow_mut().as_mut() {
+                if app.gs.load_shared_level(raw) { 1 } else { 0 }
+            } else {
+                0
+            }
+        })
     }
 
     #[no_mangle]

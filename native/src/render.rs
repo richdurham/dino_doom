@@ -21,6 +21,64 @@ struct CutawayCol {
     alpha: f32,
 }
 
+#[derive(Clone, Copy, Default)]
+struct WallLayer {
+    dist: f32,
+    side: i32,
+    tile: u8,
+    door_open: Option<f32>,
+    map_x: isize,
+    map_y: isize,
+}
+
+#[inline]
+fn is_alpha_wall(tile: u8) -> bool {
+    tile == 12 || tile == 13
+}
+
+/// Map virtual wall texel coordinate `v` in `0.0..total_tex` (ceiling -> floor)
+/// to a row index `ty` in `0..tex.h`, handling full-height murals, 3-slice strips,
+/// and floor-anchored repeating tiles.
+#[inline]
+fn sample_wall_ty(tex: &Texture, v: f32, total_tex: f32, lava_v_off: i32) -> usize {
+    let h = tex.h;
+    if tex.full_height {
+        (v as i32).clamp(0, h as i32 - 1) as usize
+    } else if tex.is_v_sliced() {
+        let top_f = tex.top_px as f32;
+        let bot_f = tex.bot_px as f32;
+        if total_tex >= top_f + bot_f {
+            if v < top_f {
+                (v.floor() as i32).clamp(0, tex.top_px.saturating_sub(1) as i32) as usize
+            } else if total_tex - v <= bot_f {
+                let bot_row = (h as f32 - (total_tex - v)).floor();
+                bot_row.clamp((h - tex.bot_px) as f32, (h - 1) as f32) as usize
+            } else {
+                let mid_h = (h - tex.top_px - tex.bot_px) as f32;
+                let dist_above_bot = (total_tex - bot_f) - v;
+                let rem = dist_above_bot.rem_euclid(mid_h);
+                let mid_off = if rem <= 0.0 {
+                    0
+                } else {
+                    (mid_h - rem).floor() as usize
+                };
+                tex.top_px + mid_off.min(h - tex.top_px - tex.bot_px - 1)
+            }
+        } else {
+            let split = total_tex * (top_f / (top_f + bot_f));
+            if v < split {
+                (v.floor() as i32).clamp(0, tex.top_px.saturating_sub(1) as i32) as usize
+            } else {
+                let bot_row = (h as f32 - (total_tex - v)).floor();
+                bot_row.clamp((h - tex.bot_px) as f32, (h - 1) as f32) as usize
+            }
+        }
+    } else {
+        let hm = h as i32 - 1;
+        (((v - total_tex).floor() as i32 - lava_v_off) & hm) as usize
+    }
+}
+
 const BAYER4: [f32; 16] = [
     0.03125, 0.53125, 0.15625, 0.65625,
     0.78125, 0.28125, 0.90625, 0.40625,
@@ -156,6 +214,145 @@ fn draw_third_person_swipe(
             blend_rgb_alpha(buf, zbuf, rw, gx, gy, cream, alpha, swipe_z);
             if thick > 0 {
                 blend_rgb_alpha(buf, zbuf, rw, gx, gy + 1, cream, alpha, swipe_z);
+            }
+        }
+    }
+}
+
+/// Comic tooth-flash crunch arc drawn in front of Rex during 3rd-person Bite snap.
+fn draw_third_person_chomp(
+    buf: &mut [u32],
+    zbuf: &[f32],
+    rw: usize,
+    screen_x: i32,
+    snap: f32,
+    rex_cy: f32,
+    swipe_z: f32,
+) {
+    if snap <= 0.05 {
+        return;
+    }
+    let alpha = snap.clamp(0.0, 1.0);
+    let cx = screen_x as f32 * 0.5;
+    let cy = (rex_cy - 6.0) * 0.5;
+    let cream = rgba(0xff, 0xfb, 0xe6, 255);
+    let gold = rgba(0xff, 0xd2, 0x3f, 255);
+    let ink_col = crate::constants::INK;
+    let gap = (1.0 - alpha) * 9.0 + 2.5;
+    for dir in [-1.0f32, 1.0f32] {
+        for i in -12..=12i32 {
+            let fi = i as f32;
+            let curve = (fi * fi) * 0.025 * dir;
+            let gx = (cx + fi * 1.15).round() as i32;
+            let gy = (cy + dir * gap - curve).round() as i32;
+            blend_rgb_alpha(buf, zbuf, rw, gx, gy + dir as i32, ink_col, alpha * 0.72, swipe_z);
+            blend_rgb_alpha(buf, zbuf, rw, gx, gy, if i.abs() % 4 == 0 { cream } else { gold }, alpha, swipe_z);
+        }
+    }
+    // Central crunch diamond star
+    for d in -4..=4i32 {
+        blend_rgb_alpha(buf, zbuf, rw, cx.round() as i32 + d, cy.round() as i32, cream, alpha, swipe_z);
+        blend_rgb_alpha(buf, zbuf, rw, cx.round() as i32, cy.round() as i32 + d, cream, alpha, swipe_z);
+    }
+}
+
+/// Fast z-buffered elliptical ground contact shadow for dinos, trees, and pickups.
+#[allow(clippy::too_many_arguments)]
+fn draw_contact_shadow(
+    buf: &mut [u32],
+    zbuf: &[f32],
+    rw: usize,
+    screen_x: i32,
+    ground_y: i32,
+    rx: f32,
+    ry: f32,
+    t_y: f32,
+    peak_alpha: u8,
+) {
+    if rx < 2.0 || ry < 1.0 || peak_alpha == 0 {
+        return;
+    }
+    let x0 = (screen_x as f32 - rx).floor().max(0.0) as i32;
+    let x1 = (screen_x as f32 + rx).ceil().min(rw as f32 - 1.0) as i32;
+    let y0 = (ground_y as f32 - ry).floor().max(0.0) as i32;
+    let y1 = (ground_y as f32 + ry).ceil().min(RH as f32 - 1.0) as i32;
+    let shadow_col = rgba(0x09, 0x10, 0x0c, 255);
+    let inv_rx = 1.0 / rx;
+    let inv_ry = 1.0 / ry;
+    for sy in y0..=y1 {
+        let ny = (sy - ground_y) as f32 * inv_ry;
+        let ny2 = ny * ny;
+        if ny2 >= 1.0 {
+            continue;
+        }
+        let row = sy as usize * rw;
+        for sx in x0..=x1 {
+            if zbuf[sx as usize] < t_y - 0.12 {
+                continue;
+            }
+            let nx = (sx - screen_x) as f32 * inv_rx;
+            let r2 = nx * nx + ny2;
+            if r2 < 1.0 {
+                let a = ((1.0 - r2) * peak_alpha as f32) as u32;
+                if a > 2 {
+                    buf[row + sx as usize] = blend_over_alpha(buf[row + sx as usize], shadow_col, a);
+                }
+            }
+        }
+    }
+}
+
+/// Orbiting 5x5 outlined cartoon stars above stunned or parried dinos.
+#[allow(clippy::too_many_arguments)]
+fn draw_dizzy_stars(
+    buf: &mut [u32],
+    zbuf: &[f32],
+    rw: usize,
+    screen_x: i32,
+    head_y: i32,
+    size: i32,
+    t_y: f32,
+    time: f32,
+    parried: bool,
+) {
+    let rx = (size as f32 * 0.24).clamp(6.0, 26.0);
+    let ry = (size as f32 * 0.06).clamp(2.0, 7.0);
+    let core = if parried {
+        rgba(0xff, 0xf6, 0xa8, 255)
+    } else {
+        rgba(0xff, 0xd2, 0x3f, 255)
+    };
+    let ink = crate::constants::INK;
+    for k in 0..3 {
+        let ang = time * 5.2 + k as f32 * (TAU / 3.0);
+        let cx = (screen_x as f32 + ang.cos() * rx).round() as i32;
+        let cy = (head_y as f32 + ang.sin() * ry).round() as i32;
+        if cx < 2 || cx >= rw as i32 - 2 || cy < 2 || cy >= RH as i32 - 2 {
+            continue;
+        }
+        if zbuf[cx as usize] < t_y {
+            continue;
+        }
+        // Dark crisp cross outline + bright gold core diamond
+        for &(ox, oy) in &[
+            (-2, 0), (2, 0), (0, -2), (0, 2),
+            (-1, -1), (1, -1), (-1, 1), (1, 1),
+        ] {
+            let px = (cx + ox) as usize;
+            let py = (cy + oy) as usize;
+            if zbuf[px] >= t_y {
+                buf[py * rw + px] = ink;
+            }
+        }
+        for &(ox, oy) in &[(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
+            let px = (cx + ox) as usize;
+            let py = (cy + oy) as usize;
+            if zbuf[px] >= t_y {
+                buf[py * rw + px] = if ox == 0 && oy == 0 {
+                    rgba(0xff, 0xff, 0xeb, 255)
+                } else {
+                    core
+                };
             }
         }
     }
@@ -660,7 +857,13 @@ pub fn render_world_sized(
     let rdy0 = dir_y - plane_y;
     let rdx1 = dir_x + plane_x;
     let rdy1 = dir_y + plane_y;
-    let f_tex = art.tex(&w.def.floor);
+    let f_tex = if w.def.floor == "mud" {
+        art.tex("mud_floor")
+    } else if w.def.floor == "wood" {
+        art.tex("wood_floor")
+    } else {
+        art.tex(&w.def.floor)
+    };
     let c_tex = art.tex(&w.def.ceil);
     let c_scale = c_tex.unit_scale;
     let c_flat = c_tex.flat_lit;
@@ -678,68 +881,106 @@ pub fn render_world_sized(
     let s_v2 = (w.time * 4.5 * surf_scale) as i32;
     let rip_t = (w.time * 7.0) as i32;
     let is_water_floor = w.def.floor == "water" || w.def.floor == "deep";
-    let f_by_depth: [&Texture; 3] = [
-        art.tex(&w.floor_by_depth_keys[0]),
-        art.tex(&w.floor_by_depth_keys[1]),
-        art.tex(&w.floor_by_depth_keys[2]),
+    let f_by_idx: [&Texture; 8] = [
+        art.tex("grass"),
+        art.tex("water"),
+        art.tex("ash"),
+        art.tex("tile"),
+        art.tex("wood_floor"),
+        art.tex("mud_floor"),
+        art.tex("plate"),
+        art.tex("deep"),
     ];
+    let default_f_idx = crate::constants::floor_key_to_idx(&w.def.floor) as usize;
+    let fog_col = rgba(w.mood.fog_r, w.mood.fog_g, w.mood.fog_b, 255);
+    let mut fog_a_by_shade = [0u32; SHADES];
+    for s in 0..SHADES {
+        let t = (1.0 - s as f32 / (SHADES - 1) as f32) * w.mood.fog_strength;
+        fog_a_by_shade[s] = (t.clamp(0.0, 0.72) * 255.0).round() as u32;
+    }
 
     for y in (horizon + 1)..RH {
         let p_row = (y - horizon) as f32;
         let row_dist = (eye_h * RH as f32) / p_row;
         let shade = shade_idx(row_dist, shade_from, sky_lit);
+        let fog_a = fog_a_by_shade[shade];
         let stx = row_dist * (rdx1 - rdx0) / rw as f32;
         let sty = row_dist * (rdy1 - rdy0) / rw as f32;
         let mut fx = pos_x + row_dist * rdx0;
         let mut fy = pos_y + row_dist * rdy0;
         let o = y * rw;
         if w.mixed_floor {
-            let banks = [
-                f_by_depth[0].shades[shade].as_slice(),
-                f_by_depth[1].shades[shade].as_slice(),
-                f_by_depth[2].shades[shade].as_slice(),
+            let banks: [&[u32]; 8] = [
+                f_by_idx[0].shades[shade].as_slice(),
+                f_by_idx[1].shades[shade].as_slice(),
+                f_by_idx[2].shades[shade].as_slice(),
+                f_by_idx[3].shades[shade].as_slice(),
+                f_by_idx[4].shades[shade].as_slice(),
+                f_by_idx[5].shades[shade].as_slice(),
+                f_by_idx[6].shades[shade].as_slice(),
+                f_by_idx[7].shades[shade].as_slice(),
             ];
-            let dims = [
-                (f_by_depth[0].w, f_by_depth[0].h, f_by_depth[0].w.trailing_zeros()),
-                (f_by_depth[1].w, f_by_depth[1].h, f_by_depth[1].w.trailing_zeros()),
-                (f_by_depth[2].w, f_by_depth[2].h, f_by_depth[2].w.trailing_zeros()),
+            let dims: [(usize, usize, u32); 8] = [
+                (f_by_idx[0].w, f_by_idx[0].h, f_by_idx[0].w.trailing_zeros()),
+                (f_by_idx[1].w, f_by_idx[1].h, f_by_idx[1].w.trailing_zeros()),
+                (f_by_idx[2].w, f_by_idx[2].h, f_by_idx[2].w.trailing_zeros()),
+                (f_by_idx[3].w, f_by_idx[3].h, f_by_idx[3].w.trailing_zeros()),
+                (f_by_idx[4].w, f_by_idx[4].h, f_by_idx[4].w.trailing_zeros()),
+                (f_by_idx[5].w, f_by_idx[5].h, f_by_idx[5].w.trailing_zeros()),
+                (f_by_idx[6].w, f_by_idx[6].h, f_by_idx[6].w.trailing_zeros()),
+                (f_by_idx[7].w, f_by_idx[7].h, f_by_idx[7].w.trailing_zeros()),
             ];
-            let drifts = [
-                0i32,
-                (w.time * 1.0 * (dims[1].0 as f32 / 128.0)) as i32,
-                (w.time * 2.0 * (dims[2].0 as f32 / 128.0)) as i32,
-            ];
+            let water_drift = (w.time * 1.0 * (dims[1].0 as f32 / 128.0)) as i32;
+            let deep_drift = (w.time * 2.0 * (dims[7].0 as f32 / 128.0)) as i32;
             let surf_bank = surf_tex.map(|t| t.shades[shade].as_slice());
+            let ww = w.width;
+            let wh = w.height;
             for x in 0..rw {
-                let wx = fx + wobble[((fy * 8.0) as i32 & 63) as usize];
-                let wy = fy + wobble[((fx * 8.0) as i32 & 63) as usize];
-                let k = if wx >= 0.0 && wy >= 0.0 && wx < w.width as f32 && wy < w.height as f32 {
-                    w.depth[(wy as usize) * w.width + (wx as usize)] as usize
+                let k_exact = if fx >= 0.0 && fy >= 0.0 && fx < ww as f32 && fy < wh as f32 {
+                    w.floor_tex[(fy as usize) * ww + (fx as usize)] as usize
                 } else {
-                    0
+                    default_f_idx
+                }
+                .min(7);
+                // Smart edges: architectural floors (tile/wood/plate) stay crisp & square;
+                // organic surfaces (grass/mud/water/ash/deep) use soft wobbled transitions!
+                let k = if !crate::constants::floor_idx_is_organic(k_exact as u8) {
+                    k_exact
+                } else {
+                    let wx = fx + wobble[((fy * 8.0) as i32 & 63) as usize];
+                    let wy = fy + wobble[((fx * 8.0) as i32 & 63) as usize];
+                    let k_wob = if wx >= 0.0 && wy >= 0.0 && wx < ww as f32 && wy < wh as f32 {
+                        w.floor_tex[(wy as usize) * ww + (wx as usize)] as usize
+                    } else {
+                        default_f_idx
+                    }
+                    .min(7);
+                    if crate::constants::floor_idx_is_organic(k_wob as u8) {
+                        k_wob
+                    } else {
+                        k_exact
+                    }
                 };
                 let (tw, th, tsh) = dims[k];
                 let wm = tw as i32 - 1;
                 let hm = th as i32 - 1;
-                if k == 0 {
-                    let tx = ((fx * tw as f32) as i32 & wm) as usize;
-                    let ty = ((fy * th as f32) as i32 & hm) as usize;
-                    buf[o + x] = banks[0][(ty << tsh) + tx];
-                } else {
+                if k == 1 || k == 7 {
+                    let is_deep = k == 7;
+                    let drift = if is_deep { deep_drift } else { water_drift };
                     let bx = (fx * tw as f32) as i32;
                     let by = (fy * th as f32) as i32;
                     let rx = ripple[((by >> 2) + rip_t) as usize & 63];
                     let ry = ripple[((bx >> 2) - rip_t) as usize & 63];
-                    let tx = ((bx + drifts[k] + rx) & wm) as usize;
+                    let tx = ((bx + drift + rx) & wm) as usize;
                     let ty = ((by + ry) & hm) as usize;
                     let mut col = banks[k][(ty << tsh) + tx];
                     if let Some(sb) = surf_bank {
                         let sx_base = (fx * surf_w as f32) as i32;
                         let sy_base = (fy * surf_h as f32) as i32;
-                        let u1 = if k == 2 { (s_u1 * 13) / 20 } else { s_u1 };
-                        let v1 = if k == 2 { (s_v1 * 13) / 20 } else { s_v1 };
-                        let u2 = if k == 2 { (s_u2 * 13) / 20 } else { s_u2 };
-                        let v2 = if k == 2 { (s_v2 * 13) / 20 } else { s_v2 };
+                        let u1 = if is_deep { (s_u1 * 13) / 20 } else { s_u1 };
+                        let v1 = if is_deep { (s_v1 * 13) / 20 } else { s_v1 };
+                        let u2 = if is_deep { (s_u2 * 13) / 20 } else { s_u2 };
+                        let v2 = if is_deep { (s_v2 * 13) / 20 } else { s_v2 };
                         let s1x = ((sx_base + u1 + rx) & surf_wm) as usize;
                         let s1y = ((sy_base + v1) & surf_hm) as usize;
                         let s2x = ((sx_base + u2) & surf_wm) as usize;
@@ -747,7 +988,12 @@ pub fn render_world_sized(
                         col = blend_over(col, sb[(s1y << surf_sh) + s1x]);
                         col = blend_over_half(col, sb[(s2y << surf_sh) + s2x]);
                     }
-                    buf[o + x] = col;
+                    buf[o + x] = if fog_a > 0 { blend_over_alpha(col, fog_col, fog_a) } else { col };
+                } else {
+                    let tx = ((fx * tw as f32) as i32 & wm) as usize;
+                    let ty = ((fy * th as f32) as i32 & hm) as usize;
+                    let col = banks[k][(ty << tsh) + tx];
+                    buf[o + x] = if fog_a > 0 { blend_over_alpha(col, fog_col, fog_a) } else { col };
                 }
                 fx += stx;
                 fy += sty;
@@ -777,7 +1023,7 @@ pub fn render_world_sized(
                 let s2y = ((sy_base + s_v2 + ry) & surf_hm) as usize;
                 col = blend_over(col, sb[(s1y << surf_sh) + s1x]);
                 col = blend_over_half(col, sb[(s2y << surf_sh) + s2x]);
-                buf[o + x] = col;
+                buf[o + x] = if fog_a > 0 { blend_over_alpha(col, fog_col, fog_a) } else { col };
                 fx += stx;
                 fy += sty;
             }
@@ -791,7 +1037,8 @@ pub fn render_world_sized(
             for x in 0..rw {
                 let tx = ((fx * tw as f32) as i32 & wm) as usize;
                 let ty = ((fy * th as f32) as i32 & hm) as usize;
-                buf[o + x] = bank[(ty << tsh) + tx];
+                let col = bank[(ty << tsh) + tx];
+                buf[o + x] = if fog_a > 0 { blend_over_alpha(col, fog_col, fog_a) } else { col };
                 fx += stx;
                 fy += sty;
             }
@@ -827,7 +1074,9 @@ pub fn render_world_sized(
         for y in 0..horizon {
             let p_row = (horizon - y) as f32;
             let row_dist = ((ceil_h - eye_h) * RH as f32) / p_row;
-            let bank = &c_tex.shades[shade_idx(row_dist, shade_from, sky_lit)];
+            let shade = shade_idx(row_dist, shade_from, sky_lit);
+            let fog_a = fog_a_by_shade[shade];
+            let bank = &c_tex.shades[shade];
             let stx = row_dist * (rdx1 - rdx0) / rw as f32;
             let sty = row_dist * (rdy1 - rdy0) / rw as f32;
             let mut fx = pos_x + row_dist * rdx0;
@@ -836,7 +1085,8 @@ pub fn render_world_sized(
             for x in 0..rw {
                 let tx = ((fx * c_scale) as i32 & c_wm) as usize;
                 let ty = ((fy * c_scale) as i32 & c_hm) as usize;
-                buf[o + x] = bank[(ty << c_sh) + tx];
+                let col = bank[(ty << c_sh) + tx];
+                buf[o + x] = if fog_a > 0 { blend_over_alpha(col, fog_col, fog_a) } else { col };
                 fx += stx;
                 fy += sty;
             }
@@ -845,7 +1095,7 @@ pub fn render_world_sized(
 
     let hline = horizon * rw;
     for x in 0..rw {
-        buf[hline + x] = rgba(0x1a, 0x1a, 0x1a, 255);
+        buf[hline + x] = w.mood.horizon;
     }
 
     // Walls
@@ -1198,42 +1448,87 @@ pub fn render_world_sized(
             }
         }
 
-        while dist < 0.0 && guard < 96 {
-            guard += 1;
-            if sd_x < sd_y {
-                sd_x += dd_x;
-                map_x += step_x;
-                side = 0;
-            } else {
-                sd_y += dd_y;
-                map_y += step_y;
-                side = 1;
-            }
-            if map_x < 0 || map_y < 0 || map_x >= w.width as isize || map_y >= w.height as isize {
-                tile = 1;
-                break;
-            }
-            let di = map_y as usize * w.width + map_x as usize;
-            let t = w.tiles[di];
-            if t == 0 {
-                continue;
-            }
-            if t == 6 || t == 7 {
-                if let Some(d) = w.doors.get(&di) {
-                    if d.open > 0.98 {
-                        continue;
+        let mut layers = [WallLayer::default(); 4];
+        let mut layer_n = 0usize;
+        if dist >= 0.0 {
+            layers[0] = WallLayer {
+                dist,
+                side,
+                tile,
+                door_open,
+                map_x,
+                map_y,
+            };
+            layer_n = 1;
+        } else {
+            while guard < 96 && layer_n < 4 {
+                guard += 1;
+                if sd_x < sd_y {
+                    sd_x += dd_x;
+                    map_x += step_x;
+                    side = 0;
+                } else {
+                    sd_y += dd_y;
+                    map_y += step_y;
+                    side = 1;
+                }
+                let hit_d = if side == 0 { sd_x - dd_x } else { sd_y - dd_y };
+                if map_x < 0 || map_y < 0 || map_x >= w.width as isize || map_y >= w.height as isize {
+                    if layer_n == 0 {
+                        layers[0] = WallLayer {
+                            dist: hit_d,
+                            side,
+                            tile: 1,
+                            door_open: None,
+                            map_x,
+                            map_y,
+                        };
+                        layer_n = 1;
                     }
-                    door_open = Some(d.open);
+                    break;
+                }
+                let di = map_y as usize * w.width + map_x as usize;
+                let t = w.tiles[di];
+                if t == 0 {
+                    continue;
+                }
+                let mut d_open = None;
+                if t == 6 || t == 7 {
+                    if let Some(d) = w.doors.get(&di) {
+                        if d.open > 0.98 {
+                            continue;
+                        }
+                        d_open = Some(d.open);
+                    }
+                }
+                layers[layer_n] = WallLayer {
+                    dist: hit_d,
+                    side,
+                    tile: t,
+                    door_open: d_open,
+                    map_x,
+                    map_y,
+                };
+                layer_n += 1;
+                if !is_alpha_wall(t) {
+                    break;
                 }
             }
-            tile = t;
-            break;
         }
 
-        if dist < 0.0 {
-            dist = if side == 0 { sd_x - dd_x } else { sd_y - dd_y };
+        if layer_n == 0 {
+            let fallback_d = if side == 0 { sd_x - dd_x } else { sd_y - dd_y };
+            zbuf[x] = fallback_d.max(0.02);
+            prev_col_dist = zbuf[x];
+            continue;
         }
-        let pd = dist.max(0.02);
+
+        let front = layers[0];
+        let pd = front.dist.max(0.02);
+        side = front.side;
+        tile = front.tile;
+        map_x = front.map_x;
+        map_y = front.map_y;
         zbuf[x] = pd;
         prev_col_dist = pd;
         if near > 0.0 && !used_rock_fallback && !hit_opaque_into {
@@ -1288,77 +1583,107 @@ pub fn render_world_sized(
             last_real_tile = if tile == 6 || tile == 7 { 1 } else { tile };
         }
 
-        let orig_y0 = horizon as i32 - (((ceil_h - eye_h) * RH as f32) / pd).round() as i32;
-        let orig_y1 = horizon as i32 + ((eye_h * RH as f32) / pd).round() as i32;
-        let mut y0 = orig_y0;
-        let mut y1 = orig_y1;
-        let line_h = (y1 - y0).max(1) as f32;
-        let mut wall_x = if side == 0 {
-            pos_y + pd * rd_y
-        } else if side == 1 {
-            pos_x + pd * rd_x
-        } else {
-            dir_x * pos_x + dir_y * pos_y + pd
-        };
-        let bank_tex = if tile == 6 {
-            art.tex(w.door_tex_key)
-        } else if tile == 7 {
-            art.tex(w.key_door_tex_key)
-        } else {
-            art.wall_tex(tile)
-        };
-        let tw = bank_tex.w;
-        let th = bank_tex.h;
-        let wm = tw as i32 - 1;
-        let hm = th as i32 - 1;
-        let tsh = tw.trailing_zeros();
-
-        let full_height = tile == 12;
-        if full_height {
-            wall_x /= ceil_h.max(1.0);
-        }
-        wall_x -= wall_x.floor();
-        let mut tex_x = (wall_x * tw as f32) as i32 & wm;
-        if side == 0 && rd_x > 0.0 {
-            tex_x = wm - tex_x;
-        }
-        if side == 1 && rd_y < 0.0 {
-            tex_x = wm - tex_x;
-        }
-        if let Some(op) = door_open {
-            tex_x = (tex_x + (op * tw as f32) as i32) & wm;
-        }
-        let tx = tex_x as usize;
-
-        let mut sh = shade_idx(pd, shade_from, sky_lit);
-        if side != 0 && sh > 0 {
-            sh -= 1;
-        }
-        let bank = &bank_tex.shades[sh];
-
-        let step = if full_height {
-            th as f32 / line_h
-        } else {
-            (th as f32 * ceil_h) / line_h
-        };
-        let mut tex_pos = (y0 - orig_y0) as f32 * step;
-        if y0 < 0 {
-            tex_pos += (-y0) as f32 * step;
-            y0 = 0;
-        }
-        if y1 > RH as i32 {
-            y1 = RH as i32;
-        }
-        let mut o = y0 as usize * rw + x;
-        for _ in y0..y1 {
-            let ty = if full_height {
-                (tex_pos as i32).clamp(0, hm) as usize
+        // Draw collected wall layers back-to-front so alpha-cutout Forest/Shore walls show real 3D depth.
+        for li in (0..layer_n).rev() {
+            let l = layers[li];
+            let lpd = l.dist.max(0.02);
+            let orig_y0 = horizon as i32 - (((ceil_h - eye_h) * RH as f32) / lpd).round() as i32;
+            let orig_y1 = horizon as i32 + ((eye_h * RH as f32) / lpd).round() as i32;
+            let mut y0 = orig_y0;
+            let mut y1 = orig_y1;
+            let line_h = (y1 - y0).max(1) as f32;
+            let mut wall_x = if l.side == 0 {
+                pos_y + lpd * rd_y
+            } else if l.side == 1 {
+                pos_x + lpd * rd_x
             } else {
-                ((tex_pos as i32) & hm) as usize
+                dir_x * pos_x + dir_y * pos_y + lpd
             };
-            buf[o] = bank[(ty << tsh) + tx];
-            tex_pos += step;
-            o += rw;
+            let bank_tex = if l.tile == 6 {
+                art.tex(w.door_tex_key)
+            } else if l.tile == 7 {
+                art.tex(w.key_door_tex_key)
+            } else {
+                art.wall_tex(l.tile)
+            };
+            let tw = bank_tex.w;
+            let th = bank_tex.h;
+            let wm = tw as i32 - 1;
+            let tsh = tw.trailing_zeros();
+
+            let full_height = bank_tex.full_height;
+            if full_height {
+                wall_x /= ceil_h.max(1.0);
+                if l.tile == 13 && li > 0 {
+                    // Seamless stagger so deeper Forest layers fill the gaps between front trunks.
+                    wall_x += li as f32 * 0.37;
+                }
+            }
+            wall_x -= wall_x.floor();
+            let mut tex_x = (wall_x * tw as f32) as i32 & wm;
+            if l.side == 0 && rd_x > 0.0 {
+                tex_x = wm - tex_x;
+            }
+            if l.side == 1 && rd_y < 0.0 {
+                tex_x = wm - tex_x;
+            }
+            if let Some(op) = l.door_open {
+                tex_x = (tex_x + (op * tw as f32) as i32) & wm;
+            }
+            let tx = tex_x as usize;
+
+            let is_lava = l.tile == 4;
+            let sh = if is_lava {
+                if (w.time * 3.5 + (l.map_x + l.map_y) as f32 * 0.7).sin() > -0.2 {
+                    SHADES - 1
+                } else {
+                    SHADES - 2
+                }
+            } else {
+                let mut s = shade_idx(lpd, shade_from, sky_lit);
+                if l.side != 0 && s > 0 {
+                    s -= 1;
+                }
+                if l.tile == 13 && li > 0 {
+                    s = s.saturating_sub(li.min(2));
+                }
+                if p.keys > 0 && l.tile == 7 && (w.time * 4.5).sin() > 0.1 {
+                    s = (s + 1).min(SHADES - 1);
+                }
+                s
+            };
+            let fog_a = if is_lava { 0 } else { fog_a_by_shade[sh] };
+            let bank = &bank_tex.shades[sh];
+
+            let total_tex = ceil_h * bank_tex.unit_scale;
+            let step = if full_height {
+                th as f32 / line_h
+            } else {
+                total_tex / line_h
+            };
+            let mut tex_pos = (y0 - orig_y0) as f32 * step;
+            if y0 < 0 {
+                tex_pos += (-y0) as f32 * step;
+                y0 = 0;
+            }
+            if y1 > RH as i32 {
+                y1 = RH as i32;
+            }
+            let lava_v_off = if is_lava { (w.time * 9.0) as i32 } else { 0 };
+            let mut o = y0 as usize * rw + x;
+            for _ in y0..y1 {
+                let ty = sample_wall_ty(bank_tex, tex_pos, total_tex, lava_v_off);
+                let col = bank[(ty << tsh) + tx];
+                if col != 0 {
+                    buf[o] = if fog_a > 0 {
+                        blend_over_alpha(col, fog_col, fog_a)
+                    } else {
+                        col
+                    };
+                }
+                tex_pos += step;
+                o += rw;
+            }
         }
     }
 
@@ -1490,10 +1815,14 @@ pub fn render_world_sized(
             &art.spr_flash
         } else if t.tell > 0.0 && frame.can_flash && (w.time * 34.0).sin() > -0.35 {
             &art.spr_tell
+        } else if t.parry_t > 0.0 && frame.can_flash && (w.time * 18.0).sin() > -0.15 {
+            &art.spr_parry
+        } else if t.overheat && frame.can_flash && (w.time * 10.0).sin() > 0.25 {
+            &art.spr_rage
         } else if t.bright {
             &art.spr_shade[SHADES - 1]
         } else {
-            &art.spr_shade[shade_idx(t_y, shade_from, sky_lit)]
+            &w.spr_shade[shade_idx(t_y, shade_from, sky_lit)]
         };
         let lr = &tint[0];
         let lg = &tint[1];
@@ -1527,7 +1856,31 @@ pub fn render_world_sized(
                 if a.kind == AttackKind::Claw {
                     let sw = (clamp(a.t / a.dur, 0.0, 1.0) * PI).sin();
                     draw_third_person_swipe(buf, zbuf, rw, screen_x, sw, cy, back + 0.35);
+                } else {
+                    let u = clamp(a.t / a.dur, 0.0, 1.0);
+                    if (0.34..=0.72).contains(&u) {
+                        let snap = ((u - 0.34) / 0.38 * PI).sin();
+                        draw_third_person_chomp(buf, zbuf, rw, screen_x, snap, cy, back + 0.35);
+                    }
                 }
+            }
+        } else {
+            let ground_y = (horizon as f32 + eye_h * RH as f32 / t_y).round() as i32;
+            let sh_spec = match t.kind {
+                ThingKind::Dino if t.state != DinoState::Poof && t.sink <= 0.1 => {
+                    if t.v_off < -0.15 {
+                        Some(((size as f32 * 0.22).clamp(3.0, 48.0), 56u8))
+                    } else {
+                        Some(((size as f32 * 0.30).clamp(4.0, 72.0), 84u8))
+                    }
+                }
+                ThingKind::Tree => Some(((size as f32 * 0.34).clamp(5.0, 78.0), 76u8)),
+                ThingKind::Item => Some(((size as f32 * 0.23).clamp(3.0, 36.0), 62u8)),
+                _ => None,
+            };
+            if let Some((rx, peak_a)) = sh_spec {
+                let ry = (rx * 0.24).clamp(1.5, 16.0);
+                draw_contact_shadow(buf, zbuf, rw, screen_x, ground_y, rx, ry, t_y, peak_a);
             }
         }
         for xi in x_start..x_end {
@@ -1585,6 +1938,22 @@ pub fn render_world_sized(
                 }
             }
         }
+        if t.kind == ThingKind::Dino
+            && (t.state == DinoState::Stun || t.parry_t > 0.0)
+            && t.state != DinoState::Poof
+        {
+            draw_dizzy_stars(
+                buf,
+                zbuf,
+                rw,
+                screen_x,
+                (y0 - 4).max(4),
+                size,
+                t_y,
+                w.time,
+                t.parry_t > 0.0,
+            );
+        }
     }
 
     // Cutaway overlay pass for Translucent & Peephole 3rd-person modes.
@@ -1622,10 +1991,9 @@ pub fn render_world_sized(
             let tw = bank_tex.w;
             let th = bank_tex.h;
             let wm = tw as i32 - 1;
-            let hm = th as i32 - 1;
             let tsh = tw.trailing_zeros();
 
-            let full_height = cut.tile == 12;
+            let full_height = bank_tex.full_height;
             if full_height {
                 wall_x /= ceil_h.max(1.0);
             }
@@ -1642,19 +2010,26 @@ pub fn render_world_sized(
             }
             let tx = tex_x as usize;
 
-            let mut sh = shade_idx(tex_pd, shade_from, sky_lit);
-            if cut.side != 0 && sh > 0 {
+            let cut_is_lava = cut.tile == 4;
+            let mut sh = if cut_is_lava {
+                SHADES - 1
+            } else {
+                shade_idx(tex_pd, shade_from, sky_lit)
+            };
+            if !cut_is_lava && cut.side != 0 && sh > 0 {
                 sh -= 1;
             }
             let bank = &bank_tex.shades[sh];
+            let cut_lava_v = if cut_is_lava { (w.time * 9.0) as i32 } else { 0 };
 
             let tex_y0 = horizon as i32 - (((ceil_h - eye_h) * RH as f32) / tex_pd).round() as i32;
             let tex_y1 = horizon as i32 + ((eye_h * RH as f32) / tex_pd).round() as i32;
             let tex_line_h = (tex_y1 - tex_y0).max(1) as f32;
+            let total_tex = ceil_h * bank_tex.unit_scale;
             let step = if full_height {
                 th as f32 / tex_line_h
             } else {
-                (th as f32 * ceil_h) / tex_line_h
+                total_tex / tex_line_h
             };
             let mut tex_pos = (y0 - tex_y0) as f32 * step;
             if y0 < 0 {
@@ -1668,6 +2043,8 @@ pub fn render_world_sized(
             let edge_a = ((cut.alpha * 1.65).min(0.62) * 255.0).round() as u32;
             let mut o = y0 as usize * rw + x;
             for yi in y0..y1 {
+                let ty = sample_wall_ty(bank_tex, tex_pos, total_tex, cut_lava_v);
+                let col = bank[(ty << tsh) + tx];
                 if is_peephole {
                     let nx = (x as f32 - cx_win) / rx_win;
                     let ny = (yi as f32 - cy_win) / ry_win;
@@ -1681,26 +2058,16 @@ pub fn render_world_sized(
                         false
                     };
                     if solid {
-                        if yi == orig_y0 || yi == orig_y1 - 1 {
+                        if !full_height && (yi == orig_y0 || yi == orig_y1 - 1) {
                             buf[o] = crate::constants::INK;
-                        } else {
-                            let ty = if full_height {
-                                (tex_pos as i32).clamp(0, hm) as usize
-                            } else {
-                                ((tex_pos as i32) & hm) as usize
-                            };
-                            buf[o] = bank[(ty << tsh) + tx];
+                        } else if col != 0 {
+                            buf[o] = col;
                         }
                     }
-                } else if yi == orig_y0 || yi == orig_y1 - 1 {
+                } else if !full_height && (yi == orig_y0 || yi == orig_y1 - 1) {
                     buf[o] = blend_over_alpha(buf[o], crate::constants::INK, edge_a);
-                } else {
-                    let ty = if full_height {
-                        (tex_pos as i32).clamp(0, hm) as usize
-                    } else {
-                        ((tex_pos as i32) & hm) as usize
-                    };
-                    buf[o] = blend_over_alpha(buf[o], bank[(ty << tsh) + tx], a);
+                } else if col != 0 {
+                    buf[o] = blend_over_alpha(buf[o], col, a);
                 }
                 tex_pos += step;
                 o += rw;

@@ -672,7 +672,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
 
     // The Bone King boss: Royal Stomp shockwave + Crown Charge + Enrage (<60% HP)
     if dtype == DinoType::King {
-        let (raged, just_raged) = {
+        let (raged, just_raged, do_rage_ember, kx0, ky0) = {
             let t = &mut gs.world.as_mut().unwrap().things[idx];
             if t.stomp_cd > 0.0 {
                 t.stomp_cd = (t.stomp_cd - dt).max(0.0);
@@ -682,11 +682,24 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
             if just {
                 t.overheat = true;
             }
-            (raged, just)
+            let mut emit = false;
+            if raged {
+                t.ember_t -= dt;
+                if t.ember_t <= 0.0 {
+                    t.ember_t = 0.18;
+                    emit = true;
+                }
+            }
+            (raged, just, emit, t.x, t.y)
         };
+        if do_rage_ember {
+            spawn_phase_ember(gs, kx0, ky0, 1.35);
+        }
         if just_raged {
             gs.emit_dino_sfx(idx, SfxKind::KingRoar);
             gs.shake = gs.shake.max(10.0);
+            gs.impact_fx = 1.0;
+            spawn_boom_fx(gs, kx0, ky0, 1.25, 0.95);
             gs.say("The Bone King is enraged!", true);
         }
         // Royal Stomp shockwave
@@ -722,6 +735,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                 gs.shake = gs.shake.max(12.0);
                 gs.emit_dino_sfx(idx, SfxKind::KingStomp);
                 burst(gs, "spark", kx, ky, 0.2, 18, 0.16, 0.42, 3.8, 1.4, 3.2);
+                spawn_shockwave_ring(gs, kx, ky);
                 if hit {
                     crate::combat::hurt_player(gs, if raged { 18.0 } else { 15.0 });
                     if let Some(ref w) = gs.world {
@@ -851,7 +865,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
 
     // Robo-Spinosaurus boss
     if dtype == DinoType::Spino {
-        let (hot, just_overheated) = {
+        let (hot, just_overheated, do_hot_ember, sx0, sy0) = {
             let t = &mut gs.world.as_mut().unwrap().things[idx];
             let hot = t.hp < t.max_hp * 0.5;
             let just = hot && !t.overheat;
@@ -864,18 +878,32 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
             if t.gun_cd > 0.0 {
                 t.gun_cd -= dt;
             }
-            (hot, just)
+            let mut emit = false;
+            if hot && t.inhale <= 0.0 {
+                t.ember_t -= dt;
+                if t.ember_t <= 0.0 {
+                    t.ember_t = 0.14;
+                    emit = true;
+                }
+            }
+            (hot, just, emit, t.x, t.y)
         };
+        if do_hot_ember {
+            spawn_phase_ember(gs, sx0, sy0, 1.15);
+        }
         if just_overheated {
             gs.emit_dino_sfx(idx, SfxKind::SpinoRoar);
+            gs.shake = gs.shake.max(9.0);
+            gs.impact_fx = 1.0;
+            spawn_boom_fx(gs, sx0, sy0, 1.05, 0.90);
             gs.say("The Robo-Spinosaurus is overheating!", true);
         }
         if gs.world.as_ref().unwrap().things[idx].inhale > 0.0 {
+            telegraph(gs, idx, 0.2);
             let (do_ember, do_roar) = {
                 let t = &mut gs.world.as_mut().unwrap().things[idx];
                 t.inhale -= dt;
                 t.frame = 4;
-                t.tell = 0.0;
                 t.angle += da.signum() * da.abs().min(turn_rate * dt);
                 t.ember_t -= dt;
                 let mut do_ember = false;
@@ -1669,7 +1697,174 @@ fn burst(
     }
 }
 
-pub fn hit_sparks(gs: &mut GameState, idx: usize, big: bool) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HitSparkStyle {
+    Normal,
+    HeavyBite,
+    Punish,
+    Parry,
+    Armor,
+}
+
+pub fn spawn_boom_fx(gs: &mut GameState, x: f32, y: f32, h: f32, scale: f32) {
+    let Some(ref mut w) = gs.world else {
+        return;
+    };
+    let id = w.alloc_id();
+    w.things.push(Thing {
+        id,
+        kind: ThingKind::Fx,
+        alive: true,
+        x,
+        y,
+        spr: "boom",
+        frame: 0,
+        scale,
+        v_off: scale / 2.0 - h,
+        sink: 0.0,
+        bright: true,
+        mote: false,
+        solid: false,
+        col_r: 0.0,
+        item_type: None,
+        bob: 0.0,
+        dino_type: None,
+        hp: 0.0,
+        max_hp: 0.0,
+        state: DinoState::Sleep,
+        t: 0.0,
+        phase: 0.0,
+        flash: 0.0,
+        stun: 0.0,
+        hit_done: false,
+        angle: 0.0,
+        is_boss: false,
+        tell: 0.0,
+        int_cd: 0.0,
+        parry_t: 0.0,
+        stomp_t: 0.0,
+        stomp_cd: 0.0,
+        spawn_tile: None,
+        side: 0.0,
+        flank: 0.0,
+        orbit: 0.0,
+        crouch: 0.0,
+        leap: 0.0,
+        leap_x: 0.0,
+        leap_y: 0.0,
+        backoff: 0.0,
+        coil: 0.0,
+        lunging: 0.0,
+        lunge_x: 0.0,
+        lunge_y: 0.0,
+        recover: 0.0,
+        rearing: 0.0,
+        charging: 0.0,
+        charge_x: 0.0,
+        charge_y: 0.0,
+        pawing: 0.0,
+        trike_charging: 0.0,
+        swoop: 0.0,
+        swoop_cd: None,
+        swoop_x: 0.0,
+        swoop_y: 0.0,
+        spin: 0.0,
+        spun: 0.0,
+        spray_t: 0.0,
+        overheat: false,
+        fire_cd: 0.0,
+        gun_cd: 0.0,
+        inhale: 0.0,
+        ember_t: 0.0,
+        roar_t: 0.0,
+        breath: 0.0,
+        fire_t: 0.0,
+        aim: 0.0,
+        vx: 0.0,
+        vy: 0.0,
+        h,
+        vh: 0.0,
+        g: 0.0,
+        size: scale,
+        life: 0.0,
+        dur: 0.24,
+        from: None,
+        to: None,
+    });
+}
+
+fn spawn_phase_ember(gs: &mut GameState, bx: f32, by: f32, bh: f32) {
+    let Some(ref mut w) = gs.world else {
+        return;
+    };
+    if w.motes >= MOTES_MAX.saturating_sub(20) {
+        return;
+    }
+    let a = gs.rng.next_f32() * TAU;
+    let r = 0.25 + gs.rng.next_f32() * 0.40;
+    let mh = bh * (0.65 + gs.rng.next_f32() * 0.35);
+    let sc = 0.11 + gs.rng.next_f32() * 0.06;
+    let vh = 0.75 + gs.rng.next_f32() * 0.45;
+    spawn_mote(
+        w,
+        &mut gs.rng,
+        "ember",
+        bx + a.cos() * r,
+        by + a.sin() * r,
+        mh,
+        sc,
+        0.85,
+        a.cos() * 0.22,
+        a.sin() * 0.22,
+        vh,
+        -0.2,
+    );
+}
+
+fn spawn_shockwave_ring(gs: &mut GameState, x: f32, y: f32) {
+    let Some(ref mut w) = gs.world else {
+        return;
+    };
+    for k in 0..16 {
+        let a = k as f32 * (TAU / 16.0);
+        let spr = if k & 1 == 0 { "spark" } else { "spray" };
+        spawn_mote(
+            w,
+            &mut gs.rng,
+            spr,
+            x + a.cos() * 0.28,
+            y + a.sin() * 0.28,
+            0.08,
+            0.22,
+            0.58,
+            a.cos() * 4.0,
+            a.sin() * 4.0,
+            0.35,
+            1.4,
+        );
+    }
+}
+
+pub fn ko_burst(gs: &mut GameState, x: f32, y: f32, is_boss: bool) {
+    burst(
+        gs,
+        "spark",
+        x,
+        y,
+        0.48,
+        if is_boss { 16 } else { 8 },
+        if is_boss { 0.16 } else { 0.12 },
+        if is_boss { 0.55 } else { 0.36 },
+        if is_boss { 3.2 } else { 2.0 },
+        1.8,
+        3.0,
+    );
+    if is_boss {
+        spawn_boom_fx(gs, x, y, 0.72, 1.05);
+    }
+}
+
+pub fn hit_sparks(gs: &mut GameState, idx: usize, style: HitSparkStyle) {
     let (sx, sy, h) = {
         let Some(ref w) = gs.world else {
             return;
@@ -1681,23 +1876,182 @@ pub fn hit_sparks(gs: &mut GameState, idx: usize, big: bool) {
             let v = dx.hypot(dy);
             if v > 0.0 { v } else { 1.0 }
         };
-        let out = 0.35f32.min(d * 0.4);
-        let h = clamp(t.scale / 2.0 - t.v_off - t.sink, 0.15, 0.7);
+        let out = 0.38f32.min(d * 0.42);
+        let h = clamp(t.scale / 2.0 - t.v_off - t.sink, 0.15, 0.72);
         (t.x + dx / d * out, t.y + dy / d * out, h)
     };
-    burst(
-        gs,
-        "spark",
-        sx,
-        sy,
-        h,
-        if big { 14 } else { 8 },
-        if big { 0.13 } else { 0.1 },
-        0.32,
-        if big { 2.4 } else { 1.7 },
-        if big { 1.5 } else { 1.1 },
-        3.0,
-    );
+    let rx = -gs.player.dir_y;
+    let ry = gs.player.dir_x;
+    match style {
+        HitSparkStyle::Armor => {
+            if let Some(ref mut w) = gs.world {
+                for i in 0..10 {
+                    let side = if i & 1 == 0 { 1.0 } else { -1.0 };
+                    let v = 2.6 * (0.55 + gs.rng.next_f32() * 0.45);
+                    let jitter = (gs.rng.next_f32() - 0.5) * 0.8;
+                    let sc = 0.11 + gs.rng.next_f32() * 0.05;
+                    let vh = 1.2 * (0.4 + gs.rng.next_f32() * 0.8);
+                    spawn_mote(
+                        w,
+                        &mut gs.rng,
+                        "glint",
+                        sx,
+                        sy,
+                        h,
+                        sc,
+                        0.32,
+                        rx * side * v + gs.player.dir_x * jitter,
+                        ry * side * v + gs.player.dir_y * jitter,
+                        vh,
+                        3.2,
+                    );
+                }
+            }
+        }
+        HitSparkStyle::Punish | HitSparkStyle::Parry => {
+            burst(gs, "spark", sx, sy, h, 18, 0.14, 0.36, 2.7, 1.6, 3.0);
+            spawn_boom_fx(gs, sx, sy, h, 0.56);
+        }
+        HitSparkStyle::HeavyBite => {
+            burst(gs, "spark", sx, sy, h, 14, 0.14, 0.34, 2.5, 1.5, 3.0);
+        }
+        HitSparkStyle::Normal => {
+            if let Some(ref mut w) = gs.world {
+                for _ in 0..8 {
+                    let side_v = (0.35 + gs.rng.next_f32() * 0.75) * 1.9;
+                    let back_v = (gs.rng.next_f32() - 0.65) * 1.1;
+                    let sc = 0.09 + gs.rng.next_f32() * 0.05;
+                    let vh = 1.1 * (gs.rng.next_f32() * 1.4 - 0.2);
+                    spawn_mote(
+                        w,
+                        &mut gs.rng,
+                        "spark",
+                        sx,
+                        sy,
+                        h,
+                        sc,
+                        0.30,
+                        rx * side_v - gs.player.dir_x * back_v,
+                        ry * side_v - gs.player.dir_y * back_v,
+                        vh,
+                        3.0,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Surface-, ceiling-, and tile-driven ambient + landmark particles (never tied to floor index).
+fn tick_ambient_and_landmark_motes(gs: &mut GameState, dt: f32) {
+    let px = gs.player.x;
+    let py = gs.player.y;
+    let Some(ref mut w) = gs.world else {
+        return;
+    };
+
+    // Landmark beacons & torch embers
+    w.landmark_mote_t += dt;
+    if w.landmark_mote_t >= 0.38 {
+        w.landmark_mote_t = 0.0;
+        if w.motes < MOTES_MAX.saturating_sub(24) {
+            let mut landmarks: Vec<(f32, f32, f32, &'static str, f32, f32, f32, f32)> = Vec::new();
+            for t in &w.things {
+                if !t.alive {
+                    continue;
+                }
+                let d = (t.x - px).hypot(t.y - py);
+                if t.kind == ThingKind::Exit && d < 16.0 {
+                    landmarks.push((t.x, t.y, 0.22, "glint", 0.11, 1.2, 0.75, -0.15));
+                } else if t.kind == ThingKind::Decor && t.spr == "torch" && d < 10.0 && gs.rng.next_f32() < 0.45 {
+                    landmarks.push((t.x, t.y, 0.72, "ember", 0.075, 0.9, 0.55, -0.18));
+                } else if t.kind == ThingKind::Item
+                    && matches!(
+                        t.item_type,
+                        Some(ItemType::Key | ItemType::StarContainer | ItemType::HeartContainer)
+                    )
+                    && d < 10.0
+                    && gs.rng.next_f32() < 0.45
+                {
+                    landmarks.push((t.x, t.y, 0.32, "glint", 0.085, 0.95, 0.32, -0.05));
+                }
+            }
+            for (lx, ly, lh, spr, sc, dur, vh, g) in landmarks {
+                if w.motes >= MOTES_MAX.saturating_sub(24) {
+                    break;
+                }
+                let a = gs.rng.next_f32() * TAU;
+                let r = gs.rng.next_f32() * 0.22;
+                spawn_mote(
+                    w,
+                    &mut gs.rng,
+                    spr,
+                    lx + a.cos() * r,
+                    ly + a.sin() * r,
+                    lh,
+                    sc,
+                    dur,
+                    a.cos() * 0.12,
+                    a.sin() * 0.12,
+                    vh,
+                    g,
+                );
+            }
+        }
+    }
+
+    // Surface/tile-driven biome ambient motes
+    w.amb_mote_t += dt;
+    if w.amb_mote_t >= 0.24 {
+        w.amb_mote_t = 0.0;
+        if w.motes < MOTES_MAX.saturating_sub(40) {
+            let floor_key = w.floor_by_depth_keys[0].as_str();
+            let ceil_key = w.def.ceil.as_str();
+            let ceil_h = w.def.ceil_h.max(1.0);
+            for _ in 0..6 {
+                if w.motes >= MOTES_MAX.saturating_sub(40) {
+                    break;
+                }
+                let a = gs.rng.next_f32() * TAU;
+                let r = 2.5 + gs.rng.next_f32() * 7.0;
+                let sx = px + a.cos() * r;
+                let sy = py + a.sin() * r;
+                if sx < 1.0 || sy < 1.0 || sx >= w.width as f32 - 1.0 || sy >= w.height as f32 - 1.0 {
+                    continue;
+                }
+                let tx = sx as usize;
+                let ty = sy as usize;
+                let ti = ty * w.width + tx;
+                if w.tiles[ti] != 0 {
+                    continue;
+                }
+                let near_lava = (tx > 0 && w.tiles[ti - 1] == 4)
+                    || (tx + 1 < w.width && w.tiles[ti + 1] == 4)
+                    || (ty > 0 && w.tiles[ti - w.width] == 4)
+                    || (ty + 1 < w.height && w.tiles[ti + w.width] == 4);
+                let depth_here = w.depth[ti];
+                if near_lava || floor_key == "ash" || floor_key == "plate" {
+                    let mh = 0.15 + gs.rng.next_f32() * 0.65;
+                    let vx = (gs.rng.next_f32() - 0.5) * 0.25;
+                    let vy = (gs.rng.next_f32() - 0.5) * 0.25;
+                    spawn_mote(w, &mut gs.rng, "ember", sx, sy, mh, 0.085, 1.5, vx, vy, 0.42, -0.12);
+                    break;
+                } else if (depth_here != DRY || floor_key == "water") && ceil_key != "sky" {
+                    let mh = 0.30 + gs.rng.next_f32() * (ceil_h * 0.45).min(1.1);
+                    let vx = (gs.rng.next_f32() - 0.5) * 0.22;
+                    let vy = (gs.rng.next_f32() - 0.5) * 0.22;
+                    spawn_mote(w, &mut gs.rng, "glint", sx, sy, mh, 0.075, 1.9, vx, vy, 0.10, 0.0);
+                    break;
+                } else if floor_key == "grass" || ceil_key == "temple" {
+                    let mh = 0.55 + gs.rng.next_f32() * (ceil_h * 0.55).min(1.4);
+                    let vx = (gs.rng.next_f32() - 0.5) * 0.18;
+                    let vy = (gs.rng.next_f32() - 0.5) * 0.18;
+                    spawn_mote(w, &mut gs.rng, "glint", sx, sy, mh, 0.065, 2.0, vx, vy, -0.06, 0.0);
+                    break;
+                }
+            }
+        }
+    }
 }
 
 pub fn pickup_sparkle(gs: &mut GameState, idx: usize) {
@@ -1984,7 +2338,7 @@ pub fn update_effect(gs: &mut GameState, idx: usize, dt: f32) {
                     t.h += t.vh * dt;
                     (t.x, t.y, t.h)
                 };
-                if u >= 1.0 || nh < 0.0 || w.solid_at(nx, ny) {
+                if u >= 1.0 || nh < 0.0 || nh > w.def.ceil_h.max(1.0) + 0.5 || w.solid_at(nx, ny) {
                     w.things[idx].alive = false;
                     w.motes = w.motes.saturating_sub(1);
                     return;
@@ -2310,16 +2664,14 @@ impl GameState {
                 self.push_sfx(SfxKind::Swish(side));
             } else if !deep && self.player.moving > 0.15 {
                 let surface = if let Some(ref w) = self.world {
-                    if w.mixed_floor && w.depth_at(self.player.x, self.player.y) == crate::constants::SHALLOW {
-                        1
-                    } else {
-                        match w.floor_by_depth_keys[0].as_str() {
-                            "water" => 1,
-                            "ash" => 2,
-                            "tile" => 3,
-                            "plate" => 4,
-                            _ => 0,
-                        }
+                    match w.floor_key_at(self.player.x, self.player.y) {
+                        "water" | "deep" => 1,
+                        "ash" => 2,
+                        "tile" => 3,
+                        "plate" => 4,
+                        "wood" => 5,
+                        "mud" => 6,
+                        _ => 0,
                     }
                 } else {
                     0
@@ -2617,6 +2969,7 @@ impl GameState {
         }
         if self.mode == GameMode::Play {
             crate::combat::tick_triggers(self, dt);
+            tick_ambient_and_landmark_motes(self, dt);
         }
 
         if let Some(ref mut w) = self.world {

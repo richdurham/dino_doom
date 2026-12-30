@@ -2644,6 +2644,187 @@ fn bite_lunge_does_not_phase_through_spino() {
 }
 
 #[test]
+fn forest_wall_loads_and_f1_verdant_canopy_uses_grass_and_forest() {
+    let art = ArtBank::load_embedded().expect("art bank");
+    let forest = art.textures.get("forest").expect("forest texture");
+    assert_eq!((forest.w, forest.h), (256, 256));
+    assert_eq!(art.wall_tex_keys[13], Some("forest"));
+    assert_eq!(rex_rumble::constants::char_to_wall_tile('O'), 13);
+
+    let factory = load_factory_levels();
+    let f1 = &factory[0];
+    assert_eq!(f1.name, "Verdant Canopy");
+    assert_eq!(f1.floor, "grass");
+    assert_eq!(f1.ceil, "sky");
+    assert!(f1.grid[0].chars().all(|c| c == 'O'), "F1 north border should use Forest wall 'O'");
+    assert!(
+        f1.grid[f1.grid.len() - 1].chars().all(|c| c == 'O'),
+        "F1 south border should use Forest wall 'O'"
+    );
+    assert!(
+        !f1.grid.iter().any(|r| r.contains('%')),
+        "F1 Verdant Canopy should not use vine-covered stone brick walls '%'"
+    );
+
+    // Forest texture has true alpha=0 sky cutouts ONLY along the jagged treetop skyline,
+    // while the canopy body, trunks, bushes, and meadow base (rows 96..256) are 100% opaque.
+    let bank = &forest.shades[rex_rumble::constants::SHADES - 1];
+    let top_transparent = (0..56)
+        .flat_map(|y| (0..forest.w).map(move |x| (x, y)))
+        .filter(|&(x, y)| bank[y * forest.w + x] == 0)
+        .count();
+    let body_opaque = (96..forest.h)
+        .flat_map(|y| (0..forest.w).map(move |x| (x, y)))
+        .filter(|&(x, y)| bank[y * forest.w + x] != 0)
+        .count();
+    assert!(
+        top_transparent > 400 && top_transparent < 56 * forest.w / 2,
+        "expected treetop-only sky cutouts in rows 0..56, got {top_transparent}"
+    );
+    assert_eq!(
+        body_opaque,
+        (forest.h - 96) * forest.w,
+        "forest canopy body, trunks, bushes, and meadow base (rows 96..256) must stay 100% opaque"
+    );
+
+    // Single-layer 'O' wall lets sky cylinder show above the jagged pine tips; double-layer 'OO' reveals deeper staggered treetops!
+    let mut gs = make_game();
+    gs.load_level(0, false);
+    gs.mode = GameMode::Play;
+    gs.player.view = 0.0;
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 0..w.height {
+            for x in 0..w.width {
+                w.tiles[y * w.width + x] = 0;
+            }
+        }
+        w.things.clear();
+        w.solid_indices.clear();
+        for x in 0..w.width {
+            w.tiles[8 * w.width + x] = 13; // single-layer Forest wall at y=8
+        }
+        gs.player.x = 12.5;
+        gs.player.y = 17.0;
+        gs.player.ang = -PI * 0.5;
+        gs.player.update_basis();
+    }
+    let render_once = |gs: &GameState| -> Vec<u32> {
+        let w = gs.world.as_ref().unwrap();
+        let cam = camera(&gs.player, w, 0.0);
+        let mut buf = vec![0u32; RW * RH];
+        let mut zbuf = [0.0f32; RW];
+        render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+        buf
+    };
+    let single_buf = render_once(&gs);
+    let sky_band_blue = (18..85usize)
+        .flat_map(|y| (120..360usize).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let px = single_buf[y * RW + x];
+            let r = (px & 0xff) as i32;
+            let g = ((px >> 8) & 0xff) as i32;
+            let b = ((px >> 16) & 0xff) as i32;
+            b > r + 40 && b > g
+        })
+        .count();
+    assert!(sky_band_blue > 200, "expected blue sky cylinder above jagged pine tips, got {sky_band_blue}");
+
+    // Confirm the dense canopy & trunk band has zero sky leaks (no "cardboard" trunk gaps).
+    let mid_body_sky_leaks = (95..130usize)
+        .flat_map(|y| (120..360usize).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let px = single_buf[y * RW + x];
+            let r = (px & 0xff) as i32;
+            let g = ((px >> 8) & 0xff) as i32;
+            let b = ((px >> 16) & 0xff) as i32;
+            b > r + 40 && b > g
+        })
+        .count();
+    assert_eq!(mid_body_sky_leaks, 0, "dense forest canopy/trunks must not leak sky pixels");
+
+    // Add a second staggered 'O' forest layer right behind it at y=7 and verify deeper treetop notches fill in.
+    {
+        let w = gs.world.as_mut().unwrap();
+        for x in 0..w.width {
+            w.tiles[7 * w.width + x] = 13;
+        }
+    }
+    let double_buf = render_once(&gs);
+    let diff = single_buf.iter().zip(double_buf.iter()).filter(|(a, b)| a != b).count();
+    assert!(diff > 0, "double-layer 'OO' forest wall should peek deeper staggered treetops through notches, diff={diff}");
+}
+
+#[test]
+fn verdant_canopy_safe_opening_with_single_visible_raptor() {
+    for seed in [1u32, 7, 42, 99, 1337] {
+        let mut gs = make_game();
+        gs.rng = Rng::new(seed);
+        gs.load_level(0, false);
+        gs.mode = GameMode::Play;
+
+        assert!(
+            (gs.player.ang - PI * 0.5).abs() < 0.01,
+            "seed {seed}: Rex should spawn facing South down the glade (ang={})",
+            gs.player.ang
+        );
+
+        let visible: Vec<(DinoType, f32)> = {
+            let w = gs.world.as_ref().unwrap();
+            w.things
+                .iter()
+                .filter(|t| t.alive && t.kind == ThingKind::Dino)
+                .filter(|t| w.los_clear(t.x, t.y, gs.player.x, gs.player.y))
+                .map(|t| (t.dino_type.unwrap(), (t.x - gs.player.x).hypot(t.y - gs.player.y)))
+                .collect()
+        };
+        assert_eq!(
+            visible.len(),
+            1,
+            "seed {seed}: expected exactly 1 dino with LOS from spawn, got {visible:?}"
+        );
+        assert_eq!(visible[0].0, DinoType::Raptor, "seed {seed}: visible dino must be a Raptor");
+        assert!(
+            visible[0].1 > 15.0,
+            "seed {seed}: lone scout Raptor must start beyond sight range 15.0, got {:.2}",
+            visible[0].1
+        );
+
+        // Standing still at spawn for 10s must not wake any dino or hurt Rex.
+        for _ in 0..600 {
+            gs.update(1.0 / 60.0);
+        }
+        {
+            let w = gs.world.as_ref().unwrap();
+            let awake = w
+                .things
+                .iter()
+                .filter(|t| t.alive && t.kind == ThingKind::Dino && t.state != DinoState::Sleep)
+                .count();
+            assert_eq!(awake, 0, "seed {seed}: no dinos should wake while Rex stands at spawn");
+            assert_eq!(gs.player.hp, gs.player.max_hp, "seed {seed}: Rex should take no damage at spawn");
+        }
+
+        // Moving to the first Egg (9.5, 2.5) and waiting 3s must stay calm.
+        gs.player.x = 9.5;
+        gs.player.y = 2.5;
+        for _ in 0..180 {
+            gs.update(1.0 / 60.0);
+        }
+        {
+            let w = gs.world.as_ref().unwrap();
+            let awake = w
+                .things
+                .iter()
+                .filter(|t| t.alive && t.kind == ThingKind::Dino && t.state != DinoState::Sleep)
+                .count();
+            assert_eq!(awake, 0, "seed {seed}: no dinos should wake at the first Egg");
+            assert_eq!(gs.player.hp, gs.player.max_hp, "seed {seed}: Rex should take no damage at the first Egg");
+        }
+    }
+}
+
+#[test]
 fn new_shore_and_container_assets_load_and_f4_uses_shore() {
     let art = ArtBank::load_embedded().expect("art bank");
     let shore = art.textures.get("shore").expect("shore texture");
@@ -3460,5 +3641,785 @@ fn export_settings_camera_toggles_png() {
             "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch/{name}"
         );
         write_png(&path, &buf, RW, RH);
+    }
+}
+
+#[test]
+fn visual_juice_biome_moods_shadows_and_surface_motes() {
+    use rex_rumble::levels::resolved_mood;
+
+    // 1. Mood resolves strictly from explicit preset or floor/ceil (never floor index).
+    let mut lvl = load_factory_levels()[0].clone();
+    lvl.mood = "auto".to_string();
+    lvl.floor = "ash".to_string();
+    assert_eq!(resolved_mood(&lvl), "magma");
+    lvl.floor = "plate".to_string();
+    assert_eq!(resolved_mood(&lvl), "forge");
+    lvl.floor = "water".to_string();
+    lvl.ceil = "canopy".to_string();
+    assert_eq!(resolved_mood(&lvl), "bayou");
+    lvl.mood = "temple".to_string();
+    assert_eq!(resolved_mood(&lvl), "temple");
+
+    // 2. Self-lit landmarks (Exit, Key, StarContainer, HeartContainer, torch).
+    let mut gs = make_game();
+    gs.load_level(1, false);
+    {
+        let w = gs.world.as_mut().unwrap();
+        if let Some(ei) = w.exit_idx {
+            assert!(w.things[ei].bright, "Exit must be self-lit");
+        }
+        w.spawn_item(ItemType::Key, 5.5, 5.5, &mut gs.rng);
+        w.spawn_item(ItemType::StarContainer, 6.5, 5.5, &mut gs.rng);
+        w.spawn_item(ItemType::HeartContainer, 7.5, 5.5, &mut gs.rng);
+        for t in w.things.iter().rev().take(3) {
+            assert!(t.bright, "landmark item {:?} must be self-lit", t.item_type);
+        }
+    }
+
+    // 3. Bite micro-hitstop, Parry/Punish boom FX, Armor glint sparks, Robo-Spino inhale tell.
+    gs.load_level(0, false);
+    gs.mode = GameMode::Play;
+    {
+        let w = gs.world.as_mut().unwrap();
+        w.things.clear();
+        w.solid_indices.clear();
+        gs.player.x = 5.5;
+        gs.player.y = 5.5;
+        gs.player.ang = 0.0;
+        gs.player.update_basis();
+        w.spawn_dino(DinoType::Raptor, 6.5, 5.5, false, &mut gs.rng);
+        w.things[0].hp = 500.0;
+        w.things[0].max_hp = 500.0;
+        w.things[0].state = DinoState::Chase;
+    }
+    gs.hitstop = 0.0;
+    rex_rumble::combat::hurt_dino(&mut gs, 0, 20.0, AttackKind::Bite, false);
+    assert!(gs.hitstop >= 0.020, "regular Bite adds light micro-hitstop: {}", gs.hitstop);
+
+    // Parry spawns boom starburst FX
+    gs.world.as_mut().unwrap().things[0].state = DinoState::Wind;
+    gs.world.as_mut().unwrap().things[0].tell = 0.2;
+    gs.world.as_mut().unwrap().things[0].int_cd = 0.0;
+    rex_rumble::combat::hurt_dino(&mut gs, 0, 10.0, AttackKind::Claw, false);
+    assert!(
+        gs.world.as_ref().unwrap().things.iter().any(|t| t.kind == ThingKind::Fx && t.spr == "boom"),
+        "parry must spawn boom starburst FX"
+    );
+
+    // Armored frontal hit on Trike spawns glint sparks
+    {
+        let w = gs.world.as_mut().unwrap();
+        w.things.clear();
+        w.spawn_dino(DinoType::Trike, 6.5, 5.5, false, &mut gs.rng);
+        w.things[0].angle = PI; // facing player at (5.5, 5.5)
+        w.things[0].state = DinoState::Chase;
+    }
+    rex_rumble::combat::hurt_dino(&mut gs, 0, 15.0, AttackKind::Claw, false);
+    assert!(
+        gs.world.as_ref().unwrap().things.iter().any(|t| t.kind == ThingKind::Fx && t.spr == "glint"),
+        "armored deflect must spawn metallic glint sparks"
+    );
+
+    // 4. Contact shadows darken pixels below a grounded dino, not a swimming Mosasaurus.
+    let art = ArtBank::load_embedded().expect("art bank");
+    gs.load_level(3, false); // Glassmere Lake (open grass + water)
+    gs.mode = GameMode::Play;
+    gs.set.behind = false;
+    gs.player.view = 0.0;
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..w.height - 1 {
+            for x in 1..w.width - 1 {
+                w.tiles[y * w.width + x] = 0;
+                w.depth[y * w.width + x] = rex_rumble::constants::DRY;
+            }
+        }
+        w.things.clear();
+        w.solid_indices.clear();
+        gs.player.x = 10.5;
+        gs.player.y = 10.5;
+        gs.player.ang = 0.0;
+        gs.player.update_basis();
+    }
+    let render_once = |gs: &GameState| -> Vec<u32> {
+        let w = gs.world.as_ref().unwrap();
+        let cam = camera(&gs.player, w, 0.0);
+        let mut buf = vec![0u32; RW * RH];
+        let mut zbuf = [0.0f32; RW];
+        render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+        buf
+    };
+    let empty_buf = render_once(&gs);
+    gs.world.as_mut().unwrap().spawn_dino(DinoType::Raptor, 13.5, 10.5, false, &mut gs.rng);
+    let raptor_buf = render_once(&gs);
+    let ground_y = (RH / 2) + ((0.5 * RH as f32) / 3.0).round() as usize;
+    let sample_idx = ground_y.min(RH - 1) * RW + (RW / 2);
+    let luma = |px: u32| -> u32 { (px & 0xff) + ((px >> 8) & 0xff) + ((px >> 16) & 0xff) };
+    assert!(
+        luma(raptor_buf[sample_idx]) < luma(empty_buf[sample_idx]),
+        "contact shadow should darken floor directly under raptor: empty={} raptor={}",
+        luma(empty_buf[sample_idx]),
+        luma(raptor_buf[sample_idx])
+    );
+
+    // 5. Surface-driven ambient motes: changing Floor 1's floor to "ash" spawns "ember" motes.
+    let mut ash_levels = load_factory_levels();
+    ash_levels[0].floor = "ash".to_string();
+    let mut gs_ash = GameState::new(ash_levels, Default::default(), 7);
+    gs_ash.persist_saves = false;
+    gs_ash.load_level(0, false);
+    gs_ash.mode = GameMode::Play;
+    for _ in 0..45 {
+        gs_ash.update(0.05);
+    }
+    assert!(
+        gs_ash
+            .world
+            .as_ref()
+            .unwrap()
+            .things
+            .iter()
+            .any(|t| t.kind == ThingKind::Fx && t.mote && t.spr == "ember"),
+        "ash floor must spawn ambient ember motes regardless of floor index"
+    );
+}
+
+#[test]
+#[ignore]
+fn export_visual_polish_previews() {
+    let write_png = |path: &str, px: &[u32], w: usize, h: usize| {
+        let file = std::fs::File::create(path).expect("create png");
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut wr = enc.write_header().expect("header");
+        let mut rgba = Vec::with_capacity(w * h * 4);
+        for &p in px {
+            rgba.push((p & 0xff) as u8);
+            rgba.push(((p >> 8) & 0xff) as u8);
+            rgba.push(((p >> 16) & 0xff) as u8);
+            rgba.push(255);
+        }
+        wr.write_image_data(&rgba).expect("write");
+    };
+    let out_dir = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch";
+    let art = ArtBank::load_embedded().expect("art bank");
+    let mut gs = make_game();
+    gs.set.behind = false;
+
+    for (idx, name) in [
+        (0, "vis_f1_canopy.png"),
+        (2, "vis_f3_bayou.png"),
+        (3, "vis_f4_lake.png"),
+        (4, "vis_f5_magma.png"),
+        (5, "vis_f6_temple.png"),
+        (6, "vis_f7_forge.png"),
+    ] {
+        gs.load_level(idx, false);
+        gs.mode = GameMode::Play;
+        gs.player.view = 0.0;
+        for _ in 0..25 {
+            gs.update(0.05);
+        }
+        let w = gs.world.as_ref().unwrap();
+        let cam = camera(&gs.player, w, 0.0);
+        let mut buf = vec![0u32; RW * RH];
+        let mut zbuf = [0.0f32; RW];
+        render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+        write_png(&format!("{out_dir}/{name}"), &buf, RW, RH);
+    }
+
+    // Combat juice frame: parried raptor + orbiting stars + boom starburst + sparks + contact shadow
+    gs.load_level(0, false);
+    gs.mode = GameMode::Play;
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..w.height - 1 {
+            for x in 1..w.width - 1 {
+                w.tiles[y * w.width + x] = 0;
+            }
+        }
+        w.things.clear();
+        w.solid_indices.clear();
+        w.time = 0.5;
+        gs.player.x = 8.5;
+        gs.player.y = 8.5;
+        gs.player.ang = 0.0;
+        gs.player.update_basis();
+        gs.player.view = 0.0;
+        w.spawn_dino(DinoType::Raptor, 10.6, 8.5, false, &mut gs.rng);
+        w.things[0].state = DinoState::Stun;
+        w.things[0].parry_t = 0.8;
+        w.things[0].stun = 1.0;
+        w.things[0].frame = 3;
+        w.things[0].angle = PI;
+    }
+    rex_rumble::ai::hit_sparks(&mut gs, 0, rex_rumble::ai::HitSparkStyle::Parry);
+    let w = gs.world.as_ref().unwrap();
+    let cam = camera(&gs.player, w, 0.0);
+    let mut buf = vec![0u32; RW * RH];
+    let mut zbuf = [0.0f32; RW];
+    render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+    write_png(&format!("{out_dir}/vis_combat_juice.png"), &buf, RW, RH);
+
+    // 8-dino scale & grounding lineup
+    gs.load_level(5, false); // Temple floor for warm lighting
+    gs.mode = GameMode::Play;
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 1..w.height - 1 {
+            for x in 1..w.width - 1 {
+                w.tiles[y * w.width + x] = 0;
+            }
+        }
+        w.things.clear();
+        w.solid_indices.clear();
+        w.time = 0.1;
+        gs.player.x = 15.5;
+        gs.player.y = 20.0;
+        gs.player.ang = -PI * 0.5;
+        gs.player.update_basis();
+        gs.player.view = 0.0;
+        let types = [
+            DinoType::Raptor,
+            DinoType::Trike,
+            DinoType::Ptero,
+            DinoType::Carnotaurus,
+            DinoType::Borealosuchus,
+            DinoType::King,
+            DinoType::Spino,
+        ];
+        for (i, dt) in types.iter().enumerate() {
+            let x = 9.2 + i as f32 * 2.1;
+            let boss = matches!(dt, DinoType::King | DinoType::Spino);
+            w.spawn_dino(*dt, x, 11.5, boss, &mut gs.rng);
+            let idx = w.things.len() - 1;
+            w.things[idx].angle = PI * 0.5;
+            w.things[idx].state = DinoState::Chase;
+            if *dt == DinoType::King || *dt == DinoType::Spino {
+                w.things[idx].overheat = true;
+            }
+        }
+    }
+    let w = gs.world.as_ref().unwrap();
+    let cam = camera(&gs.player, w, 0.0);
+    let mut buf = vec![0u32; RW * RH];
+    let mut zbuf = [0.0f32; RW];
+    render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+    write_png(&format!("{out_dir}/vis_dino_lineup.png"), &buf, RW, RH);
+
+    // Forest alpha-cutout depth comparison: single-layer 'O' wall on left half vs double-layer 'OO' on right half!
+    gs.load_level(0, false);
+    gs.mode = GameMode::Play;
+    {
+        let w = gs.world.as_mut().unwrap();
+        for y in 0..w.height {
+            for x in 0..w.width {
+                w.tiles[y * w.width + x] = 0;
+            }
+        }
+        w.things.clear();
+        w.solid_indices.clear();
+        for x in 0..w.width {
+            w.tiles[9 * w.width + x] = 13; // front forest layer across full width
+            if x >= 12 {
+                w.tiles[8 * w.width + x] = 13; // second staggered forest layer behind right half
+            }
+        }
+        gs.player.x = 12.0;
+        gs.player.y = 17.5;
+        gs.player.ang = -PI * 0.5;
+        gs.player.update_basis();
+        gs.player.view = 0.0;
+    }
+    let w = gs.world.as_ref().unwrap();
+    let cam = camera(&gs.player, w, 0.0);
+    let mut buf = vec![0u32; RW * RH];
+    let mut zbuf = [0.0f32; RW];
+    render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+    write_png(&format!("{out_dir}/vis_forest_depth.png"), &buf, RW, RH);
+}
+
+#[test]
+fn victory_summary_floor_select_rank_chase_and_shared_level() {
+    use rex_rumble::levels::encode_share_code;
+    use rex_rumble::storage::{FloorBest, SavedRun};
+
+    let factory = load_factory_levels();
+    let mut gs = make_game();
+    gs.set.sanitize(factory.len(), 3);
+
+    // Loadout scales by prior H/U containers in factory campaign
+    let (hp0, r0) = GameState::floor_select_loadout(&factory, 0);
+    assert_eq!((hp0, r0), (60.0, 1));
+    let (hp6, r6) = GameState::floor_select_loadout(&factory, 6);
+    assert!(hp6 >= hp0 && r6 >= r0);
+
+    // Campaign mode records run_floors & independently tracks best score / best rank
+    gs.start_game(false);
+    gs.set.floor_best[0] = FloorBest { score: 9999, rank: "B".to_string() };
+    {
+        let w = gs.world.as_mut().unwrap();
+        w.eggs = w.eggs_total;
+        w.eggs_pts = w.eggs_total as u32 * 50;
+        w.dinos_pts = 999;
+        w.dmg_dealt = 600.0;
+        w.dmg_taken = 0.0;
+        w.interrupts = 8;
+        w.punish_bites = 8;
+        w.roar_stuns = 6;
+        w.time = 10.0;
+    }
+    gs.level_clear();
+    // Score stays 9999 (higher), but rank upgrades from B -> S independently!
+    assert_eq!(gs.set.floor_best[0].score, 9999);
+    assert_eq!(gs.set.floor_best[0].rank, "S");
+    assert_eq!(gs.s_rank_count(), 1);
+    assert_eq!(gs.set.unlocked_floor, 1);
+    assert!(gs.run_floors[0].is_some());
+
+    // Single-floor replay mode must NOT clobber an active SavedRun
+    let saved = SavedRun {
+        floor: 2,
+        score: 4321,
+        roars: 2,
+        max_roars: 2,
+        max_hp: 80.0,
+        easy: false,
+        run_floors: vec![None; factory.len()],
+    };
+    gs.set.run = Some(saved.clone());
+    gs.start_floor_select(1);
+    assert!(gs.single_floor_mode);
+    gs.level_clear();
+    assert_eq!(gs.set.run.as_ref().unwrap().floor, 2);
+    assert_eq!(gs.set.run.as_ref().unwrap().score, 4321);
+
+    // Campaign overall rank calculation
+    gs.set.easy = false;
+    gs.run_floors = vec![Some(FloorBest { score: 2000, rank: "S".to_string() }); factory.len()];
+    assert_eq!(gs.campaign_overall_rank(), "S");
+    gs.run_floors[0] = Some(FloorBest { score: 1000, rank: "C".to_string() });
+    gs.run_floors[1] = Some(FloorBest { score: 1000, rank: "C".to_string() });
+    assert_ne!(gs.campaign_overall_rank(), "S");
+
+    // Shared level loads & plays cleanly without touching campaign levels or SavedRun
+    let mut custom = factory[0].clone();
+    custom.name = "Friend Arena".to_string();
+    let code = encode_share_code(&custom);
+    assert!(gs.load_shared_level(&code));
+    gs.start_shared_level();
+    assert!(gs.playing_shared);
+    assert_eq!(gs.world.as_ref().unwrap().def.name, "Friend Arena");
+    assert_eq!(gs.levels[0].name, factory[0].name);
+    assert_eq!(gs.set.run.as_ref().unwrap().score, 4321);
+}
+
+#[test]
+fn vertical_three_slice_walls_and_doors_render_without_midwall_repeats() {
+    let art = ArtBank::load_embedded().expect("art bank");
+    // wood_floor is distinct from 'W' wood wall
+    assert_ne!(
+        art.tex("wood_floor").shades[rex_rumble::constants::SHADES - 1],
+        art.tex("wood").shades[rex_rumble::constants::SHADES - 1],
+        "wood_floor should be distinct from wood wall"
+    );
+
+    let render_facing_wall = |floor_idx: usize, tile: u8, px: f32, py: f32, ang: f32, ceil_h_override: Option<f32>| -> Vec<u32> {
+        let mut gs = make_game();
+        gs.load_level(floor_idx, false);
+        gs.mode = GameMode::Play;
+        gs.player.view = 0.0;
+        {
+            let w = gs.world.as_mut().unwrap();
+            if let Some(ch) = ceil_h_override {
+                w.def.ceil_h = ch;
+            }
+            for y in 0..w.height {
+                for x in 0..w.width {
+                    w.tiles[y * w.width + x] = 0;
+                }
+            }
+            w.things.clear();
+            w.solid_indices.clear();
+            w.doors.clear();
+            for x in 0..w.width {
+                w.tiles[6 * w.width + x] = tile;
+            }
+            gs.player.x = px;
+            gs.player.y = py;
+            gs.player.ang = ang;
+            gs.player.update_basis();
+        }
+        let w = gs.world.as_ref().unwrap();
+        let cam = camera(&gs.player, w, 0.0);
+        let mut buf = vec![0u32; RW * RH];
+        let mut zbuf = [0.0f32; RW];
+        render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+        buf
+    };
+
+    // 1. Mud wall on Floor 3 (ceilH = 3.0): green grass pixels ONLY at the very top cap, ZERO mid-wall!
+    let mud_buf = render_facing_wall(2, 10, 12.5, 11.5, -PI * 0.5, Some(3.0));
+    let mud_mid_green = (75..155usize)
+        .flat_map(|y| (120..360usize).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let px = mud_buf[y * RW + x];
+            let r = (px & 0xff) as i32;
+            let g = ((px >> 8) & 0xff) as i32;
+            let b = ((px >> 16) & 0xff) as i32;
+            g > r + 15 && g > b + 15
+        })
+        .count();
+    assert_eq!(mud_mid_green, 0, "mud wall mid/bottom body must not repeat green grass overhang");
+
+    // 2. Iron wall on Floor 7 (ceilH = 3.5): yellow hazard stripe ONLY at bottom baseboard, ZERO in upper 70%!
+    let iron_buf = render_facing_wall(6, 11, 12.5, 12.5, -PI * 0.5, Some(3.5));
+    let iron_upper_yellow = (20..140usize)
+        .flat_map(|y| (120..360usize).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let px = iron_buf[y * RW + x];
+            let r = (px & 0xff) as i32;
+            let g = ((px >> 8) & 0xff) as i32;
+            let b = ((px >> 16) & 0xff) as i32;
+            r > 110 && g > 70 && b < 55 && r > b + 65
+        })
+        .count();
+    assert_eq!(iron_upper_yellow, 0, "iron wall upper 70% must not repeat yellow hazard stripe");
+    let iron_bot_yellow = (140..175usize)
+        .flat_map(|y| (120..360usize).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let px = iron_buf[y * RW + x];
+            let r = (px & 0xff) as i32;
+            let g = ((px >> 8) & 0xff) as i32;
+            let b = ((px >> 16) & 0xff) as i32;
+            r > 100 && g > 65 && b < 55 && r > b + 55
+        })
+        .count();
+    assert!(iron_bot_yellow > 80, "iron wall should show hazard stripe baseboard near floor, got {iron_bot_yellow}");
+
+    // 3. Doors (door, keydoor, vinedoor, bonegate) render cleanly at both short (1.0) and tall (3.4) ceilH
+    for (fl, tile, ch) in [(2, 7, 1.0), (2, 7, 3.0), (5, 7, 3.4), (6, 6, 3.5), (1, 6, 2.3)] {
+        let b = render_facing_wall(fl, tile, 12.5, 11.5, -PI * 0.5, Some(ch));
+        assert!(b.iter().any(|&p| p != 0));
+    }
+}
+
+#[test]
+#[ignore]
+fn render_3slice_verification_previews() {
+    let out_dir = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch";
+    let art = ArtBank::load_embedded().expect("art bank");
+    let write_png = |path: &str, buf: &[u32], w: usize, h: usize| {
+        let file = std::fs::File::create(path).expect("create png");
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().expect("png header");
+        let bytes: Vec<u8> = buf.iter().flat_map(|p| p.to_le_bytes()).collect();
+        writer.write_image_data(&bytes).expect("png write");
+    };
+
+    let render = |gs: &GameState, name: &str| {
+        let w = gs.world.as_ref().unwrap();
+        let cam = camera(&gs.player, w, 0.0);
+        let mut buf = vec![0u32; RW * RH];
+        let mut zbuf = [0.0f32; RW];
+        render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+        write_png(&format!("{out_dir}/{name}.png"), &buf, RW, RH);
+    };
+
+    // 1. Floor 1: tightened Forest skirt + wood_floor inside a 'W' cabin + mud patch next to 'O'
+    {
+        let mut gs = make_game();
+        gs.load_level(0, false);
+        gs.mode = GameMode::Play;
+        gs.player.view = 0.0;
+        {
+            let w = gs.world.as_mut().unwrap();
+            for y in 1..23 {
+                for x in 1..23 {
+                    w.tiles[y * w.width + x] = 0;
+                    w.floor_tex[y * w.width + x] = 0;
+                }
+            }
+            w.things.clear();
+            w.solid_indices.clear();
+            // Wood cabin with open doorway + wood_floor interior
+            for x in 7..=12 {
+                w.tiles[10 * w.width + x] = 8;
+                w.tiles[14 * w.width + x] = 8;
+            }
+            for y in 10..=14 {
+                w.tiles[y * w.width + 7] = 8;
+                w.tiles[y * w.width + 12] = 8;
+            }
+            w.tiles[14 * w.width + 9] = 0;
+            w.tiles[14 * w.width + 10] = 0;
+            for y in 11..=14 {
+                for x in 8..=11 {
+                    w.floor_tex[y * w.width + x] = 4; // wood_floor
+                }
+            }
+            for y in 14..=17 {
+                for x in 13..=20 {
+                    w.floor_tex[y * w.width + x] = 5; // mud_floor right up to 'O' border
+                }
+            }
+            w.mixed_floor = true;
+            gs.player.x = 11.2;
+            gs.player.y = 18.2;
+            gs.player.ang = -PI * 0.42;
+            gs.player.update_basis();
+        }
+        render(&gs, "slice_f1_wood_forest");
+    }
+
+    // 2. Floor 3: Mud wall (ceilH=3.0) + Bone Gate (key door)
+    {
+        let mut gs = make_game();
+        gs.load_level(2, false);
+        gs.mode = GameMode::Play;
+        gs.player.view = 0.0;
+        {
+            let w = gs.world.as_mut().unwrap();
+            for y in 1..20 {
+                for x in 1..20 {
+                    w.tiles[y * w.width + x] = 0;
+                }
+            }
+            w.things.clear();
+            w.solid_indices.clear();
+            w.doors.clear();
+            for x in 1..20 {
+                w.tiles[6 * w.width + x] = 10; // Mud
+            }
+            w.tiles[6 * w.width + 10] = 7; // Bone Gate
+            w.tiles[6 * w.width + 13] = 6; // Vine Door
+            gs.player.x = 11.2;
+            gs.player.y = 11.2;
+            gs.player.ang = -PI * 0.5;
+            gs.player.update_basis();
+        }
+        render(&gs, "slice_f3_mud_gates");
+    }
+
+    // 3. Floor 4: tightened Shore skirt on Glassmere Lake
+    {
+        let mut gs = make_game();
+        gs.load_level(3, false);
+        gs.mode = GameMode::Play;
+        gs.player.view = 0.0;
+        gs.player.x = 6.5;
+        gs.player.y = 14.5;
+        gs.player.ang = -PI * 0.35;
+        gs.player.update_basis();
+        render(&gs, "slice_f4_shore");
+    }
+
+    // 4. Floor 6: Gold wall floor-anchored + Key Door (ceilH=3.4)
+    {
+        let mut gs = make_game();
+        gs.load_level(5, false);
+        gs.mode = GameMode::Play;
+        gs.player.view = 0.0;
+        gs.player.x = 15.5;
+        gs.player.y = 17.5;
+        gs.player.ang = -PI * 0.5;
+        gs.player.update_basis();
+        render(&gs, "slice_f6_temple_keydoor");
+    }
+
+    // 5. Floor 7: Iron wall with single hazard baseboard + Door (ceilH=3.5)
+    {
+        let mut gs = make_game();
+        gs.load_level(6, false);
+        gs.mode = GameMode::Play;
+        gs.player.view = 0.0;
+        {
+            let w = gs.world.as_mut().unwrap();
+            for y in 1..20 {
+                for x in 1..20 {
+                    w.tiles[y * w.width + x] = 0;
+                }
+            }
+            w.things.clear();
+            w.solid_indices.clear();
+            w.doors.clear();
+            for x in 1..20 {
+                w.tiles[6 * w.width + x] = 11; // Iron
+            }
+            w.tiles[6 * w.width + 10] = 6; // Door
+            gs.player.x = 10.5;
+            gs.player.y = 11.5;
+            gs.player.ang = -PI * 0.5;
+            gs.player.update_basis();
+        }
+        render(&gs, "slice_f7_iron_door");
+    }
+}
+
+#[test]
+fn level_goal_objective_text_tracks_all_floor_states() {
+    let mut gs = make_game();
+
+    // Floor 1: open exit
+    gs.load_level(0, false);
+    assert_eq!(
+        gs.world.as_ref().unwrap().objective_text(0),
+        ("Goal: Reach the exit!".to_string(), true)
+    );
+
+    // Floor 3: ExitGoal::Boss + closed key door
+    gs.load_level(2, false);
+    assert_eq!(
+        gs.world.as_ref().unwrap().objective_text(0),
+        ("Goal: Defeat boss to unlock exit".to_string(), false)
+    );
+    {
+        let w = gs.world.as_mut().unwrap();
+        w.goal_met = true;
+        assert_eq!(
+            w.objective_text(0),
+            ("Goal: Find the key to unlock the gate".to_string(), false)
+        );
+        assert_eq!(
+            w.objective_text(1),
+            ("Goal: Unlock the gate & reach the exit!".to_string(), true)
+        );
+        for d in w.doors.values_mut() {
+            d.open = 1.0;
+        }
+        assert_eq!(w.objective_text(0), ("Goal: Reach the exit!".to_string(), true));
+    }
+
+    // Floor 4: ExitGoal::Boss + bossKey
+    gs.load_level(3, false);
+    assert_eq!(
+        gs.world.as_ref().unwrap().objective_text(0),
+        ("Goal: Defeat boss to unlock exit & gate".to_string(), false)
+    );
+
+    // Floor 5: open exit goal behind a normal key door
+    gs.load_level(4, false);
+    assert_eq!(
+        gs.world.as_ref().unwrap().objective_text(0),
+        ("Goal: Find the key to unlock the gate".to_string(), false)
+    );
+    assert_eq!(
+        gs.world.as_ref().unwrap().objective_text(1),
+        ("Goal: Unlock the gate & reach the exit!".to_string(), true)
+    );
+
+    // Floor 7: bossKey: true + goal: "none"
+    gs.load_level(6, false);
+    assert_eq!(
+        gs.world.as_ref().unwrap().objective_text(0),
+        ("Goal: Defeat boss for the gate key".to_string(), false)
+    );
+    assert_eq!(
+        gs.world.as_ref().unwrap().objective_text(1),
+        ("Goal: Unlock the gate & reach the exit!".to_string(), true)
+    );
+
+    // Custom Dinos & Eggs live counters
+    {
+        let w = gs.world.as_mut().unwrap();
+        w.goal_met = false;
+        w.goal = ExitGoal::Dinos;
+        w.scared = 2;
+        w.dinos_total = 5;
+        assert_eq!(
+            w.objective_text(0),
+            ("Goal: Scare all dinos (2/5) to unlock exit".to_string(), false)
+        );
+        w.goal = ExitGoal::Eggs;
+        w.eggs = 3;
+        w.eggs_total = 7;
+        assert_eq!(
+            w.objective_text(0),
+            ("Goal: Collect all eggs (3/7) to unlock exit".to_string(), false)
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn render_goal_hud_and_pause_previews() {
+    use rex_rumble::assets::load_fredoka_font;
+    use rex_rumble::ui::hud::draw_hud;
+    use rex_rumble::ui::menus::{draw_menu, MenuState};
+    use rex_rumble::ui::{Canvas, FontCache, UH, UW};
+
+    let out_dir = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch";
+    let art = ArtBank::load_embedded().expect("art bank");
+    let mut fc = FontCache::new(load_fredoka_font().expect("font"));
+    let write_png = |path: &str, c: &Canvas| {
+        let file = std::fs::File::create(path).expect("create png");
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), c.w as u32, c.h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().expect("png header");
+        let bytes: Vec<u8> = c.buf.iter().flat_map(|p| p.to_le_bytes()).collect();
+        writer.write_image_data(&bytes).expect("png write");
+    };
+
+    // 1. Floor 3 normal HUD with persistent Goal pill + subtitle toast
+    {
+        let mut gs = make_game();
+        gs.load_level(2, false);
+        gs.mode = GameMode::Play;
+        let mut buf = vec![0u32; RW * RH];
+        let mut zbuf = [0.0f32; RW];
+        let w = gs.world.as_ref().unwrap();
+        let cam = camera(&gs.player, w, 0.0);
+        render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+        let mut c = Canvas::new(UW, UH);
+        c.blit_world_2x((&buf[..]).try_into().unwrap());
+        draw_hud(&mut c, &mut fc, &art, &gs);
+        write_png(&format!("{out_dir}/goal_hud_normal.png"), &c);
+    }
+
+    // 2. Floor 6 active boss HUD with Boss Bar + Goal pill + toast
+    {
+        let mut gs = make_game();
+        gs.load_level(5, false);
+        gs.mode = GameMode::Play;
+        {
+            let w = gs.world.as_mut().unwrap();
+            for t in &mut w.things {
+                if t.is_boss {
+                    t.state = DinoState::Chase;
+                }
+            }
+        }
+        gs.say("The Bone King awakens!", true);
+        let mut buf = vec![0u32; RW * RH];
+        let mut zbuf = [0.0f32; RW];
+        let w = gs.world.as_ref().unwrap();
+        let cam = camera(&gs.player, w, 0.0);
+        render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+        let mut c = Canvas::new(UW, UH);
+        c.blit_world_2x((&buf[..]).try_into().unwrap());
+        draw_hud(&mut c, &mut fc, &art, &gs);
+        write_png(&format!("{out_dir}/goal_hud_boss.png"), &c);
+    }
+
+    // 3. Floor 4 Pause screen showing Floor + Progress + prominent Goal
+    {
+        let mut gs = make_game();
+        gs.load_level(3, false);
+        gs.mode = GameMode::Paused;
+        let mut buf = vec![0u32; RW * RH];
+        let mut zbuf = [0.0f32; RW];
+        let w = gs.world.as_ref().unwrap();
+        let cam = camera(&gs.player, w, 0.0);
+        render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+        let mut c = Canvas::new(UW, UH);
+        c.blit_world_2x((&buf[..]).try_into().unwrap());
+        let mut ms = MenuState::default();
+        draw_menu(&mut c, &mut fc, &gs, &mut ms);
+        write_png(&format!("{out_dir}/goal_pause_screen.png"), &c);
     }
 }

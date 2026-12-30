@@ -52,12 +52,24 @@ fn embedded_assets_decode_cleanly() {
     assert_eq!(fp_bot.len(), 1);
     assert_eq!((fp_bot[0].w, fp_bot[0].h), (320, 90));
 
-    // Ensure every texture is square power-of-2 (>= 64) and non-empty
+    // Ensure every texture has power-of-2 width (>= 64), is square unless vertically 3-sliced, and is non-empty
     for (name, tex) in &art.textures {
         assert!(tex.w.is_power_of_two() && tex.w >= 64, "tex {name} width {}", tex.w);
-        assert_eq!(tex.h, tex.w, "tex {name} must be square");
+        assert!(tex.h.is_power_of_two() && tex.h >= 64, "tex {name} height {}", tex.h);
+        assert!(
+            tex.h == tex.w || tex.is_v_sliced(),
+            "tex {name} must be square or vertically 3-sliced (got {}x{}, top={}, bot={})",
+            tex.w, tex.h, tex.top_px, tex.bot_px
+        );
         assert!(tex.shades[7].iter().any(|&p| p != 0), "tex {name} empty");
     }
+    for name in ["mud", "iron", "door", "keydoor", "vinedoor", "bonegate"] {
+        let tex = art.textures.get(name).unwrap_or_else(|| panic!("missing {name}"));
+        assert!(tex.is_v_sliced(), "expected {name} to be vertically 3-sliced");
+        assert_eq!((tex.w, tex.h), (128, 256), "{name} strip dims");
+    }
+    assert!(art.textures.contains_key("wood_floor"), "missing dedicated wood_floor texture");
+    assert!(art.tex("forest").full_height && art.tex("shore").full_height);
     for (name, frames) in &art.sprites {
         for (i, f) in frames.iter().enumerate() {
             assert!(f.px.iter().any(|&p| p != 0), "sprite {name}_{i} empty");

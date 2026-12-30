@@ -2,12 +2,13 @@ use std::collections::VecDeque;
 
 use crate::audio::music::TRACKS;
 use crate::constants::{
-    ed_tile_info, hex_color, rgba, CEIL_TEXS, ED_PALETTE, EDITOR_SIZES, EdPattern, EdTileInfo,
-    FLOOR_TEXS, INK, MAX_MAP, MH, MIN_MAP, MW,
+    ed_tile_info, floor_info_by_char, floor_info_by_key, hex_color, rgba, CEIL_TEXS,
+    ED_FLOOR_PALETTE, ED_PALETTE, EDITOR_SIZES, EdPattern, EdTileInfo, FLOOR_TEXS, INK, MAX_MAP,
+    MH, MIN_MAP, MOOD_IDS, MW,
 };
 use crate::levels::{
-    clean_level, goal_of, grid_dims, pad_grid, pad_grid_to, ExitGoal, LevelDef, SpawnAt,
-    SpawnTrigger, TriggerCond,
+    encode_share_code, goal_of, grid_dims, make_share_url, normalize_floors, pad_grid,
+    parse_import_level, ExitGoal, SpawnAt, SpawnTrigger, TriggerCond,
 };
 use crate::math::clamp;
 #[cfg(not(target_arch = "wasm32"))]
@@ -30,12 +31,14 @@ const TRIGGER_SPAWN_CHARS: [char; 15] = [
 pub enum EditorAction {
     SelectFloor(usize),
     SelectTile(char),
+    SelectFloorPaint(char),
     SetTool(EditorTool),
     Undo,
     Redo,
     Paint { x: usize, y: usize, erase: bool },
     CycleFloorTex,
     CycleCeilTex,
+    CycleMood,
     CycleSize,
     CycleGoal,
     ToggleBossKey,
@@ -62,6 +65,13 @@ pub enum EditorAction {
     ConfirmPlaytest,
     ExportJson,
     ImportJson,
+    CopyShareCode,
+    CopyShareUrl,
+    CopyShareJson,
+    PasteImportCode,
+    ClearImportCode,
+    ConfirmImportCode,
+    CloseModal,
     ResetFloor,
     ConfirmReset,
     ConfirmResize,
@@ -84,6 +94,13 @@ pub enum EditorConfirm {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorModal {
+    None,
+    Export,
+    Import,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorFocus {
     Grid,
     Ui,
@@ -92,12 +109,14 @@ pub enum EditorFocus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorPanel {
     Palette,
+    Floors,
     Triggers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorTool {
     Brush,
+    Erase,
     Room,
     Rect,
     Fill,
@@ -105,8 +124,9 @@ pub enum EditorTool {
 }
 
 impl EditorTool {
-    pub const ALL: [EditorTool; 5] = [
+    pub const ALL: [EditorTool; 6] = [
         EditorTool::Brush,
+        EditorTool::Erase,
         EditorTool::Room,
         EditorTool::Rect,
         EditorTool::Fill,
@@ -116,6 +136,7 @@ impl EditorTool {
     pub const fn label(self) -> &'static str {
         match self {
             EditorTool::Brush => "Brush (B)",
+            EditorTool::Erase => "Erase (X)",
             EditorTool::Room => "Room (O)",
             EditorTool::Rect => "Rect (R)",
             EditorTool::Fill => "Fill (F)",
@@ -130,6 +151,7 @@ pub enum EditorTextEdit {
     FloorName,
     FloorSub,
     TriggerMsg,
+    ImportCode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,8 +164,10 @@ pub enum GridPickMode {
 pub struct EditorState {
     pub floor_idx: usize,
     pub active_char: char,
+    pub active_floor_char: char,
     pub tool: EditorTool,
     pub grid: Vec<String>,
+    pub floors: Vec<String>,
     pub cursor: (usize, usize),
     pub focus: EditorFocus,
     pub panel: EditorPanel,
@@ -163,9 +187,15 @@ pub struct EditorState {
     pub listen_track: Option<&'static str>,
     pub note: String,
     pub confirm: EditorConfirm,
+    pub modal: EditorModal,
+    pub export_code: String,
+    pub export_url: String,
+    pub import_buf: String,
+    pub modal_status: String,
+    pub modal_status_ok: bool,
     pub hitboxes: Vec<EditorHitbox>,
-    undo_stack: Vec<(Vec<String>, Vec<SpawnTrigger>)>,
-    redo_stack: Vec<(Vec<String>, Vec<SpawnTrigger>)>,
+    undo_stack: Vec<(Vec<String>, Vec<String>, Vec<SpawnTrigger>)>,
+    redo_stack: Vec<(Vec<String>, Vec<String>, Vec<SpawnTrigger>)>,
 }
 
 impl Default for EditorState {
@@ -173,8 +203,10 @@ impl Default for EditorState {
         Self {
             floor_idx: 0,
             active_char: '#',
+            active_floor_char: 'm',
             tool: EditorTool::Brush,
             grid: vec![".".repeat(MW); MH],
+            floors: vec![".".repeat(MW); MH],
             cursor: (1, 1),
             focus: EditorFocus::Grid,
             panel: EditorPanel::Palette,
@@ -194,6 +226,12 @@ impl Default for EditorState {
             listen_track: None,
             note: String::new(),
             confirm: EditorConfirm::None,
+            modal: EditorModal::None,
+            export_code: String::new(),
+            export_url: String::new(),
+            import_buf: String::new(),
+            modal_status: String::new(),
+            modal_status_ok: true,
             hitboxes: Vec::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -204,6 +242,82 @@ impl Default for EditorState {
 impl EditorState {
     pub fn is_text_editing(&self) -> bool {
         self.text_edit != EditorTextEdit::None
+    }
+
+    pub fn has_blocking_overlay(&self) -> bool {
+        self.confirm != EditorConfirm::None || self.modal != EditorModal::None
+    }
+
+    pub fn effective_paint_char(&self, right_click_erase: bool) -> char {
+        if right_click_erase || self.tool == EditorTool::Erase {
+            '.'
+        } else if self.panel == EditorPanel::Floors {
+            self.active_floor_char
+        } else {
+            self.active_char
+        }
+    }
+
+    pub fn floor_override_count(&self) -> usize {
+        self.floors
+            .iter()
+            .flat_map(|r| r.chars())
+            .filter(|&c| c != '.')
+            .count()
+    }
+
+    pub fn open_export_modal(&mut self, gs: &GameState) {
+        let (gw, gh) = self.dims();
+        let mut lvl = gs.levels[self.floor_idx].clone();
+        lvl.grid = self.grid.clone();
+        lvl.floors = normalize_floors(&self.floors, gw, gh);
+        self.export_code = encode_share_code(&lvl);
+        self.export_url = make_share_url(&lvl);
+        self.modal = EditorModal::Export;
+        self.confirm = EditorConfirm::None;
+        self.text_edit = EditorTextEdit::None;
+        self.modal_status = "Copied share code to clipboard!".to_string();
+        self.modal_status_ok = true;
+    }
+
+    pub fn open_import_modal(&mut self) {
+        self.import_buf.clear();
+        self.modal = EditorModal::Import;
+        self.confirm = EditorConfirm::None;
+        self.text_edit = EditorTextEdit::ImportCode;
+        self.modal_status.clear();
+        self.modal_status_ok = true;
+    }
+
+    pub fn set_import_text(&mut self, txt: &str) {
+        self.import_buf = txt.trim().chars().take(16384).collect();
+        self.modal_status.clear();
+        self.modal_status_ok = true;
+    }
+
+    pub fn confirm_import_modal(&mut self, gs: &mut GameState) -> bool {
+        match self.import_from_str(gs, &self.import_buf.clone()) {
+            Ok(()) => {
+                let name = gs.levels[self.floor_idx].name.clone();
+                self.modal = EditorModal::None;
+                self.text_edit = EditorTextEdit::None;
+                self.modal_status.clear();
+                self.note = format!("Imported \"{name}\"!");
+                true
+            }
+            Err(err) => {
+                self.modal_status = err.to_string();
+                self.modal_status_ok = false;
+                false
+            }
+        }
+    }
+
+    pub fn close_modal(&mut self) {
+        self.modal = EditorModal::None;
+        self.text_edit = EditorTextEdit::None;
+        self.modal_status.clear();
+        self.modal_status_ok = true;
     }
 
     pub fn can_undo(&self) -> bool {
@@ -226,6 +340,7 @@ impl EditorState {
     pub fn push_undo(&mut self, gs: &GameState) {
         let snap = (
             self.grid.clone(),
+            self.floors.clone(),
             gs.levels
                 .get(self.floor_idx)
                 .map(|l| l.triggers.clone())
@@ -242,13 +357,18 @@ impl EditorState {
     }
 
     pub fn undo(&mut self, gs: &mut GameState) {
-        let Some((prev_grid, prev_trigs)) = self.undo_stack.pop() else {
+        let Some((prev_grid, prev_floors, prev_trigs)) = self.undo_stack.pop() else {
             self.note = "Nothing to undo.".to_string();
             return;
         };
-        let cur = (self.grid.clone(), gs.levels[self.floor_idx].triggers.clone());
+        let cur = (
+            self.grid.clone(),
+            self.floors.clone(),
+            gs.levels[self.floor_idx].triggers.clone(),
+        );
         self.redo_stack.push(cur);
         self.grid = prev_grid;
+        self.floors = prev_floors;
         gs.levels[self.floor_idx].triggers = prev_trigs;
         let (gw, gh) = self.dims();
         self.cursor.0 = self.cursor.0.min(gw.saturating_sub(1));
@@ -263,13 +383,18 @@ impl EditorState {
     }
 
     pub fn redo(&mut self, gs: &mut GameState) {
-        let Some((next_grid, next_trigs)) = self.redo_stack.pop() else {
+        let Some((next_grid, next_floors, next_trigs)) = self.redo_stack.pop() else {
             self.note = "Nothing to redo.".to_string();
             return;
         };
-        let cur = (self.grid.clone(), gs.levels[self.floor_idx].triggers.clone());
+        let cur = (
+            self.grid.clone(),
+            self.floors.clone(),
+            gs.levels[self.floor_idx].triggers.clone(),
+        );
         self.undo_stack.push(cur);
         self.grid = next_grid;
+        self.floors = next_floors;
         gs.levels[self.floor_idx].triggers = next_trigs;
         let (gw, gh) = self.dims();
         self.cursor.0 = self.cursor.0.min(gw.saturating_sub(1));
@@ -294,6 +419,8 @@ impl EditorState {
         }
         gs.mode = GameMode::Editor;
         self.confirm = EditorConfirm::None;
+        self.modal = EditorModal::None;
+        self.modal_status.clear();
         self.confirm_yes = true;
         self.pending_resize = None;
         self.focus = EditorFocus::Grid;
@@ -315,6 +442,13 @@ impl EditorState {
         self.floor_idx = idx;
         let lvl = &gs.levels[idx];
         self.grid = pad_grid(&lvl.grid);
+        let (gw, gh) = grid_dims(&self.grid);
+        let norm_fl = normalize_floors(&lvl.floors, gw, gh);
+        self.floors = if norm_fl.is_empty() {
+            vec![".".repeat(gw); gh]
+        } else {
+            norm_fl
+        };
         self.selected_trigger = 0;
         self.pick_mode = GridPickMode::None;
         self.drag_start = None;
@@ -364,6 +498,7 @@ impl EditorState {
             .unwrap_or('#');
 
         let mut next: Vec<Vec<char>> = vec![vec!['.'; new_w]; new_h];
+        let mut next_fl: Vec<Vec<char>> = vec![vec!['.'; new_w]; new_h];
         for y in 0..new_h {
             for x in 0..new_w {
                 if x == 0 || y == 0 || x == new_w - 1 || y == new_h - 1 {
@@ -372,10 +507,17 @@ impl EditorState {
                     if let Some(ch) = self.grid[y].chars().nth(x) {
                         next[y][x] = ch;
                     }
+                    if let Some(fch) = self.floors.get(y).and_then(|r| r.chars().nth(x)) {
+                        next_fl[y][x] = fch;
+                    }
                 }
             }
         }
         self.grid = next
+            .into_iter()
+            .map(|r| r.into_iter().collect::<String>())
+            .collect();
+        self.floors = next_fl
             .into_iter()
             .map(|r| r.into_iter().collect::<String>())
             .collect();
@@ -403,6 +545,22 @@ impl EditorState {
     }
 
     pub fn cycle_brush(&mut self, delta: isize) {
+        if self.panel == EditorPanel::Floors {
+            let mut choices: Vec<char> = vec!['.'];
+            for f in ED_FLOOR_PALETTE {
+                choices.push(f.ch);
+            }
+            let len = choices.len() as isize;
+            let cur = choices
+                .iter()
+                .position(|&c| c == self.active_floor_char)
+                .unwrap_or(0) as isize;
+            let next = choices[((cur + delta).rem_euclid(len)) as usize];
+            self.active_floor_char = next;
+            let lbl = floor_info_by_char(next).map(|f| f.label).unwrap_or("Default");
+            self.note = format!("Floor brush: {lbl}");
+            return;
+        }
         let len = ED_PALETTE.len() as isize;
         let cur = ED_PALETTE
             .iter()
@@ -424,10 +582,23 @@ impl EditorState {
     }
 
     pub fn pick_at(&mut self, gx: usize, gy: usize) {
+        if self.panel == EditorPanel::Floors {
+            if let Some(fch) = self.floors.get(gy).and_then(|r| r.chars().nth(gx)) {
+                self.active_floor_char = if floor_info_by_char(fch).is_some() { fch } else { '.' };
+                if matches!(self.tool, EditorTool::Pick | EditorTool::Erase) {
+                    self.tool = EditorTool::Brush;
+                }
+                let lbl = floor_info_by_char(self.active_floor_char)
+                    .map(|f| f.label)
+                    .unwrap_or("Default");
+                self.note = format!("Picked floor: {lbl}");
+            }
+            return;
+        }
         if let Some(ch) = self.grid.get(gy).and_then(|r| r.chars().nth(gx)) {
             if let Some(info) = ED_PALETTE.iter().find(|p| p.ch == ch) {
                 self.active_char = info.ch;
-                if self.tool == EditorTool::Pick {
+                if matches!(self.tool, EditorTool::Pick | EditorTool::Erase) {
                     self.tool = EditorTool::Brush;
                 }
                 self.note = format!("Picked: {} ({})", info.label, info.ch);
@@ -503,11 +674,12 @@ impl EditorState {
     }
 
     pub fn save_current(&self, gs: &mut GameState) {
-        let (_, gh) = self.dims();
+        let (gw, gh) = self.dims();
         if self.grid.len() != gh || self.floor_idx >= gs.levels.len() {
             return;
         }
         gs.levels[self.floor_idx].grid = self.grid.clone();
+        gs.levels[self.floor_idx].floors = normalize_floors(&self.floors, gw, gh);
         if gs.persist_saves {
             save_custom_levels(&gs.levels, &gs.factory_levels);
         }
@@ -519,6 +691,7 @@ impl EditorState {
         self.pick_mode = GridPickMode::None;
         self.drag_start = None;
         self.confirm = EditorConfirm::None;
+        self.modal = EditorModal::None;
         self.pending_resize = None;
         self.save_current(gs);
         if gs.ed_prev_mode == GameMode::Play || gs.ed_prev_mode == GameMode::Paused {
@@ -568,6 +741,24 @@ impl EditorState {
             return;
         }
         if self.handle_grid_pick(gs, gx, gy) {
+            return;
+        }
+        if self.panel == EditorPanel::Floors {
+            let safe = if ch == '.' || floor_info_by_char(ch).is_some() { ch } else { '.' };
+            while self.floors.len() < gh {
+                self.floors.push(".".repeat(gw));
+            }
+            let mut row: Vec<char> = self.floors[gy].chars().collect();
+            while row.len() < gw {
+                row.push('.');
+            }
+            if row[gx] == safe {
+                return;
+            }
+            row[gx] = safe;
+            self.floors[gy] = row.into_iter().collect();
+            gs.levels[self.floor_idx].floors = normalize_floors(&self.floors, gw, gh);
+            self.dirty = true;
             return;
         }
         let mut row: Vec<char> = self.grid[gy].chars().collect();
@@ -657,12 +848,57 @@ impl EditorState {
     }
 
     pub fn flood_fill(&mut self, gs: &mut GameState, gx: usize, gy: usize, ch: char) {
-        if ch == 'P' || ch == 'E' {
-            self.note = "Use Brush to place unique Player/Exit.".to_string();
-            return;
-        }
         let (gw, gh) = self.dims();
         if gx >= gw || gy >= gh {
+            return;
+        }
+        if self.panel == EditorPanel::Floors {
+            let safe = if ch == '.' || floor_info_by_char(ch).is_some() { ch } else { '.' };
+            while self.floors.len() < gh {
+                self.floors.push(".".repeat(gw));
+            }
+            let mut fl_chars: Vec<Vec<char>> = self
+                .floors
+                .iter()
+                .map(|r| {
+                    let mut v: Vec<char> = r.chars().collect();
+                    v.resize(gw, '.');
+                    v
+                })
+                .collect();
+            let start_ch = fl_chars[gy][gx];
+            if start_ch == safe {
+                return;
+            }
+            self.push_undo(gs);
+            let mut q = VecDeque::new();
+            q.push_back((gx, gy));
+            fl_chars[gy][gx] = safe;
+            let mut count = 0usize;
+            while let Some((cx, cy)) = q.pop_front() {
+                count += 1;
+                for (dx, dy) in [(1isize, 0isize), (-1, 0), (0, 1), (0, -1)] {
+                    let nx = cx as isize + dx;
+                    let ny = cy as isize + dy;
+                    if nx >= 0 && ny >= 0 && nx < gw as isize && ny < gh as isize {
+                        let (ux, uy) = (nx as usize, ny as usize);
+                        if fl_chars[uy][ux] == start_ch {
+                            fl_chars[uy][ux] = safe;
+                            q.push_back((ux, uy));
+                        }
+                    }
+                }
+            }
+            self.floors = fl_chars.into_iter().map(|r| r.into_iter().collect()).collect();
+            gs.levels[self.floor_idx].floors = normalize_floors(&self.floors, gw, gh);
+            self.dirty = true;
+            self.end_stroke(gs);
+            let lbl = floor_info_by_char(safe).map(|f| f.label).unwrap_or("Default");
+            self.note = format!("Filled {count} floor tile(s) with {lbl}");
+            return;
+        }
+        if ch == 'P' || ch == 'E' {
+            self.note = "Use Brush to place unique Player/Exit.".to_string();
             return;
         }
         let mut grid_chars: Vec<Vec<char>> = self
@@ -717,20 +953,25 @@ impl EditorState {
     }
 
     pub fn export_json(&self, gs: &GameState) -> String {
+        let (gw, gh) = self.dims();
         let lvl = &gs.levels[self.floor_idx];
-        let payload = serde_json::json!({
-            "name": lvl.name,
-            "sub": lvl.sub,
-            "floor": lvl.floor,
-            "ceil": lvl.ceil,
-            "ceilH": lvl.ceil_h,
-            "goal": goal_of(lvl).as_str(),
-            "bossKey": lvl.boss_key,
-            "music": lvl.music,
-            "triggers": lvl.triggers,
-            "grid": self.grid,
-        });
-        serde_json::to_string_pretty(&payload).unwrap_or_default()
+        let norm_floors = normalize_floors(&self.floors, gw, gh);
+        let mut map = serde_json::Map::new();
+        map.insert("name".to_string(), serde_json::json!(lvl.name));
+        map.insert("sub".to_string(), serde_json::json!(lvl.sub));
+        map.insert("floor".to_string(), serde_json::json!(lvl.floor));
+        map.insert("ceil".to_string(), serde_json::json!(lvl.ceil));
+        map.insert("ceilH".to_string(), serde_json::json!(lvl.ceil_h));
+        map.insert("mood".to_string(), serde_json::json!(lvl.mood));
+        map.insert("goal".to_string(), serde_json::json!(goal_of(lvl).as_str()));
+        map.insert("bossKey".to_string(), serde_json::json!(lvl.boss_key));
+        map.insert("music".to_string(), serde_json::json!(lvl.music));
+        map.insert("triggers".to_string(), serde_json::json!(lvl.triggers));
+        map.insert("grid".to_string(), serde_json::json!(self.grid));
+        if !norm_floors.is_empty() {
+            map.insert("floors".to_string(), serde_json::json!(norm_floors));
+        }
+        serde_json::to_string_pretty(&serde_json::Value::Object(map)).unwrap_or_default()
     }
 
     pub fn export_to_disk(&mut self, gs: &GameState) -> String {
@@ -764,42 +1005,21 @@ impl EditorState {
     pub fn import_from_str(&mut self, gs: &mut GameState, raw: &str) -> Result<(), &'static str> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
-            return Err("Clipboard is empty.");
+            return Err("Code box is empty — paste a code or JSON first.");
         }
-        let imported: Option<LevelDef> = match serde_json::from_str::<serde_json::Value>(trimmed) {
-            Ok(serde_json::Value::Array(arr)) if (MIN_MAP..=MAX_MAP).contains(&arr.len()) => {
-                let mut lvl = gs.levels[self.floor_idx].clone();
-                let grid_raw: Vec<String> = arr
-                    .iter()
-                    .map(|v| v.as_str().unwrap_or("").to_string())
-                    .collect();
-                let (gw, gh) = grid_dims(&grid_raw);
-                lvl.grid = pad_grid_to(&grid_raw, gw, gh);
-                Some(lvl)
-            }
-            Ok(val) => clean_level(&val, &gs.levels[self.floor_idx]),
-            Err(_) => {
-                let lines: Vec<String> = trimmed
-                    .lines()
-                    .map(|l| l.trim().trim_matches(|c| c == '"' || c == '\'' || c == ',').to_string())
-                    .filter(|l| !l.is_empty())
-                    .collect();
-                if (MIN_MAP..=MAX_MAP).contains(&lines.len()) {
-                    let mut lvl = gs.levels[self.floor_idx].clone();
-                    lvl.grid = pad_grid(&lines);
-                    Some(lvl)
-                } else {
-                    None
-                }
-            }
-        };
-
-        let Some(new_lvl) = imported else {
-            return Err("Import needs 16..32 grid or valid level JSON.");
+        let Some(new_lvl) = parse_import_level(trimmed, &gs.levels[self.floor_idx]) else {
+            return Err("Invalid code — needs a REX1 code, web link, or level JSON.");
         };
         self.push_undo(gs);
         gs.levels[self.floor_idx] = new_lvl;
         self.grid = gs.levels[self.floor_idx].grid.clone();
+        let (gw, gh) = grid_dims(&self.grid);
+        let norm_fl = normalize_floors(&gs.levels[self.floor_idx].floors, gw, gh);
+        self.floors = if norm_fl.is_empty() {
+            vec![".".repeat(gw); gh]
+        } else {
+            norm_fl
+        };
         self.selected_trigger = 0;
         if self.listen_track.is_some() {
             self.listen_track = TRACKS
@@ -808,7 +1028,7 @@ impl EditorState {
                 .map(|t| t.id);
         }
         self.save_current(gs);
-        self.note = "Level imported from clipboard!".to_string();
+        self.note = format!("Imported \"{}\"!", gs.levels[self.floor_idx].name);
         Ok(())
     }
 
@@ -852,10 +1072,26 @@ impl EditorState {
             }
             EditorAction::SelectTile(ch) => {
                 self.active_char = ch;
+                if self.tool == EditorTool::Erase {
+                    self.tool = EditorTool::Brush;
+                }
                 self.pick_mode = GridPickMode::None;
                 self.text_edit = EditorTextEdit::None;
                 if let Some(info) = ed_tile_info(ch) {
                     self.note = format!("{} ({}): {}", info.label, info.ch, info.desc);
+                }
+            }
+            EditorAction::SelectFloorPaint(ch) => {
+                self.active_floor_char = if floor_info_by_char(ch).is_some() { ch } else { '.' };
+                if self.tool == EditorTool::Erase {
+                    self.tool = EditorTool::Brush;
+                }
+                self.pick_mode = GridPickMode::None;
+                self.text_edit = EditorTextEdit::None;
+                if let Some(f) = floor_info_by_char(self.active_floor_char) {
+                    self.note = format!("Floor {}: {}", f.label, f.desc);
+                } else {
+                    self.note = "Floor Default: clears override back to level default.".to_string();
                 }
             }
             EditorAction::SetTool(t) => {
@@ -863,7 +1099,11 @@ impl EditorState {
                 self.pick_mode = GridPickMode::None;
                 self.drag_start = None;
                 self.text_edit = EditorTextEdit::None;
-                self.note = format!("Tool: {}", t.label());
+                self.note = if t == EditorTool::Erase {
+                    "Eraser active — click/drag to clear tiles to floor.".to_string()
+                } else {
+                    format!("Tool: {}", t.label())
+                };
             }
             EditorAction::Undo => self.undo(gs),
             EditorAction::Redo => self.redo(gs),
@@ -881,6 +1121,12 @@ impl EditorState {
                 let cur = &gs.levels[self.floor_idx].ceil;
                 let idx = CEIL_TEXS.iter().position(|&f| f == cur.as_str()).unwrap_or(0);
                 gs.levels[self.floor_idx].ceil = CEIL_TEXS[(idx + 1) % CEIL_TEXS.len()].to_string();
+                self.save_current(gs);
+            }
+            EditorAction::CycleMood => {
+                let cur = &gs.levels[self.floor_idx].mood;
+                let idx = MOOD_IDS.iter().position(|&m| m == cur.as_str()).unwrap_or(0);
+                gs.levels[self.floor_idx].mood = MOOD_IDS[(idx + 1) % MOOD_IDS.len()].to_string();
                 self.save_current(gs);
             }
             EditorAction::CycleSize => {
@@ -1124,7 +1370,21 @@ impl EditorState {
                 gs.player.hp = max_hp;
                 gs.load_level(self.floor_idx, false);
             }
-            EditorAction::ExportJson | EditorAction::ImportJson => {}
+            EditorAction::ExportJson => self.open_export_modal(gs),
+            EditorAction::ImportJson => self.open_import_modal(),
+            EditorAction::CopyShareCode
+            | EditorAction::CopyShareUrl
+            | EditorAction::CopyShareJson
+            | EditorAction::PasteImportCode => {}
+            EditorAction::ClearImportCode => {
+                self.import_buf.clear();
+                self.modal_status.clear();
+                self.modal_status_ok = true;
+            }
+            EditorAction::ConfirmImportCode => {
+                let _ = self.confirm_import_modal(gs);
+            }
+            EditorAction::CloseModal => self.close_modal(),
             EditorAction::ResetFloor => {
                 self.confirm = EditorConfirm::Reset;
                 self.confirm_yes = true;
@@ -1186,7 +1446,7 @@ fn draw_tile_pattern(c: &mut Canvas, px: i32, py: i32, w: i32, h: i32, info: &Ed
 
 fn category_accent(ch: char) -> u32 {
     match ch {
-        '#' | '%' | 'B' | 'L' | 'G' | 'W' | 'R' | 'M' | 'I' | 'F' | '=' | 'K' => rgba(0xe0, 0xa4, 0x4a, 255),
+        '#' | '%' | 'B' | 'L' | 'G' | 'W' | 'R' | 'M' | 'I' | 'F' | 'O' | '=' | 'K' => rgba(0xe0, 0xa4, 0x4a, 255),
         '.' | '~' | 'D' | 'T' => rgba(0x4f, 0x9c, 0xb4, 255),
         'r' | 't' | 'p' | 'c' | 'b' | 'v' | 'C' | 'X' | 'S' => rgba(0xff, 0x6b, 0x6b, 255),
         _ => rgba(0xa8, 0xdd, 0x6a, 255),
@@ -1325,31 +1585,65 @@ pub fn draw_editor(
 
     ed_btn(c, fonts, &mut ed.hitboxes, 852, 6, 94, 24, "Done (Esc)", rgba(0xff, 0xd2, 0x3f, 255), INK, EditorAction::Close);
 
-    // Variable grid
+    // Variable grid (blank cells tinted to level's default floor surface; overrides pop clearly!)
     let map_w_px = (gw as f32 * cell).round() as i32;
     let map_h_px = (gh as f32 * cell).round() as i32;
     c.stroke_rect(GRID_X - 2, GRID_Y - 2, map_w_px + 4, map_h_px + 4, 2, rgba(0x4f, 0xa6, 0x57, 180));
     let glyph_sz = if gw.max(gh) > 28 { 9 } else if gw.max(gh) > 24 { 10 } else { 12 };
+    let default_flr = floor_info_by_key(&lvl.floor);
+    let def_flr_rgb = default_flr.map(|f| f.color).unwrap_or(0x16221c);
+    let on_floors_tab = ed.panel == EditorPanel::Floors;
+    let base_dark = rgba(0x0c, 0x17, 0x11, 255);
+    let def_tint = blend_rgb(base_dark, hex_color(def_flr_rgb), if on_floors_tab { 0.42 } else { 0.28 });
+
     for y in 0..gh {
         let row_chars: Vec<char> = ed.grid[y].chars().collect();
+        let fl_chars: Vec<char> = ed.floors.get(y).map(|r| r.chars().collect()).unwrap_or_default();
         for x in 0..gw {
             let ch = *row_chars.get(x).unwrap_or(&'.');
+            let fch = *fl_chars.get(x).unwrap_or(&'.');
+            let f_ov = floor_info_by_char(fch);
             let px = GRID_X + (x as f32 * cell) as i32;
             let py = GRID_Y + (y as f32 * cell) as i32;
             let cw = cell.ceil() as i32;
             let tile_idx = y * gw + x;
             let tree_issue = val.tree_issues.contains_key(&tile_idx);
             let gen_issue = val.issue_tiles.get(&tile_idx).copied();
+            let is_wall = matches!(ch, '#' | '%' | 'B' | 'L' | 'G' | 'W' | 'R' | 'M' | 'I' | 'F' | 'O');
 
             if tree_issue {
                 c.fill_rect(px, py, cw, cw, rgba(0x66, 0x14, 0x14, 255));
                 c.draw_thick_line(px as f32 + 1.0, py as f32 + 1.0, (px + cw - 1) as f32, (py + cw - 1) as f32, 2.0, rgba(0xff, 0xcc, 0x00, 255), 1.0);
                 c.draw_thick_line((px + cw - 1) as f32, py as f32 + 1.0, px as f32 + 1.0, (py + cw - 1) as f32, 2.0, rgba(0xff, 0xcc, 0x00, 255), 1.0);
             } else if ch == '.' {
-                c.fill_rect(px, py, cw, cw, rgba(0x10, 0x1c, 0x15, 255));
+                if let Some(fi) = f_ov {
+                    let bg = blend_rgb(base_dark, hex_color(fi.color), if on_floors_tab { 0.85 } else { 0.62 });
+                    c.fill_rect(px, py, cw, cw, bg);
+                    draw_floor_pattern(c, px, py, cw, cw, fi);
+                    if on_floors_tab {
+                        c.stroke_rect(px + 1, py + 1, (cw - 2).max(2), (cw - 2).max(2), 1, rgba(255, 255, 255, 70));
+                    }
+                } else {
+                    c.fill_rect(px, py, cw, cw, def_tint);
+                }
             } else if let Some(info) = ed_tile_info(ch) {
-                c.fill_rect(px, py, cw, cw, hex_color(info.color));
-                draw_tile_pattern(c, px, py, cw, cw, info);
+                if let Some(fi) = f_ov.filter(|_| !is_wall || on_floors_tab) {
+                    let fl_bg = blend_rgb(base_dark, hex_color(fi.color), if on_floors_tab { 0.82 } else { 0.66 });
+                    c.fill_rect(px, py, cw, cw, fl_bg);
+                    if on_floors_tab && is_wall {
+                        let dim_wall = blend_rgb(fl_bg, hex_color(info.color), 0.38);
+                        c.fill_rect(px + 3, py + 3, (cw - 6).max(2), (cw - 6).max(2), dim_wall);
+                    } else {
+                        c.fill_rect(px + 2, py + 2, (cw - 4).max(2), (cw - 4).max(2), hex_color(info.color));
+                        draw_tile_pattern(c, px + 2, py + 2, (cw - 4).max(2), (cw - 4).max(2), info);
+                    }
+                } else if on_floors_tab && is_wall {
+                    let dim_wall = blend_rgb(def_tint, hex_color(info.color), 0.42);
+                    c.fill_rect(px, py, cw, cw, dim_wall);
+                } else {
+                    c.fill_rect(px, py, cw, cw, hex_color(info.color));
+                    draw_tile_pattern(c, px, py, cw, cw, info);
+                }
             } else {
                 c.fill_rect(px, py, cw, cw, rgba(0x22, 0x22, 0x22, 255));
             }
@@ -1358,13 +1652,18 @@ pub fn draw_editor(
             if ch != '.' {
                 let mut s_buf = [0u8; 4];
                 let ch_s = ch.encode_utf8(&mut s_buf);
+                let glyph_col = if on_floors_tab && is_wall {
+                    rgba(255, 255, 255, 145)
+                } else {
+                    rgba(255, 255, 255, 255)
+                };
                 c.draw_text_outlined(
                     fonts,
                     ch_s,
                     px as f32 + cw as f32 * 0.5,
                     py as f32 + cw as f32 * 0.5,
                     glyph_sz,
-                    rgba(255, 255, 255, 255),
+                    glyph_col,
                     rgba(0, 0, 0, 180),
                     1,
                     TextAlign::Center,
@@ -1463,7 +1762,13 @@ pub fn draw_editor(
         let py = GRID_Y + (cy as f32 * cell) as i32;
         let cw = cell.ceil() as i32;
         if ed.focus == EditorFocus::Grid {
-            let col = if ed.pick_mode != GridPickMode::None { rgba(0x6e, 0xe0, 0xf5, 255) } else { rgba(0xa8, 0xdd, 0x6a, 255) };
+            let col = if ed.pick_mode != GridPickMode::None {
+                rgba(0x6e, 0xe0, 0xf5, 255)
+            } else if ed.tool == EditorTool::Erase {
+                rgba(0xff, 0x7b, 0x7b, 255)
+            } else {
+                rgba(0xa8, 0xdd, 0x6a, 255)
+            };
             c.stroke_rect(px, py, cw, cw, 2, col);
             c.stroke_rect(px - 1, py - 1, cw + 2, cw + 2, 1, rgba(0x10, 0x1c, 0x15, 220));
         } else {
@@ -1525,12 +1830,24 @@ pub fn draw_editor(
     if let Some((hx, hy)) = ed.hover.or(Some(ed.cursor)) {
         if let Some(ch) = ed.grid.get(hy).and_then(|r| r.chars().nth(hx)) {
             let lbl = ed_tile_info(ch).map(|i| i.label).unwrap_or("Empty");
+            let fl_suffix = ed
+                .floors
+                .get(hy)
+                .and_then(|r| r.chars().nth(hx))
+                .and_then(floor_info_by_char)
+                .map(|f| format!(" • {}", f.label))
+                .unwrap_or_default();
+            let readout = if ch == '.' && fl_suffix.is_empty() {
+                format!("[{hx},{hy}] {} (def)", default_flr.map(|f| f.label).unwrap_or(&lvl.floor))
+            } else {
+                format!("[{hx},{hy}] {lbl}{fl_suffix}")
+            };
             c.draw_text(
                 fonts,
-                &format!("[{hx},{hy}] {lbl} ({ch})"),
+                &readout,
                 466.0,
                 518.0,
-                12,
+                11,
                 rgba(0xf7, 0xf0, 0xdd, 255),
                 TextAlign::Right,
                 1.0,
@@ -1605,10 +1922,10 @@ pub fn draw_editor(
     c.draw_text(fonts, &clipped_sub, (sub_rect.x + 8) as f32, (sub_rect.y + 11) as f32, 11, sub_fg, TextAlign::Left, 1.0);
     ed.hitboxes.push(EditorHitbox { rect: sub_rect, action: EditorAction::FocusSub });
 
-    // Row 3: Ceil H slider & Goal
-    let h_lbl = format!("Ceil H: {:.2}x", lvl.ceil_h);
+    // Row 3: Ceil H slider, Mood & Goal
+    let h_lbl = format!("H:{:.1}x", lvl.ceil_h);
     c.draw_text(fonts, &h_lbl, (sx + 10) as f32, 118.0, 12, rgba(0xf7, 0xf0, 0xdd, 255), TextAlign::Left, 1.0);
-    let ht = Rect::new(sx + 100, 112, 140, 12);
+    let ht = Rect::new(sx + 60, 112, 122, 12);
     c.fill_rounded_rect(ht.x, ht.y, ht.w, ht.h, 6, rgba(255, 255, 255, 45));
     let frac = ((lvl.ceil_h - 1.0) / 3.0).clamp(0.0, 1.0);
     c.fill_rounded_rect(ht.x, ht.y, (ht.w as f32 * frac) as i32, ht.h, 6, rgba(0xff, 0xd2, 0x3f, 255));
@@ -1621,11 +1938,26 @@ pub fn draw_editor(
         c,
         fonts,
         &mut ed.hitboxes,
-        sx + 248,
+        sx + 188,
         106,
-        196,
+        118,
         24,
-        &format!("Goal: {}", goal_of(lvl).label()),
+        &format!("Mood: {}", lvl.mood),
+        rgba(0x1d, 0x39, 0x2b, 255),
+        rgba(0xf7, 0xf0, 0xdd, 255),
+        EditorAction::CycleMood,
+    );
+
+    let goal_lbl = clip_text(fonts, &format!("Goal: {}", goal_of(lvl).label()), 120.0, 11);
+    ed_btn(
+        c,
+        fonts,
+        &mut ed.hitboxes,
+        sx + 312,
+        106,
+        132,
+        24,
+        &goal_lbl,
         rgba(0x1d, 0x39, 0x2b, 255),
         rgba(0xf7, 0xf0, 0xdd, 255),
         EditorAction::CycleGoal,
@@ -1690,14 +2022,20 @@ pub fn draw_editor(
     let note_txt = clip_text(fonts, &note_raw, 422.0, 11);
     c.draw_text(fonts, &note_txt, (sx + 16) as f32, 174.0, 11, note_col, TextAlign::Left, 1.0);
 
-    // Panel tab strip (Palette / Triggers)
+    // Panel tab strip (Tiles & Entities / Floors / Triggers)
+    let fl_cnt = ed.floor_override_count();
+    let fl_tab_lbl = if fl_cnt > 0 {
+        format!("Floors ({fl_cnt})")
+    } else {
+        "Floors".to_string()
+    };
     ed_btn(
         c,
         fonts,
         &mut ed.hitboxes,
         sx,
         196,
-        222,
+        158,
         26,
         "Tiles & Entities",
         if ed.panel == EditorPanel::Palette { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(0x1a, 0x34, 0x27, 255) },
@@ -1708,9 +2046,22 @@ pub fn draw_editor(
         c,
         fonts,
         &mut ed.hitboxes,
-        sx + 232,
+        sx + 164,
         196,
-        222,
+        136,
+        26,
+        &fl_tab_lbl,
+        if ed.panel == EditorPanel::Floors { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(0x1a, 0x34, 0x27, 255) },
+        if ed.panel == EditorPanel::Floors { INK } else { rgba(0xf7, 0xf0, 0xdd, 255) },
+        EditorAction::SetPanel(EditorPanel::Floors),
+    );
+    ed_btn(
+        c,
+        fonts,
+        &mut ed.hitboxes,
+        sx + 306,
+        196,
+        148,
         26,
         &format!("Triggers ({})", lvl.triggers.len()),
         if ed.panel == EditorPanel::Triggers { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(0x1a, 0x34, 0x27, 255) },
@@ -1731,32 +2082,17 @@ pub fn draw_editor(
     );
 
     if ed.panel == EditorPanel::Palette {
-        // Drawing tool strip
-        for (i, tool) in EditorTool::ALL.iter().enumerate() {
-            let sel = ed.tool == *tool;
-            ed_btn(
-                c,
-                fonts,
-                &mut ed.hitboxes,
-                sx + 10 + i as i32 * 88,
-                233,
-                82,
-                22,
-                tool.label(),
-                if sel { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(0x1a, 0x34, 0x27, 255) },
-                if sel { INK } else { rgba(0xf7, 0xf0, 0xdd, 255) },
-                EditorAction::SetTool(*tool),
-            );
-        }
+        // Drawing tool strip (6 tools including dedicated Eraser)
+        draw_editor_tool_strip(c, fonts, ed, sx);
 
         let cols = 3usize;
         let chip_w = 140i32;
-        let chip_h = 20i32;
+        let chip_h = 19i32;
         for (i, item) in ED_PALETTE.iter().enumerate() {
             let col = i % cols;
             let row = i / cols;
             let cx = sx + 10 + col as i32 * (chip_w + 7);
-            let cy = 259 + row as i32 * (chip_h + 3);
+            let cy = 258 + row as i32 * (chip_h + 2);
             let sel = item.ch == ed.active_char;
             let rect = Rect::new(cx, cy, chip_w, chip_h);
             c.fill_pixel_bevel_rect(
@@ -1796,6 +2132,97 @@ pub fn draw_editor(
             "Alt/Mid-click pick • Ctrl+Z undo • Drag Room/Rect • Tab focus • F5 test"
         };
         c.draw_text(fonts, hint, (sx + 10) as f32, 519.0, 11, rgba(0xa9, 0xcb, 0xb4, 255), TextAlign::Left, 1.0);
+    } else if ed.panel == EditorPanel::Floors {
+        // Shared 6-tool strip for floor layer painting
+        draw_editor_tool_strip(c, fonts, ed, sx);
+
+        // 2x4 floor surface swatch cards: Default + 7 surfaces
+        let card_w = 212i32;
+        let card_h = 46i32;
+        let gap_x = 10i32;
+        let gap_y = 10i32;
+        let mut cards: Vec<(char, String, String, u32, Option<&crate::constants::EdFloorInfo>)> =
+            Vec::with_capacity(8);
+        cards.push((
+            '.',
+            format!("Default ({})", lvl.floor),
+            "Clears override".to_string(),
+            def_tint,
+            None,
+        ));
+        for fi in ED_FLOOR_PALETTE {
+            cards.push((
+                fi.ch,
+                fi.label.to_string(),
+                fi.desc.to_string(),
+                hex_color(fi.color),
+                Some(fi),
+            ));
+        }
+        for (i, (fch, title, desc, swatch_col, opt_fi)) in cards.iter().enumerate() {
+            let col = i % 2;
+            let row = i / 2;
+            let cx = sx + 10 + col as i32 * (card_w + gap_x);
+            let cy = 264 + row as i32 * (card_h + gap_y);
+            let sel = *fch == ed.active_floor_char && ed.tool != EditorTool::Erase;
+            let rect = Rect::new(cx, cy, card_w, card_h);
+            c.fill_pixel_bevel_rect(
+                cx,
+                cy,
+                card_w,
+                card_h,
+                if sel { rgba(0x2e, 0x5c, 0x3d, 255) } else { rgba(0x0d, 0x1c, 0x15, 255) },
+                if sel { rgba(0x4b, 0x8a, 0x5c, 255) } else { rgba(0x1d, 0x38, 0x2b, 255) },
+                rgba(0x08, 0x12, 0x0d, 255),
+                if sel { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(120, 140, 126, 120) },
+            );
+            c.fill_rect(cx + 10, cy + 10, 26, 26, *swatch_col);
+            if let Some(fi) = opt_fi {
+                draw_floor_pattern(c, cx + 10, cy + 10, 26, 26, fi);
+            }
+            c.stroke_rect(cx + 10, cy + 10, 26, 26, 1, rgba(255, 255, 255, 110));
+            c.draw_text(
+                fonts,
+                title,
+                (cx + 44) as f32,
+                (cy + 16) as f32,
+                13,
+                if sel { rgba(0xff, 0xd2, 0x3f, 255) } else { rgba(0xf7, 0xf0, 0xdd, 255) },
+                TextAlign::Left,
+                1.0,
+            );
+            let edge_hint = if let Some(fi) = opt_fi {
+                if fi.organic { "Organic" } else { "Crisp" }
+            } else {
+                "Flr: setting"
+            };
+            let clipped_desc = clip_text(fonts, &format!("{edge_hint} • {desc}"), 160.0, 9);
+            c.draw_text(
+                fonts,
+                &clipped_desc,
+                (cx + 44) as f32,
+                (cy + 33) as f32,
+                9,
+                rgba(0xa9, 0xcb, 0xb4, 235),
+                TextAlign::Left,
+                1.0,
+            );
+            ed.hitboxes.push(EditorHitbox {
+                rect,
+                action: EditorAction::SelectFloorPaint(*fch),
+            });
+        }
+
+        c.draw_text(
+            fonts,
+            "Paints floor under entities & doors • Erase/RMB clears to default",
+            (sx + 10) as f32,
+            516.0,
+            11,
+            rgba(0xa9, 0xcb, 0xb4, 255),
+            TextAlign::Left,
+            1.0,
+        );
     } else {
         // Triggers editor panel
         ed_btn(c, fonts, &mut ed.hitboxes, sx + 12, 236, 102, 24, "+ Add Trigger", rgba(0x4f, 0xa6, 0x57, 255), rgba(255, 255, 255, 255), EditorAction::AddTrigger);
@@ -1892,7 +2319,7 @@ pub fn draw_editor(
         }
     }
 
-    if ed.confirm == EditorConfirm::None && ed.focus == EditorFocus::Ui && !ed.hitboxes.is_empty() {
+    if !ed.has_blocking_overlay() && ed.focus == EditorFocus::Ui && !ed.hitboxes.is_empty() {
         if ed.ui_focus >= ed.hitboxes.len() {
             ed.ui_focus = 0;
         }
@@ -1900,7 +2327,13 @@ pub fn draw_editor(
         c.draw_focus_brackets(r, rgba(0xa8, 0xdd, 0x6a, 255), 0.0);
     }
 
-    if ed.confirm != EditorConfirm::None {
+    if ed.modal != EditorModal::None {
+        // Clear underlying hitboxes so background clicks cannot leak through the modal.
+        ed.hitboxes.clear();
+        draw_editor_share_modal(c, fonts, gs, ed);
+    } else if ed.confirm != EditorConfirm::None {
+        // Clear underlying hitboxes so background clicks cannot leak through the confirm modal.
+        ed.hitboxes.clear();
         c.fill_rect(0, 0, UW as i32, UH as i32, rgba(0, 0, 0, 165));
         let (msg, yes_lbl, yes_act) = match ed.confirm {
             EditorConfirm::Reset => (
@@ -2013,4 +2446,327 @@ pub fn draw_editor(
 
 fn info_col(item: &EdTileInfo) -> u32 {
     item.color
+}
+
+fn blend_rgb(bg: u32, fg: u32, alpha: f32) -> u32 {
+    let a = alpha.clamp(0.0, 1.0);
+    let inv = 1.0 - a;
+    let br = (bg & 0xff) as f32;
+    let bg_g = ((bg >> 8) & 0xff) as f32;
+    let bb = ((bg >> 16) & 0xff) as f32;
+    let fr = (fg & 0xff) as f32;
+    let fg_g = ((fg >> 8) & 0xff) as f32;
+    let fb = ((fg >> 16) & 0xff) as f32;
+    rgba(
+        (br * inv + fr * a).round() as u8,
+        (bg_g * inv + fg_g * a).round() as u8,
+        (bb * inv + fb * a).round() as u8,
+        255,
+    )
+}
+
+fn draw_floor_pattern(c: &mut Canvas, px: i32, py: i32, w: i32, h: i32, fi: &crate::constants::EdFloorInfo) {
+    let tmp = EdTileInfo {
+        ch: fi.ch,
+        category: crate::constants::EdCategory::Props,
+        label: fi.label,
+        desc: fi.desc,
+        color: fi.color,
+        accent: fi.accent,
+        pattern: fi.pattern,
+    };
+    draw_tile_pattern(c, px, py, w, h, &tmp);
+}
+
+fn draw_editor_tool_strip(c: &mut Canvas, fonts: &mut FontCache, ed: &mut EditorState, sx: i32) {
+    for (i, tool) in EditorTool::ALL.iter().enumerate() {
+        let sel = ed.tool == *tool;
+        let (bg, fg) = if sel && *tool == EditorTool::Erase {
+            (rgba(0xc4, 0x45, 0x36, 255), rgba(255, 255, 255, 255))
+        } else if sel {
+            (rgba(0xff, 0xd2, 0x3f, 255), INK)
+        } else {
+            (rgba(0x1a, 0x34, 0x27, 255), rgba(0xf7, 0xf0, 0xdd, 255))
+        };
+        let bx = sx + 10 + i as i32 * 73;
+        let bw = 69;
+        let bh = 22;
+        let rect = Rect::new(bx, 233, bw, bh);
+        let r = (bg & 0xff) as i32;
+        let g = ((bg >> 8) & 0xff) as i32;
+        let b = ((bg >> 16) & 0xff) as i32;
+        let hi = rgba((r + 36).min(255) as u8, (g + 36).min(255) as u8, (b + 36).min(255) as u8, 255);
+        let lo = rgba((r - 36).max(0) as u8, (g - 36).max(0) as u8, (b - 36).max(0) as u8, 255);
+        let border = if sel { INK } else { rgba(216, 204, 176, 120) };
+        c.fill_pixel_bevel_rect(bx, 233, bw, bh, bg, hi, lo, border);
+        c.draw_text(fonts, tool.label(), bx as f32 + bw as f32 * 0.5, 244.0, 11, fg, TextAlign::Center, 1.0);
+        ed.hitboxes.push(EditorHitbox { rect, action: EditorAction::SetTool(*tool) });
+    }
+}
+
+fn wrap_code_lines(text: &str, max_chars: usize, max_lines: usize) -> (Vec<String>, bool) {
+    let flat: String = text.chars().filter(|c| *c != '\r').collect();
+    if flat.is_empty() {
+        return (Vec::new(), false);
+    }
+    let mut lines: Vec<String> = Vec::new();
+    for raw_line in flat.split('\n') {
+        let chars: Vec<char> = raw_line.chars().collect();
+        if chars.is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        let mut i = 0;
+        while i < chars.len() {
+            let end = (i + max_chars).min(chars.len());
+            lines.push(chars[i..end].iter().collect());
+            i = end;
+        }
+    }
+    let truncated = lines.len() > max_lines;
+    if truncated {
+        lines.truncate(max_lines);
+        if let Some(last) = lines.last_mut() {
+            let take = last.chars().count().saturating_sub(3);
+            *last = format!("{}...", last.chars().take(take).collect::<String>());
+        }
+    }
+    (lines, truncated)
+}
+
+fn draw_editor_share_modal(
+    c: &mut Canvas,
+    fonts: &mut FontCache,
+    gs: &GameState,
+    ed: &mut EditorState,
+) {
+    c.fill_rect(0, 0, UW as i32, UH as i32, rgba(0, 0, 0, 178));
+    let lvl = &gs.levels[ed.floor_idx];
+    let modal_w = 680i32;
+    let modal_x = (UW as i32 - modal_w) / 2;
+
+    match ed.modal {
+        EditorModal::Export => {
+            let modal_h = 316i32;
+            let modal_y = (UH as i32 - modal_h) / 2;
+            c.fill_pixel_panel(
+                modal_x,
+                modal_y,
+                modal_w,
+                modal_h,
+                rgba(0x13, 0x2b, 0x1f, 255),
+                rgba(59, 99, 74, 225),
+                rgba(8, 18, 13, 250),
+                rgba(0xff, 0xd2, 0x3f, 255),
+            );
+            c.draw_text_outlined(
+                fonts,
+                &format!("Export Floor {}: {}", ed.floor_idx + 1, lvl.name),
+                480.0,
+                (modal_y + 28) as f32,
+                18,
+                rgba(0xff, 0xd2, 0x3f, 255),
+                INK,
+                1,
+                TextAlign::Center,
+                1.0,
+            );
+            c.draw_text(
+                fonts,
+                "Compact Share Code (REX1) — share this code or a playable web link",
+                480.0,
+                (modal_y + 50) as f32,
+                12,
+                rgba(0xa9, 0xcb, 0xb4, 255),
+                TextAlign::Center,
+                1.0,
+            );
+
+            // Recessed code box
+            let bx = modal_x + 26;
+            let by = modal_y + 66;
+            let bw = modal_w - 52;
+            let bh = 124;
+            c.fill_rect(bx, by, bw, bh, rgba(0x09, 0x15, 0x0f, 250));
+            c.stroke_rect(bx, by, bw, bh, 2, rgba(0x4f, 0xa6, 0x57, 200));
+
+            let (lines, truncated) = wrap_code_lines(&ed.export_code, 64, 6);
+            for (li, line) in lines.iter().enumerate() {
+                c.draw_text(
+                    fonts,
+                    line,
+                    (bx + 12) as f32,
+                    (by + 18 + li as i32 * 18) as f32,
+                    12,
+                    rgba(0xf7, 0xf0, 0xdd, 255),
+                    TextAlign::Left,
+                    1.0,
+                );
+            }
+            let len_note = if truncated {
+                format!("{} chars (full code copied)", ed.export_code.len())
+            } else {
+                format!("{} chars", ed.export_code.len())
+            };
+            c.draw_text(
+                fonts,
+                &len_note,
+                (bx + bw - 10) as f32,
+                (by + bh - 12) as f32,
+                10,
+                rgba(0x7c, 0xa8, 0x8a, 220),
+                TextAlign::Right,
+                1.0,
+            );
+
+            // Status strip
+            let status_y = modal_y + 212;
+            if !ed.modal_status.is_empty() {
+                let col = if ed.modal_status_ok {
+                    rgba(0xa8, 0xdd, 0x6a, 255)
+                } else {
+                    rgba(0xff, 0x7b, 0x7b, 255)
+                };
+                c.draw_text(fonts, &ed.modal_status, 480.0, status_y as f32, 13, col, TextAlign::Center, 1.0);
+            }
+
+            let btn_y = modal_y + modal_h - 62;
+            ed_btn(c, fonts, &mut ed.hitboxes, modal_x + 36, btn_y, 144, 34, "Copy Code", rgba(0xff, 0xd2, 0x3f, 255), INK, EditorAction::CopyShareCode);
+            ed_btn(c, fonts, &mut ed.hitboxes, modal_x + 194, btn_y, 158, 34, "Copy Web Link", rgba(0x4f, 0xa6, 0x57, 255), rgba(255, 255, 255, 255), EditorAction::CopyShareUrl);
+            ed_btn(c, fonts, &mut ed.hitboxes, modal_x + 366, btn_y, 138, 34, "Copy JSON", rgba(0x20, 0x42, 0x31, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::CopyShareJson);
+            ed_btn(c, fonts, &mut ed.hitboxes, modal_x + 518, btn_y, 126, 34, "Close", rgba(0x20, 0x42, 0x31, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::CloseModal);
+        }
+        EditorModal::Import => {
+            let modal_h = 326i32;
+            let modal_y = (UH as i32 - modal_h) / 2;
+            c.fill_pixel_panel(
+                modal_x,
+                modal_y,
+                modal_w,
+                modal_h,
+                rgba(0x13, 0x2b, 0x1f, 255),
+                rgba(59, 99, 74, 225),
+                rgba(8, 18, 13, 250),
+                rgba(0xff, 0xd2, 0x3f, 255),
+            );
+            c.draw_text_outlined(
+                fonts,
+                &format!("Import into Floor {}: {}", ed.floor_idx + 1, lvl.name),
+                480.0,
+                (modal_y + 28) as f32,
+                18,
+                rgba(0xff, 0xd2, 0x3f, 255),
+                INK,
+                1,
+                TextAlign::Center,
+                1.0,
+            );
+            c.draw_text(
+                fonts,
+                "Paste a REX1 share code, playable web link, or level JSON",
+                480.0,
+                (modal_y + 50) as f32,
+                12,
+                rgba(0xa9, 0xcb, 0xb4, 255),
+                TextAlign::Center,
+                1.0,
+            );
+
+            // Recessed editable code box
+            let bx = modal_x + 26;
+            let by = modal_y + 66;
+            let bw = modal_w - 52;
+            let bh = 116;
+            c.fill_rect(bx, by, bw, bh, rgba(0x09, 0x15, 0x0f, 250));
+            c.stroke_rect(bx, by, bw, bh, 2, rgba(0xff, 0xd2, 0x3f, 230));
+
+            if ed.import_buf.trim().is_empty() {
+                c.draw_text(
+                    fonts,
+                    "(empty — click Paste from Clipboard or press Ctrl/Cmd+V)",
+                    (bx + bw / 2) as f32,
+                    (by + bh / 2) as f32,
+                    12,
+                    rgba(140, 165, 150, 190),
+                    TextAlign::Center,
+                    1.0,
+                );
+            } else {
+                let shown = format!("{}|", ed.import_buf);
+                let (lines, _) = wrap_code_lines(&shown, 64, 5);
+                for (li, line) in lines.iter().enumerate() {
+                    c.draw_text(
+                        fonts,
+                        line,
+                        (bx + 12) as f32,
+                        (by + 18 + li as i32 * 18) as f32,
+                        12,
+                        rgba(0xf7, 0xf0, 0xdd, 255),
+                        TextAlign::Left,
+                        1.0,
+                    );
+                }
+            }
+
+            // Live validation preview strip
+            let prev_y = modal_y + 206;
+            let parsed_preview = if ed.import_buf.trim().is_empty() {
+                None
+            } else {
+                parse_import_level(&ed.import_buf, lvl)
+            };
+            let (prev_txt, prev_col) = if let Some(ref pl) = parsed_preview {
+                let (pw, ph) = pl.dims();
+                let eggs = pl.grid.iter().flat_map(|r| r.chars()).filter(|&c| c == '$').count();
+                let dinos = pl
+                    .grid
+                    .iter()
+                    .flat_map(|r| r.chars())
+                    .filter(|&c| matches!(c, 'r' | 't' | 'p' | 'c' | 'b' | 'v' | 'C' | 'X' | 'S'))
+                    .count();
+                (
+                    format!("Ready: \"{}\" ({pw}x{ph}, {eggs} eggs, {dinos} dinos)", pl.name),
+                    rgba(0xa8, 0xdd, 0x6a, 255),
+                )
+            } else if !ed.modal_status.is_empty() {
+                (
+                    ed.modal_status.clone(),
+                    if ed.modal_status_ok {
+                        rgba(0xa8, 0xdd, 0x6a, 255)
+                    } else {
+                        rgba(0xff, 0x7b, 0x7b, 255)
+                    },
+                )
+            } else if !ed.import_buf.trim().is_empty() {
+                (
+                    "Invalid code — needs a REX1 code, web link, or level JSON.".to_string(),
+                    rgba(0xff, 0x7b, 0x7b, 255),
+                )
+            } else {
+                (
+                    "Clipboard stays untouched until you click Paste from Clipboard.".to_string(),
+                    rgba(0xa9, 0xcb, 0xb4, 255),
+                )
+            };
+            let prev_clipped = clip_text(fonts, &prev_txt, 620.0, 12);
+            c.draw_text(fonts, &prev_clipped, 480.0, prev_y as f32, 12, prev_col, TextAlign::Center, 1.0);
+
+            let btn_y = modal_y + modal_h - 66;
+            ed_btn(c, fonts, &mut ed.hitboxes, modal_x + 36, btn_y, 206, 36, "Paste from Clipboard", rgba(0x28, 0x52, 0x3b, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::PasteImportCode);
+            ed_btn(c, fonts, &mut ed.hitboxes, modal_x + 258, btn_y, 90, 36, "Clear", rgba(0x20, 0x42, 0x31, 255), rgba(0xf7, 0xf0, 0xdd, 255), EditorAction::ClearImportCode);
+            let imp_bg = if parsed_preview.is_some() {
+                rgba(0xff, 0xd2, 0x3f, 255)
+            } else {
+                rgba(0x3a, 0x47, 0x3e, 255)
+            };
+            let imp_fg = if parsed_preview.is_some() {
+                INK
+            } else {
+                rgba(0xb8, 0xc4, 0xbc, 200)
+            };
+            ed_btn(c, fonts, &mut ed.hitboxes, modal_x + 364, btn_y, 138, 36, "Import", imp_bg, imp_fg, EditorAction::ConfirmImportCode);
+            ed_btn(c, fonts, &mut ed.hitboxes, modal_x + 518, btn_y, 126, 36, "Cancel", rgba(0x5a, 0x26, 0x26, 255), rgba(0xff, 0xc8, 0xc8, 255), EditorAction::CloseModal);
+        }
+        EditorModal::None => {}
+    }
 }

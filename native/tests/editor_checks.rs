@@ -209,6 +209,7 @@ fn editor_creator_tools_undo_redo_and_diagnostics() {
     gs.persist_saves = false;
     let mut ed = EditorState::default();
     ed.open(&mut gs, 0);
+    ed.paint_rect(&mut gs, 5, 5, 6, 6, '.', false);
 
     // 1. Hollow Room + Undo + Redo
     let before_room = ed.grid.clone();
@@ -533,4 +534,383 @@ fn export_editor_modal_preview_png() {
     }
     writer.write_image_data(&rgba).unwrap();
     println!("Wrote {out_path}");
+}
+
+#[test]
+fn editor_mood_cycler_persists_and_fits_layout() {
+    use rex_rumble::assets::load_fredoka_font;
+    use rex_rumble::constants::MOOD_IDS;
+    use rex_rumble::levels::clean_level;
+    use rex_rumble::ui::editor::draw_editor;
+    use rex_rumble::ui::{Canvas, FontCache, UH, UW};
+
+    let mut gs = GameState::new(load_factory_levels(), Default::default(), 7);
+    gs.persist_saves = false;
+    let mut ed = EditorState::default();
+    ed.open(&mut gs, 0);
+
+    let start_mood = gs.levels[0].mood.clone();
+    let start_idx = MOOD_IDS.iter().position(|&m| m == start_mood.as_str()).unwrap_or(0);
+    ed.apply_action(&mut gs, EditorAction::CycleMood);
+    assert_eq!(gs.levels[0].mood, MOOD_IDS[(start_idx + 1) % MOOD_IDS.len()]);
+
+    // Round-trip through JSON & clean_level
+    let json: serde_json::Value = serde_json::to_value(&gs.levels[0]).expect("serialize level");
+    let cleaned = clean_level(&json, &load_factory_levels()[0]).expect("clean_level");
+    assert_eq!(cleaned.mood, gs.levels[0].mood);
+
+    // Render and confirm Row-3 hitboxes (H slider, Mood, Goal) do not overlap each other.
+    let mut fonts = FontCache::new(load_fredoka_font().unwrap());
+    let mut cv = Canvas::new(UW, UH);
+    draw_editor(&mut cv, &mut fonts, &gs, &mut ed);
+    let row3: Vec<_> = ed
+        .hitboxes
+        .iter()
+        .filter(|h| matches!(h.action, EditorAction::AdjustCeilH(_) | EditorAction::CycleMood | EditorAction::CycleGoal))
+        .collect();
+    assert_eq!(row3.len(), 3, "expected H slider, Mood, and Goal on Row 3");
+    for i in 0..row3.len() {
+        for j in (i + 1)..row3.len() {
+            let a = row3[i].rect;
+            let b = row3[j].rect;
+            let ox = a.x < b.x + b.w && a.x + a.w > b.x;
+            let oy = a.y < b.y + b.h && a.y + a.h > b.y;
+            assert!(!(ox && oy), "Row-3 hitboxes overlap: {:?} vs {:?}", a, b);
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn export_editor_mood_preview_png() {
+    use rex_rumble::assets::load_fredoka_font;
+    use rex_rumble::ui::editor::draw_editor;
+    use rex_rumble::ui::{Canvas, FontCache, UH, UW};
+
+    let mut gs = GameState::new(load_factory_levels(), Default::default(), 7);
+    gs.persist_saves = false;
+    let mut ed = EditorState::default();
+    ed.open(&mut gs, 0);
+    let mut fonts = FontCache::new(load_fredoka_font().unwrap());
+    let mut cv = Canvas::new(UW, UH);
+    draw_editor(&mut cv, &mut fonts, &gs, &mut ed);
+    let out_path = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch/vis_editor_mood.png";
+    let file = std::fs::File::create(out_path).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), UW as u32, UH as u32);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().unwrap();
+    let mut rgba = Vec::with_capacity(UW * UH * 4);
+    for &px in &cv.buf {
+        rgba.push((px & 0xff) as u8);
+        rgba.push(((px >> 8) & 0xff) as u8);
+        rgba.push(((px >> 16) & 0xff) as u8);
+        rgba.push(255);
+    }
+    writer.write_image_data(&rgba).unwrap();
+}
+
+#[test]
+fn share_code_roundtrip_and_unified_import() {
+    use rex_rumble::levels::{encode_share_code, make_share_url, parse_import_level};
+
+    let factory = load_factory_levels();
+    for lvl in &factory {
+        let code = encode_share_code(lvl);
+        assert!(code.starts_with("REX1:"), "share code must start with REX1:");
+        assert!(
+            code.len() < 4000,
+            "share code for '{}' too long for URLs: {} chars",
+            lvl.name,
+            code.len()
+        );
+        let decoded = parse_import_level(&code, &factory[0]).expect("decode REX1 code");
+        assert_eq!(decoded.name, lvl.name);
+        assert_eq!(decoded.floor, lvl.floor);
+        assert_eq!(decoded.ceil, lvl.ceil);
+        assert_eq!(decoded.mood, lvl.mood);
+        assert_eq!(decoded.goal_enum(), lvl.goal_enum());
+        assert_eq!(decoded.boss_key, lvl.boss_key);
+        assert_eq!(decoded.music, lvl.music);
+        assert_eq!(decoded.triggers.len(), lvl.triggers.len());
+        assert_eq!(decoded.grid, lvl.grid);
+
+        // Full share URL with trailing query/hash noise
+        let url = format!("{}&utm=test#top", make_share_url(lvl));
+        let from_url = parse_import_level(&url, &factory[0]).expect("decode share URL");
+        assert_eq!(from_url.grid, lvl.grid);
+        assert_eq!(from_url.name, lvl.name);
+    }
+
+    // Wrapped with whitespace & newlines
+    let code = encode_share_code(&factory[1]);
+    let wrapped = format!("Check out my floor:\n  {code}  \n");
+    let from_wrapped = parse_import_level(&wrapped, &factory[0]).expect("decode wrapped code");
+    assert_eq!(from_wrapped.name, factory[1].name);
+
+    // JSON with mood preserved
+    let json = serde_json::to_string_pretty(&factory[3]).unwrap();
+    let from_json = parse_import_level(&json, &factory[0]).expect("decode JSON");
+    assert_eq!(from_json.mood, factory[3].mood);
+    assert_eq!(from_json.grid, factory[3].grid);
+
+    // Raw ASCII grid
+    let raw_grid = factory[0].grid.join("\n");
+    let from_grid = parse_import_level(&raw_grid, &factory[0]).expect("decode raw grid");
+    assert_eq!(from_grid.grid, factory[0].grid);
+
+    // Invalid strings return None
+    assert!(parse_import_level("", &factory[0]).is_none());
+    assert!(parse_import_level("REX1:!!!not-base64!!!", &factory[0]).is_none());
+    assert!(parse_import_level("hello world", &factory[0]).is_none());
+}
+
+#[test]
+fn editor_eraser_and_export_import_modals() {
+    use rex_rumble::ui::editor::{EditorModal, EditorTextEdit, EditorTool};
+
+    let mut gs = GameState::new(load_factory_levels(), Default::default(), 9);
+    gs.persist_saves = false;
+    let mut ed = EditorState::default();
+    ed.open(&mut gs, 0);
+
+    // Eraser tool clears tiles to '.' without changing active_char
+    ed.active_char = 'O';
+    ed.apply_action(&mut gs, EditorAction::SetTool(EditorTool::Erase));
+    assert_eq!(ed.tool, EditorTool::Erase);
+    assert_eq!(ed.effective_paint_char(false), '.');
+    assert_eq!(ed.active_char, 'O');
+    ed.paint_cell(&mut gs, 2, 2, ed.effective_paint_char(false));
+    assert_eq!(ed.grid[2].chars().nth(2), Some('.'));
+
+    // Selecting a palette tile restores Brush
+    ed.apply_action(&mut gs, EditorAction::SelectTile('W'));
+    assert_eq!(ed.tool, EditorTool::Brush);
+    assert_eq!(ed.active_char, 'W');
+
+    // Export modal opens with visible compact REX1 code & URL
+    gs.levels[0].name = "Exported Canopy".to_string();
+    ed.apply_action(&mut gs, EditorAction::ExportJson);
+    assert_eq!(ed.modal, EditorModal::Export);
+    assert!(ed.export_code.starts_with("REX1:"));
+    assert!(ed.export_url.contains("?level=REX1:"));
+    let exported_code = ed.export_code.clone();
+    ed.apply_action(&mut gs, EditorAction::CloseModal);
+    assert_eq!(ed.modal, EditorModal::None);
+
+    // Import modal starts empty, rejects invalid input while staying open, then imports valid code
+    ed.apply_action(&mut gs, EditorAction::ImportJson);
+    assert_eq!(ed.modal, EditorModal::Import);
+    assert_eq!(ed.text_edit, EditorTextEdit::ImportCode);
+    assert!(ed.import_buf.is_empty());
+
+    ed.set_import_text("REX1:bad");
+    assert!(!ed.confirm_import_modal(&mut gs));
+    assert_eq!(ed.modal, EditorModal::Import);
+    assert!(!ed.modal_status_ok);
+
+    gs.levels[0].name = "Other".to_string();
+    ed.set_import_text(&exported_code);
+    assert!(ed.confirm_import_modal(&mut gs));
+    assert_eq!(ed.modal, EditorModal::None);
+    assert_eq!(ed.text_edit, EditorTextEdit::None);
+    assert_eq!(gs.levels[0].name, "Exported Canopy");
+}
+
+#[test]
+#[ignore]
+fn export_replay_and_sharing_previews() {
+    use rex_rumble::assets::load_fredoka_font;
+    use rex_rumble::storage::FloorBest;
+    use rex_rumble::ui::editor::{draw_editor, EditorPanel, EditorTool};
+    use rex_rumble::ui::menus::{draw_menu, MenuState};
+    use rex_rumble::ui::{Canvas, FontCache, UH, UW};
+    use rex_rumble::world::GameMode;
+
+    let write_png = |path: &str, px: &[u32]| {
+        let file = std::fs::File::create(path).unwrap();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), UW as u32, UH as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut wr = enc.write_header().unwrap();
+        let mut rgba = Vec::with_capacity(UW * UH * 4);
+        for &p in px {
+            rgba.push((p & 0xff) as u8);
+            rgba.push(((p >> 8) & 0xff) as u8);
+            rgba.push(((p >> 16) & 0xff) as u8);
+            rgba.push(255);
+        }
+        wr.write_image_data(&rgba).unwrap();
+    };
+    let out_dir = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch";
+    let mut fonts = FontCache::new(load_fredoka_font().unwrap());
+    let mut cv = Canvas::new(UW, UH);
+
+    let mut gs = GameState::new(load_factory_levels(), Default::default(), 7);
+    gs.persist_saves = false;
+    let mut ed = EditorState::default();
+    ed.open(&mut gs, 0);
+
+    // 1. Editor with Eraser tool active
+    ed.apply_action(&mut gs, EditorAction::SetTool(EditorTool::Erase));
+    draw_editor(&mut cv, &mut fonts, &gs, &mut ed);
+    write_png(&format!("{out_dir}/ui_editor_eraser.png"), &cv.buf);
+
+    // 2. Editor Export modal
+    ed.apply_action(&mut gs, EditorAction::ExportJson);
+    let sample_code = ed.export_code.clone();
+    draw_editor(&mut cv, &mut fonts, &gs, &mut ed);
+    write_png(&format!("{out_dir}/ui_editor_export_modal.png"), &cv.buf);
+
+    // 3. Editor Import modal with live validation preview
+    ed.apply_action(&mut gs, EditorAction::ImportJson);
+    ed.set_import_text(&sample_code);
+    draw_editor(&mut cv, &mut fonts, &gs, &mut ed);
+    write_png(&format!("{out_dir}/ui_editor_import_modal.png"), &cv.buf);
+
+    // 4. Victory / Run Summary screen
+    let mut ms = MenuState::default();
+    gs.set.floor_best = vec![
+        FloorBest { score: 2450, rank: "S".to_string() },
+        FloorBest { score: 2110, rank: "A".to_string() },
+        FloorBest { score: 2680, rank: "S".to_string() },
+        FloorBest { score: 1940, rank: "B".to_string() },
+        FloorBest { score: 3120, rank: "S".to_string() },
+        FloorBest { score: 2890, rank: "A".to_string() },
+        FloorBest { score: 3440, rank: "S".to_string() },
+    ];
+    gs.run_floors = gs.set.floor_best.iter().cloned().map(Some).collect();
+    gs.total_score = 18630;
+    gs.victory_new_record = true;
+    gs.set.unlocked_floor = 6;
+    gs.set.campaign_cleared = true;
+    gs.mode = GameMode::Victory;
+    cv.clear(0xff0b_1a13);
+    draw_menu(&mut cv, &mut fonts, &gs, &mut ms);
+    write_png(&format!("{out_dir}/ui_victory_summary.png"), &cv.buf);
+
+    // 5. Floor Select / Rank-Chase screen (partial progress so both ranked & locked states show)
+    gs.set.campaign_cleared = false;
+    gs.set.unlocked_floor = 4;
+    gs.set.floor_best[5] = FloorBest::default();
+    gs.set.floor_best[6] = FloorBest::default();
+    gs.mode = GameMode::FloorSelect;
+    ms.focus = 1;
+    cv.clear(0xff0b_1a13);
+    draw_menu(&mut cv, &mut fonts, &gs, &mut ms);
+    write_png(&format!("{out_dir}/ui_floor_select.png"), &cv.buf);
+
+    // 6. Editor Floors tab preview: tinted default grass + mud patch + wooden cabin interior with egg!
+    let mut gs2 = GameState::new(load_factory_levels(), Default::default(), 13);
+    gs2.persist_saves = false;
+    let mut ed2 = EditorState::default();
+    ed2.open(&mut gs2, 0);
+    // Paint a small wooden cabin in the open glade with an egg inside, and a mud patch in front
+    ed2.paint_rect(&mut gs2, 2, 11, 6, 15, 'W', true);
+    ed2.paint_cell(&mut gs2, 4, 11, '=');
+    ed2.paint_cell(&mut gs2, 4, 13, '$');
+    ed2.apply_action(&mut gs2, EditorAction::SetPanel(EditorPanel::Floors));
+    ed2.apply_action(&mut gs2, EditorAction::SelectFloorPaint('d')); // Wood floorboards
+    ed2.paint_rect(&mut gs2, 3, 12, 5, 14, 'd', false);
+    ed2.paint_cell(&mut gs2, 4, 11, 'd');
+    ed2.apply_action(&mut gs2, EditorAction::SelectFloorPaint('m')); // Organic mud patch
+    ed2.paint_rect(&mut gs2, 3, 7, 7, 10, 'm', false);
+    ed2.paint_cell(&mut gs2, 2, 8, 'm');
+    ed2.paint_cell(&mut gs2, 8, 9, 'm');
+    draw_editor(&mut cv, &mut fonts, &gs2, &mut ed2);
+    write_png(&format!("{out_dir}/ui_editor_floors_tab.png"), &cv.buf);
+
+    // 7. In-game 3D render showing grass -> organic mud patch -> crisp wooden cabin floor with egg inside!
+    let art = rex_rumble::assets::ArtBank::load_embedded().unwrap();
+    ed2.apply_action(&mut gs2, EditorAction::SetPanel(EditorPanel::Palette));
+    ed2.paint_cell(&mut gs2, 4, 7, '.');
+    ed2.paint_cell(&mut gs2, 4, 8, '.');
+    ed2.paint_cell(&mut gs2, 4, 9, '.');
+    ed2.paint_cell(&mut gs2, 4, 10, '.');
+    ed2.save_current(&mut gs2);
+    gs2.load_level(0, false);
+    gs2.mode = GameMode::Play;
+    gs2.player.view = 0.0;
+    gs2.player.x = 4.5;
+    gs2.player.y = 5.8;
+    gs2.player.ang = std::f32::consts::FRAC_PI_2;
+    gs2.player.update_basis();
+    if let Some(ref mut w) = gs2.world {
+        let door_idx = 11 * w.width + 4;
+        if let Some(d) = w.doors.get_mut(&door_idx) {
+            d.open = 1.0;
+        }
+    }
+    let w = gs2.world.as_ref().unwrap();
+    let cam = rex_rumble::render::camera(&gs2.player, w, 0.0);
+    let mut wbuf = vec![0u32; rex_rumble::constants::RW * rex_rumble::constants::RH];
+    let mut zbuf = [0.0f32; rex_rumble::constants::RW];
+    rex_rumble::render::render_world(
+        w,
+        &gs2.player,
+        &cam,
+        &art,
+        (&mut wbuf[..]).try_into().unwrap(),
+        &mut zbuf,
+    );
+    cv.blit_world_2x((&wbuf[..]).try_into().unwrap());
+    write_png(&format!("{out_dir}/vis_per_tile_floors_3d.png"), &cv.buf);
+}
+
+#[test]
+fn per_tile_floor_layer_paint_undo_share_and_render() {
+    use rex_rumble::levels::{encode_share_code, parse_import_level};
+    use rex_rumble::ui::editor::EditorPanel;
+    use rex_rumble::world::build_level;
+
+    let factory = load_factory_levels();
+    let mut gs = GameState::new(factory.clone(), Default::default(), 21);
+    gs.persist_saves = false;
+    let mut ed = EditorState::default();
+    ed.open(&mut gs, 0);
+
+    // Place an Egg '$' at (5, 5), then switch to Floors tab and paint Wood 'd' underneath it.
+    ed.paint_cell(&mut gs, 5, 5, '$');
+    ed.apply_action(&mut gs, EditorAction::SetPanel(EditorPanel::Floors));
+    ed.apply_action(&mut gs, EditorAction::SelectFloorPaint('d'));
+    ed.push_undo(&gs);
+    ed.paint_cell(&mut gs, 5, 5, 'd');
+    ed.paint_cell(&mut gs, 6, 5, 'm');
+    ed.end_stroke(&mut gs);
+
+    // Entity layer stays untouched while floor layer holds overrides!
+    assert_eq!(ed.grid[5].chars().nth(5), Some('$'));
+    assert_eq!(ed.floors[5].chars().nth(5), Some('d'));
+    assert_eq!(ed.floors[5].chars().nth(6), Some('m'));
+    assert_eq!(ed.floor_override_count(), 2);
+
+    // Undo / Redo restores both layers
+    ed.undo(&mut gs);
+    assert_eq!(ed.floors[5].chars().nth(5), Some('.'));
+    assert_eq!(ed.grid[5].chars().nth(5), Some('$'));
+    ed.redo(&mut gs);
+    assert_eq!(ed.floors[5].chars().nth(5), Some('d'));
+    assert_eq!(ed.floors[5].chars().nth(6), Some('m'));
+
+    // Resize preserves interior floor overrides
+    ed.resize_floor(&mut gs, 28, 28);
+    assert_eq!(ed.floors[5].chars().nth(5), Some('d'));
+    assert_eq!(ed.floors[5].chars().nth(6), Some('m'));
+
+    // REX1 share code & JSON round-trip preserve floor overrides
+    let code = encode_share_code(&gs.levels[0]);
+    let from_code = parse_import_level(&code, &factory[0]).expect("decode REX1 with floors");
+    assert_eq!(from_code.floors[5].chars().nth(5), Some('d'));
+    assert_eq!(from_code.floors[5].chars().nth(6), Some('m'));
+    let json = ed.export_json(&gs);
+    let from_json = parse_import_level(&json, &factory[0]).expect("decode JSON with floors");
+    assert_eq!(from_json.floors[5].chars().nth(5), Some('d'));
+
+    // World builds mixed_floor = true and reports exact per-tile floor_key_at
+    let mut rng = rex_rumble::math::Rng::new(9);
+    let w = build_level(0, &from_code, &mut rng);
+    assert!(w.mixed_floor);
+    assert_eq!(w.floor_key_at(5.5, 5.5), "wood");
+    assert_eq!(w.floor_key_at(6.5, 5.5), "mud");
+    assert_eq!(w.floor_key_at(4.5, 5.5), "grass");
 }

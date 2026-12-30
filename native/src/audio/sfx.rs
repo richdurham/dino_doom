@@ -404,6 +404,16 @@ pub fn play_sfx(
                     noise_fx(spawn, bus, 0.052, 0.001, 0.075, 920.0 * j, 360.0 * j, 2.6, FilterType::Bandpass, 0.0, s, r());
                     tone_fx(spawn, bus, Wave::Triangle, 165.0 * j, 115.0 * j, 0.065, 0.001, 0.065, 0.0, 520.0, 220.0, 1.8, 0.0, 0.0, 0.0, 0.0, s, 0.06, false);
                 }
+                5 => {
+                    // Warm hollow wooden floorboard knock
+                    noise_fx(spawn, bus, 0.042, 0.002, 0.068, 680.0 * j, 290.0 * j, 1.9, FilterType::Bandpass, 0.0, s, r());
+                    tone_fx(spawn, bus, Wave::Triangle, 185.0 * j, 108.0 * j, 0.048, 0.002, 0.062, 0.0, 0.0, 0.0, 0.7, 0.0, 0.0, 0.0, 0.0, s, 0.03, false);
+                }
+                6 => {
+                    // Damp earthy mud squelch
+                    noise_fx(spawn, bus, 0.095, 0.014, 0.072, 420.0 * j, 960.0 * j, 1.25, FilterType::Bandpass, 0.0, s, r());
+                    tone_fx(spawn, bus, Wave::Sine, 95.0 * j, 52.0 * j, 0.062, 0.004, 0.058, 0.0, 0.0, 0.0, 0.7, 0.0, 0.0, 0.0, 0.0, s, 0.0, false);
+                }
                 _ => {
                     // Soft grass / turf thud + faint brush
                     noise_fx(spawn, bus, 0.065, 0.008, 0.052, 520.0 * j, 220.0 * j, 0.9, FilterType::Lowpass, 0.0, s, r());

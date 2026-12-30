@@ -266,6 +266,8 @@ fn all_sfx_variants_render_finite_and_balanced() {
         SfxKind::Step(2, -1),
         SfxKind::Step(3, 1),
         SfxKind::Step(4, -1),
+        SfxKind::Step(5, 1),
+        SfxKind::Step(6, -1),
         SfxKind::Splash(true),
         SfxKind::Splash(false),
         SfxKind::Surge,
@@ -958,8 +960,12 @@ fn export_audio_audition_wavs() {
                     (2.60, SfxKind::Step(3, 1)),
                     (3.05, SfxKind::Step(4, -1)),
                     (3.35, SfxKind::Step(4, 1)),
+                    (3.80, SfxKind::Step(5, -1)),
+                    (4.10, SfxKind::Step(5, 1)),
+                    (4.55, SfxKind::Step(6, -1)),
+                    (4.85, SfxKind::Step(6, 1)),
                 ],
-                3.8,
+                5.3,
             ),
         );
     }

@@ -232,6 +232,17 @@ impl KeyBindings {
     }
 }
 
+pub fn rank_tier(rank: &str) -> u8 {
+    match rank {
+        "S" => 5,
+        "A" => 4,
+        "B" => 3,
+        "C" => 2,
+        "D" => 1,
+        _ => 0,
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FloorBest {
     pub score: u32,
@@ -256,6 +267,8 @@ pub struct SavedRun {
     #[serde(default = "default_saved_max_hp")]
     pub max_hp: f32,
     pub easy: bool,
+    #[serde(default)]
+    pub run_floors: Vec<Option<FloorBest>>,
 }
 
 fn default_behind_dist() -> f32 {
@@ -299,6 +312,10 @@ pub struct Settings {
     pub keys: KeyBindings,
     #[serde(default, rename = "floorBest")]
     pub floor_best: Vec<FloorBest>,
+    #[serde(default, rename = "unlockedFloor")]
+    pub unlocked_floor: usize,
+    #[serde(default, rename = "campaignCleared")]
+    pub campaign_cleared: bool,
     pub run: Option<SavedRun>,
 }
 
@@ -322,6 +339,8 @@ impl Default for Settings {
             check_updates: true,
             keys: KeyBindings::default(),
             floor_best: Vec::new(),
+            unlocked_floor: 0,
+            campaign_cleared: false,
             run: None,
         }
     }
@@ -340,14 +359,36 @@ impl Settings {
         } else if self.floor_best.len() > level_count {
             self.floor_best.truncate(level_count);
         }
+        let max_idx = level_count.saturating_sub(1);
+        let mut unlocked = self.unlocked_floor.min(max_idx);
+        for (i, b) in self.floor_best.iter().enumerate() {
+            if !b.rank.is_empty() {
+                unlocked = unlocked.max((i + 1).min(max_idx));
+            }
+        }
+        if self
+            .floor_best
+            .last()
+            .is_some_and(|b| !b.rank.is_empty())
+        {
+            self.campaign_cleared = true;
+            unlocked = max_idx;
+        }
         if let Some(ref mut g) = self.run {
             if g.floor == 0 || g.floor >= level_count {
                 self.run = None;
             } else {
+                unlocked = unlocked.max(g.floor);
                 g.max_roars = g.max_roars.clamp(1, max_roars);
                 g.roars = g.roars.clamp(0, g.max_roars);
+                if g.run_floors.len() < level_count {
+                    g.run_floors.resize(level_count, None);
+                } else if g.run_floors.len() > level_count {
+                    g.run_floors.truncate(level_count);
+                }
             }
         }
+        self.unlocked_floor = unlocked;
     }
 
     pub fn from_json_str(raw: &str, level_count: usize, max_roars: i32) -> Self {

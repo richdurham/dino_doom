@@ -31,6 +31,14 @@
   },
   "mud": {
     "w": 128,
+    "h": 256,
+    "unitScale": 128,
+    "flatLit": false,
+    "topPx": 64,
+    "botPx": 64
+  },
+  "mud_floor": {
+    "w": 128,
     "h": 128,
     "unitScale": 128,
     "flatLit": false
@@ -43,33 +51,43 @@
   },
   "iron": {
     "w": 128,
-    "h": 128,
+    "h": 256,
     "unitScale": 128,
-    "flatLit": false
+    "flatLit": false,
+    "topPx": 64,
+    "botPx": 64
   },
   "door": {
     "w": 128,
-    "h": 128,
+    "h": 256,
     "unitScale": 128,
-    "flatLit": false
+    "flatLit": false,
+    "topPx": 16,
+    "botPx": 112
   },
   "keydoor": {
     "w": 128,
-    "h": 128,
+    "h": 256,
     "unitScale": 128,
-    "flatLit": false
+    "flatLit": false,
+    "topPx": 16,
+    "botPx": 112
   },
   "vinedoor": {
     "w": 128,
-    "h": 128,
+    "h": 256,
     "unitScale": 128,
-    "flatLit": false
+    "flatLit": false,
+    "topPx": 16,
+    "botPx": 112
   },
   "bonegate": {
     "w": 128,
-    "h": 128,
+    "h": 256,
     "unitScale": 128,
-    "flatLit": false
+    "flatLit": false,
+    "topPx": 16,
+    "botPx": 112
   },
   "grass": {
     "w": 128,
@@ -96,6 +114,12 @@
     "flatLit": false
   },
   "wood": {
+    "w": 128,
+    "h": 128,
+    "unitScale": 128,
+    "flatLit": false
+  },
+  "wood_floor": {
     "w": 128,
     "h": 128,
     "unitScale": 128,
@@ -147,6 +171,14 @@
     "w": 256,
     "h": 256,
     "unitScale": 256,
-    "flatLit": false
+    "flatLit": false,
+    "fullHeight": true
+  },
+  "forest": {
+    "w": 256,
+    "h": 256,
+    "unitScale": 256,
+    "flatLit": false,
+    "fullHeight": true
   }
 }

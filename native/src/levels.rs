@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::assets::FACTORY_LEVELS_JSON;
-use crate::constants::{is_boss_tile, CEIL_TEXS, FLOOR_TEXS, MAX_MAP, MIN_MAP, MW, TRACK_IDS};
+use crate::constants::{
+    floor_char_to_key, is_boss_tile, CEIL_TEXS, FLOOR_TEXS, MAX_MAP, MIN_MAP, MOOD_IDS, MW,
+    TRACK_IDS,
+};
 use crate::math::clamp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -152,6 +155,10 @@ impl ExitGoal {
     }
 }
 
+fn default_mood() -> String {
+    "auto".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LevelDef {
     pub name: String,
@@ -161,6 +168,8 @@ pub struct LevelDef {
     pub sub: String,
     pub floor: String,
     pub ceil: String,
+    #[serde(default = "default_mood")]
+    pub mood: String,
     #[serde(default)]
     pub goal: Option<String>,
     #[serde(default)]
@@ -171,6 +180,8 @@ pub struct LevelDef {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub triggers: Vec<SpawnTrigger>,
     pub grid: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub floors: Vec<String>,
 }
 
 impl LevelDef {
@@ -185,18 +196,48 @@ impl LevelDef {
     pub fn level_key(&self) -> String {
         let tr_json = serde_json::to_string(&self.triggers).unwrap_or_default();
         format!(
-            "{}~{}~{}~{}~{}~{}~{}~{}~{}~{}",
+            "{}~{}~{}~{}~{}~{}~{}~{}~{}~{}~{}~{}",
             self.name,
             self.ceil_h,
             self.sub,
             self.floor,
             self.ceil,
+            self.mood,
             self.goal_enum().as_str(),
             self.boss_key,
             self.music,
             tr_json,
-            self.grid.join("|")
+            self.grid.join("|"),
+            self.floors.join("|")
         )
+    }
+}
+
+/// Resolve a level's effective biome mood preset strictly from explicit `lvl.mood` or
+/// `lvl.floor` / `lvl.ceil` / water presence (never from floor index).
+pub fn resolved_mood(lvl: &LevelDef) -> &'static str {
+    let m = lvl.mood.as_str();
+    if m != "auto" {
+        if let Some(&preset) = MOOD_IDS.iter().find(|&&id| id == m) {
+            return preset;
+        }
+    }
+    if lvl.floor == "ash" {
+        "magma"
+    } else if lvl.floor == "plate" {
+        "forge"
+    } else if lvl.floor == "tile" || lvl.ceil == "temple" {
+        "temple"
+    } else if lvl.floor == "water" && lvl.ceil != "sky" {
+        "bayou"
+    } else if lvl.ceil == "sky"
+        && (lvl.floor == "water" || lvl.grid.iter().any(|r| r.contains('D')))
+    {
+        "lake"
+    } else if lvl.ceil == "cave" {
+        "magma"
+    } else {
+        "canopy"
     }
 }
 
@@ -251,6 +292,35 @@ pub fn pad_grid(grid: &[String]) -> Vec<String> {
     pad_grid_to(grid, w, h)
 }
 
+/// Normalize an optional per-tile floor surface override grid to `(w, h)`.
+/// Returns an empty `Vec` if every cell is `'.'` (so unchanged levels stay compact).
+pub fn normalize_floors(floors: &[String], w: usize, h: usize) -> Vec<String> {
+    if floors.is_empty() {
+        return Vec::new();
+    }
+    let w = w.clamp(MIN_MAP, MAX_MAP);
+    let h = h.clamp(MIN_MAP, MAX_MAP);
+    let mut any_override = false;
+    let mut rows = Vec::with_capacity(h);
+    for y in 0..h {
+        let src = floors.get(y).map(|s| s.as_str()).unwrap_or("");
+        let mut row = String::with_capacity(w);
+        for ch in src.chars().take(w) {
+            if floor_char_to_key(ch).is_some() {
+                any_override = true;
+                row.push(ch);
+            } else {
+                row.push('.');
+            }
+        }
+        while row.chars().count() < w {
+            row.push('.');
+        }
+        rows.push(row);
+    }
+    if any_override { rows } else { Vec::new() }
+}
+
 fn sanitize_triggers(val: Option<&serde_json::Value>, w: usize, h: usize) -> Vec<SpawnTrigger> {
     let Some(arr) = val.and_then(|v| v.as_array()) else {
         return Vec::new();
@@ -303,6 +373,17 @@ pub fn clean_level(raw: &serde_json::Value, base: &LevelDef) -> Option<LevelDef>
     let grid = pad_grid(&grid_raw);
     let (gw, gh) = grid_dims(&grid);
     let triggers = sanitize_triggers(obj.get("triggers"), gw, gh);
+    let floors = obj
+        .get("floors")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            let raw_rows: Vec<String> = arr
+                .iter()
+                .map(|v| v.as_str().unwrap_or("").to_string())
+                .collect();
+            normalize_floors(&raw_rows, gw, gh)
+        })
+        .unwrap_or_default();
 
     let name = match obj.get("name").and_then(|v| v.as_str()) {
         Some(s) if !s.is_empty() => s.chars().take(40).collect(),
@@ -331,6 +412,12 @@ pub fn clean_level(raw: &serde_json::Value, base: &LevelDef) -> Option<LevelDef>
         .filter(|s| CEIL_TEXS.contains(s))
         .map(|s| s.to_string())
         .unwrap_or_else(|| base.ceil.clone());
+    let mood = obj
+        .get("mood")
+        .and_then(|v| v.as_str())
+        .filter(|s| MOOD_IDS.contains(s))
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "auto".to_string());
     let goal = obj
         .get("goal")
         .and_then(|v| v.as_str())
@@ -343,12 +430,14 @@ pub fn clean_level(raw: &serde_json::Value, base: &LevelDef) -> Option<LevelDef>
                 sub: String::new(),
                 floor: String::new(),
                 ceil: String::new(),
+                mood: default_mood(),
                 goal: None,
                 boss: legacy_boss,
                 boss_key: false,
                 music: String::new(),
                 triggers: triggers.clone(),
                 grid: grid.clone(),
+                floors: Vec::new(),
             };
             goal_of(&tmp)
         });
@@ -369,11 +458,302 @@ pub fn clean_level(raw: &serde_json::Value, base: &LevelDef) -> Option<LevelDef>
         sub,
         floor,
         ceil,
+        mood,
         goal: Some(goal.as_str().to_string()),
         boss: None,
         boss_key,
         music,
         triggers,
         grid,
+        floors,
     })
+}
+
+pub const WEB_SHARE_BASE_URL: &str = "https://richdurham.github.io/dino_doom/";
+const B64URL_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+fn b64url_encode(input: &[u8]) -> String {
+    let mut out = String::with_capacity((input.len() * 4).div_ceil(3));
+    let mut i = 0;
+    while i < input.len() {
+        let b0 = input[i] as u32;
+        let b1 = if i + 1 < input.len() { input[i + 1] as u32 } else { 0 };
+        let b2 = if i + 2 < input.len() { input[i + 2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(B64URL_ALPHABET[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(B64URL_ALPHABET[((triple >> 12) & 0x3f) as usize] as char);
+        if i + 1 < input.len() {
+            out.push(B64URL_ALPHABET[((triple >> 6) & 0x3f) as usize] as char);
+        }
+        if i + 2 < input.len() {
+            out.push(B64URL_ALPHABET[(triple & 0x3f) as usize] as char);
+        }
+        i += 3;
+    }
+    out
+}
+
+fn b64url_val(b: u8) -> Option<u32> {
+    match b {
+        b'A'..=b'Z' => Some((b - b'A') as u32),
+        b'a'..=b'z' => Some((b - b'a' + 26) as u32),
+        b'0'..=b'9' => Some((b - b'0' + 52) as u32),
+        b'-' | b'+' => Some(62),
+        b'_' | b'/' => Some(63),
+        _ => None,
+    }
+}
+
+fn b64url_decode(input: &str) -> Option<Vec<u8>> {
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
+        .collect();
+    if clean.is_empty() || clean.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity((clean.len() * 3) / 4);
+    let mut i = 0;
+    while i < clean.len() {
+        let v0 = b64url_val(clean[i])?;
+        let v1 = b64url_val(clean[i + 1])?;
+        let v2 = if i + 2 < clean.len() { b64url_val(clean[i + 2])? } else { 0 };
+        let v3 = if i + 3 < clean.len() { b64url_val(clean[i + 3])? } else { 0 };
+        let triple = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+        out.push(((triple >> 16) & 0xff) as u8);
+        if i + 2 < clean.len() {
+            out.push(((triple >> 8) & 0xff) as u8);
+        }
+        if i + 3 < clean.len() {
+            out.push((triple & 0xff) as u8);
+        }
+        i += 4;
+    }
+    Some(out)
+}
+
+fn rle_encode_grid(grid: &[String]) -> String {
+    let mut out = String::new();
+    for (ri, row) in grid.iter().enumerate() {
+        if ri > 0 {
+            out.push('/');
+        }
+        let chars: Vec<char> = row.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            let ch = chars[i];
+            let mut run = 1usize;
+            if !ch.is_ascii_digit() && ch != '/' {
+                while i + run < chars.len() && chars[i + run] == ch {
+                    run += 1;
+                }
+            }
+            if run >= 2 {
+                out.push_str(&run.to_string());
+                out.push(ch);
+            } else {
+                out.push(ch);
+            }
+            i += run;
+        }
+    }
+    out
+}
+
+fn rle_decode_grid(encoded: &str, w: usize, h: usize) -> Option<Vec<String>> {
+    if !(MIN_MAP..=MAX_MAP).contains(&w) || !(MIN_MAP..=MAX_MAP).contains(&h) {
+        return None;
+    }
+    let parts: Vec<&str> = encoded.split('/').collect();
+    if !(MIN_MAP..=MAX_MAP).contains(&parts.len()) {
+        return None;
+    }
+    let mut rows = Vec::with_capacity(h);
+    for row_str in parts.iter().take(h) {
+        let mut row = String::with_capacity(w);
+        let mut count = 0usize;
+        for ch in row_str.chars() {
+            if ch.is_ascii_digit() {
+                count = (count * 10 + (ch as u8 - b'0') as usize).min(MAX_MAP);
+            } else {
+                let n = if count == 0 { 1 } else { count.min(MAX_MAP) };
+                for _ in 0..n {
+                    if row.chars().count() >= w {
+                        break;
+                    }
+                    row.push(ch);
+                }
+                count = 0;
+            }
+        }
+        while row.chars().count() < w {
+            row.push('.');
+        }
+        rows.push(row);
+    }
+    while rows.len() < h {
+        rows.push(".".repeat(w));
+    }
+    Some(rows)
+}
+
+/// Encode a level into a compact, URL-safe `REX1:...` share code.
+pub fn encode_share_code(lvl: &LevelDef) -> String {
+    let padded = pad_grid(&lvl.grid);
+    let (w, h) = grid_dims(&padded);
+    let mut map = serde_json::Map::new();
+    map.insert("v".to_string(), serde_json::json!(1));
+    map.insert("n".to_string(), serde_json::json!(lvl.name));
+    if !lvl.sub.is_empty() {
+        map.insert("s".to_string(), serde_json::json!(lvl.sub));
+    }
+    map.insert("f".to_string(), serde_json::json!(lvl.floor));
+    map.insert("c".to_string(), serde_json::json!(lvl.ceil));
+    let rounded_h = (lvl.ceil_h * 100.0).round() / 100.0;
+    map.insert("h".to_string(), serde_json::json!(rounded_h));
+    if lvl.mood != "auto" {
+        map.insert("m".to_string(), serde_json::json!(lvl.mood));
+    }
+    let goal = lvl.goal_enum().as_str();
+    if goal != "none" {
+        map.insert("o".to_string(), serde_json::json!(goal));
+    }
+    if lvl.boss_key {
+        map.insert("k".to_string(), serde_json::json!(true));
+    }
+    map.insert("u".to_string(), serde_json::json!(lvl.music));
+    if !lvl.triggers.is_empty() {
+        if let Ok(tv) = serde_json::to_value(&lvl.triggers) {
+            map.insert("t".to_string(), tv);
+        }
+    }
+    map.insert("w".to_string(), serde_json::json!(w));
+    map.insert("r".to_string(), serde_json::json!(h));
+    map.insert("g".to_string(), serde_json::json!(rle_encode_grid(&padded)));
+    let norm_floors = normalize_floors(&lvl.floors, w, h);
+    if !norm_floors.is_empty() {
+        map.insert("fl".to_string(), serde_json::json!(rle_encode_grid(&norm_floors)));
+    }
+    let json = serde_json::to_string(&serde_json::Value::Object(map)).unwrap_or_default();
+    format!("REX1:{}", b64url_encode(json.as_bytes()))
+}
+
+/// Build a playable GitHub Pages share URL containing the compact `REX1:` code.
+pub fn make_share_url(lvl: &LevelDef) -> String {
+    format!("{WEB_SHARE_BASE_URL}?level={}", encode_share_code(lvl))
+}
+
+/// Decode a `REX1:` share code (also accepts full share URLs or wrapped text containing `REX1:`).
+pub fn decode_share_code(raw: &str, base: &LevelDef) -> Option<LevelDef> {
+    let start = raw.find("REX1:")?;
+    let tail = &raw[start + 5..];
+    // Stop at URL query/fragment delimiters so pasted URLs parse cleanly.
+    let end = tail.find(['&', '#']).unwrap_or(tail.len());
+    let payload_str: String = tail[..end]
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace())
+        .collect();
+    let bytes = b64url_decode(&payload_str)?;
+    let val: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let obj = val.as_object()?;
+    if obj.get("v").and_then(|v| v.as_u64()) != Some(1) {
+        return None;
+    }
+    let w = obj.get("w").and_then(|v| v.as_u64())? as usize;
+    let h = obj.get("r").and_then(|v| v.as_u64())? as usize;
+    let g_str = obj.get("g").and_then(|v| v.as_str())?;
+    let grid = rle_decode_grid(g_str, w, h)?;
+
+    let mut std_obj = serde_json::Map::new();
+    std_obj.insert("grid".to_string(), serde_json::json!(grid));
+    if let Some(v) = obj.get("n") {
+        std_obj.insert("name".to_string(), v.clone());
+    }
+    if let Some(v) = obj.get("s") {
+        std_obj.insert("sub".to_string(), v.clone());
+    } else {
+        std_obj.insert("sub".to_string(), serde_json::json!(""));
+    }
+    if let Some(v) = obj.get("f") {
+        std_obj.insert("floor".to_string(), v.clone());
+    }
+    if let Some(v) = obj.get("c") {
+        std_obj.insert("ceil".to_string(), v.clone());
+    }
+    if let Some(v) = obj.get("h") {
+        std_obj.insert("ceilH".to_string(), v.clone());
+    }
+    if let Some(v) = obj.get("m") {
+        std_obj.insert("mood".to_string(), v.clone());
+    } else {
+        std_obj.insert("mood".to_string(), serde_json::json!("auto"));
+    }
+    if let Some(v) = obj.get("o") {
+        std_obj.insert("goal".to_string(), v.clone());
+    } else {
+        std_obj.insert("goal".to_string(), serde_json::json!("none"));
+    }
+    if let Some(v) = obj.get("k") {
+        std_obj.insert("bossKey".to_string(), v.clone());
+    } else {
+        std_obj.insert("bossKey".to_string(), serde_json::json!(false));
+    }
+    if let Some(v) = obj.get("u") {
+        std_obj.insert("music".to_string(), v.clone());
+    }
+    if let Some(v) = obj.get("t") {
+        std_obj.insert("triggers".to_string(), v.clone());
+    } else {
+        std_obj.insert("triggers".to_string(), serde_json::json!([]));
+    }
+    if let Some(fl_str) = obj.get("fl").and_then(|v| v.as_str()) {
+        if let Some(fl_grid) = rle_decode_grid(fl_str, w, h) {
+            std_obj.insert("floors".to_string(), serde_json::json!(fl_grid));
+        }
+    }
+    clean_level(&serde_json::Value::Object(std_obj), base)
+}
+
+/// Unified level importer accepting `REX1:` codes, share URLs, level JSON objects,
+/// JSON grid arrays, or raw 16..32 ASCII grid lines.
+pub fn parse_import_level(raw: &str, base: &LevelDef) -> Option<LevelDef> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("REX1:") {
+        return decode_share_code(trimmed, base);
+    }
+    match serde_json::from_str::<serde_json::Value>(trimmed) {
+        Ok(serde_json::Value::Array(arr)) if (MIN_MAP..=MAX_MAP).contains(&arr.len()) => {
+            let mut lvl = base.clone();
+            let grid_raw: Vec<String> = arr
+                .iter()
+                .map(|v| v.as_str().unwrap_or("").to_string())
+                .collect();
+            let (gw, gh) = grid_dims(&grid_raw);
+            lvl.grid = pad_grid_to(&grid_raw, gw, gh);
+            Some(lvl)
+        }
+        Ok(val) => clean_level(&val, base),
+        Err(_) => {
+            let lines: Vec<String> = trimmed
+                .lines()
+                .map(|l| {
+                    l.trim()
+                        .trim_matches(|c| c == '"' || c == '\'' || c == ',')
+                        .to_string()
+                })
+                .filter(|l| !l.is_empty())
+                .collect();
+            if (MIN_MAP..=MAX_MAP).contains(&lines.len()) {
+                let mut lvl = base.clone();
+                lvl.grid = pad_grid(&lines);
+                Some(lvl)
+            } else {
+                None
+            }
+        }
+    }
 }
