@@ -390,6 +390,10 @@ body {
   width: 132px;
   height: 132px;
   border-radius: 10px;
+  border: 2px solid var(--border-col);
+  background: #102016;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 .dino-card h3 { margin-bottom: 4px; }
 .dino-card .tag {
@@ -509,17 +513,18 @@ body {
     </div>
   </section>
 
-  <p class="lede">Rex Rumble is a retro first-person action game in the spirit of <i>Wolfenstein 3D</i> and <i>Doom</i>, except that you are the dinosaur. Claw, bite and roar your way through forests, swamps, lava caves and a golden throne room, earn per-level scores and ranks, toggle between first- and third-person view with <kbd style="background:#1e3122;border:1px solid #36553b;border-radius:4px;padding:1px 6px;font-size:0.8rem">V</kbd>, and reach the green footprint that leads down to the next floor.</p>
-  <p class="lede">This page runs the same pixel-retro <b>Rust</b> engine as the desktop builds, compiled straight to WebAssembly. Prefer native speed? Grab macOS, Windows, or Linux builds from <a href="https://github.com/richdurham/dino_doom/actions" target="_blank" rel="noopener" style="color: var(--accent-gold)">GitHub</a> (or try the legacy single-file <a href="rex-rumble.html" download style="color: var(--accent-gold)">rex-rumble.html</a>).</p>
+  <p class="lede">Rex Rumble is a retro first- and third-person action game in the spirit of <i>Wolfenstein 3D</i> and <i>Doom</i>, except that you are the dinosaur. Claw, parry, bite and roar your way through forests, ruins, swamps, lava caves, a golden throne room and an iron forge. Chase <b>S-ranks</b> across <b>Floor Select</b>, finish with a <b>Run Summary</b>, toggle between 1st- and 3rd-person cameras with <kbd style="background:#1e3122;border:1px solid #36553b;border-radius:4px;padding:1px 6px;font-size:0.8rem">V</kbd>, and follow the live <b>Goal</b> bar at the top of the screen to unlock each exit footprint.</p>
+  <p class="lede">This page runs the same pixel-retro <b>Rust</b> engine as the desktop builds, compiled straight to WebAssembly. Prefer native speed? Grab macOS, Windows, or Linux builds from <a href="https://github.com/richdurham/dino_doom/releases/latest" target="_blank" rel="noopener" style="color: var(--accent-gold)">GitHub Releases</a> — desktop builds include a built-in update checker. Includes an optional <b>Easier mode</b> with scaled scoring and shareable custom floors via <kbd style="background:#1e3122;border:1px solid #36553b;border-radius:4px;padding:1px 6px;font-size:0.8rem">?level=REX1:…</kbd> links.</p>
 
   <h2 class="section-title">How to play</h2>
-  <p class="lede">Every dino flashes <b>red</b> while it winds up an attack. Step out of its line, then punish it.</p>
+  <p class="lede">Every dino flashes <b>bright amber</b> while winding up an attack. Time your strikes to parry, stagger and punish.</p>
   <ul class="tips">
-    <li><b>Claw</b> is fast and wide. It hits up to three dinos at once, and lands early enough to knock a dino off a strike it has already started.</li>
-    <li><b>Bite</b> is slow and roots you to the spot, but it does double damage to a dino already committed to its own move. Biting into the red flash beats swinging on reflex.</li>
-    <li><b>Roar</b> freezes every dino near you. You carry up to three; stars give you more.</li>
-    <li><b>Deep water</b> is the dark blue. Out of your depth your eyes are at the surface and you swim at half pace, so only go in when you must.</li>
-    <li><b>Golden eggs</b> are points, and each floor hides most of them. <b>Meat</b> heals you. The <b>green footprint</b> is the way out, though on some floors it only appears once the boss is beaten.</li>
+    <li><b>Claw</b> is fast and wide. It hits up to three dinos at once, and landing it into an enemy wind-up <b>parries &amp; interrupts</b> them into a golden dizzy stagger window.</li>
+    <li><b>Bite</b> is heavy and roots you for a beat, dealing huge crunching punish damage to winding-up or parried dinos. Claw → Parry → Bite is the core rhythm.</li>
+    <li><b>Roar</b> freezes every dino nearby and recharges dynamically through combat as your star meter fills. Find <b>Star Containers</b> to expand max Roars (1→3) and <b>Heart Containers</b> to expand max Hearts.</li>
+    <li><b>Doors</b> open when you bump or strike them, and close automatically behind you. Keep an eye on the live <b>Goal</b> pill under the floor name (and on the Pause screen) for exit and key-gate progress.</li>
+    <li><b>Deep water</b> is the dark blue. Out of your depth your eyes sit at the surface and you swim at half pace, so watch for mosasaurs before wading in.</li>
+    <li><b>Golden eggs</b> are points, and <b>meat</b> heals you. Each floor ranks your run (S–D) based on eggs, damage, interrupts, punishes, roar stuns and time par.</li>
   </ul>
   <div class="grid-cols">
     <div class="card">
@@ -544,12 +549,12 @@ body {
           <tr><th>Action</th><th>Key / input</th></tr>
         </thead>
         <tbody>
-          <tr><td>Claw</td><td>Left click or <kbd>Shift</kbd></td></tr>
+          <tr><td>Claw</td><td>Left click or <kbd>Shift</kbd> (L/R Shift supported)</td></tr>
           <tr><td>Bite</td><td>Right click or <kbd>Space</kbd></td></tr>
           <tr><td>Roar</td><td><kbd>R</kbd></td></tr>
           <tr><td>Toggle 1st / 3rd person</td><td><kbd>V</kbd></td></tr>
-          <tr><td>Pause and level editor</td><td><kbd>Esc</kbd> or <kbd>P</kbd></td></tr>
-          <tr><td>Music on and off</td><td><kbd>M</kbd></td></tr>
+          <tr><td>Pause &amp; level editor</td><td><kbd>Esc</kbd> or <kbd>P</kbd></td></tr>
+          <tr><td>Music on / off</td><td><kbd>M</kbd></td></tr>
           <tr><td>Remap any key</td><td>Settings → Controls</td></tr>
         </tbody>
       </table>
@@ -567,6 +572,7 @@ body {
           <tr><td>Claw</td><td><kbd>RT</kbd>, <kbd>RB</kbd> or <kbd>X</kbd></td></tr>
           <tr><td>Bite</td><td><kbd>LT</kbd>, <kbd>LB</kbd> or <kbd>A</kbd></td></tr>
           <tr><td>Roar</td><td><kbd>Y</kbd></td></tr>
+          <tr><td>Toggle view / Music</td><td><kbd>L3</kbd> / <kbd>Back</kbd></td></tr>
           <tr><td>Pause</td><td><kbd>Start</kbd></td></tr>
         </tbody>
       </table>
@@ -582,8 +588,8 @@ body {
           <tr><td>Walk</td><td>Drag anywhere on the left half. A stick appears under your thumb.</td></tr>
           <tr><td>Look around</td><td>Drag on the right half, up and down too</td></tr>
           <tr><td>Claw, bite, roar</td><td>The buttons at the bottom right</td></tr>
-          <tr><td>Pause / view</td><td>The <kbd>II</kbd> and <kbd>View</kbd> buttons, top left</td></tr>
-          <tr><td>Best view</td><td>Turn sideways, and tap <b>Full window</b> above</td></tr>
+          <tr><td>Pause / view / fullscreen</td><td><kbd>II</kbd>, <kbd>View</kbd>, and <kbd>⛶</kbd> (top left)</td></tr>
+          <tr><td>Best view (iPhone)</td><td><b>Share → Add to Home Screen</b> for zero browser tabs</td></tr>
         </tbody>
       </table>
     </div>
@@ -597,6 +603,8 @@ body {
         <tbody>
           <tr><td>Switch grid / toolbar</td><td><kbd>Tab</kbd> (or <kbd>Y</kbd> on pad)</td></tr>
           <tr><td>Paint / erase cell</td><td><kbd>Space</kbd> / <kbd>X</kbd> or mouse</td></tr>
+          <tr><td>Floors surface layer</td><td><kbd>N</kbd> (Floors tab)</td></tr>
+          <tr><td>Undo / Redo</td><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></td></tr>
           <tr><td>Cycle brush</td><td><kbd>[</kbd> / <kbd>]</kbd> or <kbd>Q</kbd> / <kbd>E</kbd></td></tr>
           <tr><td>Playtest floor</td><td><kbd>F5</kbd> (or <kbd>Start</kbd>)</td></tr>
           <tr><td>Fullscreen</td><td><kbd>F11</kbd> or Settings</td></tr>
@@ -641,12 +649,12 @@ body {
     <div class="card dino-card">
       <img src="media/roster/king.gif" alt="The Bone King walks toward you and turns all the way around" loading="lazy">
       <div><span class="tag">Boss</span><h3>The Bone King</h3>
-      <p>The colossal ruler of the Bone Throne, with a huge reach and a crown-guard of dinos.</p></div>
+      <p>The colossal ruler of the Bone Throne, with a huge reach and a crown-guard of dinos. Below half health he enters an enraged phase with faster charges and earth-shaking stomp shockwaves.</p></div>
     </div>
     <div class="card dino-card">
       <img src="media/roster/spino.gif" alt="The Robo-Spinosaurus walks toward you and turns all the way around" loading="lazy">
       <div><span class="tag">Final boss</span><h3>The Robo-Spinosaurus</h3>
-      <p>A steel spinosaurus with a furnace for a heart and cannons for arms. When it breathes in, its belly and sail blaze: get behind a pillar before it sweeps the arena with fire. Too close, and both cannons come up with a whine and blast you across the room. Below half health it overheats and gets faster.</p></div>
+      <p>A steel spinosaurus with a furnace for a heart and cannons for arms. When it breathes in, its belly and sail blaze: get behind a pillar before it sweeps the arena with fire. Too close, and both cannons blast you across the room. Below half health it overheats and drops the gate key when defeated.</p></div>
     </div>
   </div>
 
@@ -655,42 +663,42 @@ body {
     <div class="card shot-card">
       <img src="media/biomes/biome-verdant-canopy.jpg" alt="Raptors and a pterosaur among the pines of the Verdant Canopy" loading="lazy">
       <div class="body"><h3>Verdant Canopy</h3>
-      <p>Open primeval forest under a wide blue sky. The walls are trees, the doors are gaps in the thicket, and the eggs are tucked into nests.</p></div>
+      <p>Open primeval forest under a wide blue sky. Tall layered pine walls, wildflowers, and a calm opening glade that lets you find your footing before spotting a lone scout raptor ahead.</p></div>
     </div>
     <div class="card shot-card">
-      <img src="media/biomes/biome-fernback-ruins.jpg" alt="A triceratops among the stone pillars of the Fernback Ruins" loading="lazy">
+      <img src="media/biomes/biome-fernback-ruins.jpg" alt="A triceratops among the mossy ruins and wooden structures of Fernback Ruins" loading="lazy">
       <div class="body"><h3>Fernback Ruins</h3>
-      <p>Ancient stone pillars overgrown with pines and hanging vine curtains.</p></div>
+      <p>A winding outdoor ruin maze of mossy stone, timber buildings and brick courtyards overgrown with pines and vines — watch for charging horns around tight corners.</p></div>
     </div>
     <div class="card shot-card">
-      <img src="media/biomes/biome-murky-bayou.jpg" alt="The Carnotaurus across the water of the Murky Bayou" loading="lazy">
+      <img src="media/biomes/biome-murky-bayou.jpg" alt="Swamp water, mud banks, cypress trees and bone gate in Murky Bayou" loading="lazy">
       <div class="body"><h3>Murky Bayou</h3>
-      <p>A cypress swamp with a bone gate, a fossil key, and the Carnotaurus standing guard. The way out only appears once it falls.</p></div>
+      <p>Deep swamp water, root-laced mudbanks, a skull-crested bone gate, a fossil key and the Carnotaurus standing guard. The exit appears only once it falls.</p></div>
     </div>
     <div class="card shot-card">
-      <img src="media/biomes/biome-glassmere-lake.jpg" alt="A mosasaurus swimming straight at you across Glassmere Lake, seen from the surface of the water" loading="lazy">
+      <img src="media/biomes/biome-glassmere-lake.jpg" alt="A mosasaurus swimming straight across Glassmere Lake under a pine shoreline" loading="lazy">
       <div class="body"><h3>Glassmere Lake</h3>
-      <p>Wide waters, circling mosasaurs, and a bone-locked exit gate. The horned Carnotaurus lurks along the far shore guarding the key.</p></div>
+      <p>Wide shimmering waters, circling mosasaurs and a bone-locked exit gate. The horned Carnotaurus lurks along the far shore guarding the key.</p></div>
     </div>
     <div class="card shot-card">
-      <img src="media/biomes/biome-bubbling-basalt.jpg" alt="A triceratops in the lava caves of Bubbling Basalt" loading="lazy">
+      <img src="media/biomes/biome-bubbling-basalt.jpg" alt="Glowing lava halls and volcanic ash in Bubbling Basalt" loading="lazy">
       <div class="body"><h3>Bubbling Basalt</h3>
-      <p>Volcanic caverns, ash floors, glowing lava walls, and a raptor pack that likes the heat.</p></div>
+      <p>Tight volcanic magma halls, drifting ash, glowing lava walls, chained raptor ambushes and a locked gate overlooking the exit.</p></div>
     </div>
     <div class="card shot-card">
-      <img src="media/biomes/biome-bone-throne.jpg" alt="The Bone King in his golden throne room" loading="lazy">
+      <img src="media/biomes/biome-bone-throne.jpg" alt="The Bone King in his golden temple arena" loading="lazy">
       <div class="body"><h3>The Bone Throne</h3>
-      <p>A golden temple arena, and the showdown with the Bone King.</p></div>
+      <p>A grand golden temple arena sealed behind towering vault key doors — and the showdown with the Bone King.</p></div>
     </div>
     <div class="card shot-card">
-      <img src="media/biomes/biome-iron-forge.jpg" alt="The Robo-Spinosaurus in the Iron Forge" loading="lazy">
+      <img src="media/biomes/biome-iron-forge.jpg" alt="The Robo-Spinosaurus in the riveted steel halls of The Iron Forge" loading="lazy">
       <div class="body"><h3>The Iron Forge</h3>
-      <p>Riveted iron, steel floors and lava pillars to hide behind. The exit is sealed behind a key gate, and the Robo-Spinosaurus carries the key.</p></div>
+      <p>Riveted iron walls with caution baseboards, diamond-plate floors and lava pillars for cover. Defeat the Robo-Spinosaurus to claim the final gate key.</p></div>
     </div>
   </div>
 
   <h2 class="section-title">Music and sound</h2>
-  <p class="lede">All of it is synthesized live in your browser: there are no music files. Every floor has a soundtrack, and it builds while dinos are actually hunting you, speeding up a little once the hunt is properly on. A boss brings its own theme. And the places make their own sounds: lava roars and bubbles, iron hums and clanks, mud gurgles and hides frogs, trees rustle, gold rings faintly and water laps around you, each one louder the closer you get and coming from the side it's on.</p>
+  <p class="lede">All of it is synthesized live in your browser: there are no music files. Every floor has a dynamic soundtrack that builds while dinos hunt you, speeding up when combat heats up, and every species has its own distinct vocalizations. You also get <b>terrain-aware footsteps</b> (grass, shallow/deep water, mud, wood, stone, ash and metal), <b>container upgrade fanfares</b>, and <b>spatial tile ambience</b> — lava bubbles, iron clanks, frogs croak, trees rustle, gold shimmers and water laps from the direction of each tile.</p>
   <div class="card track-list" style="margin-top: 16px;">
     <table class="controls-table">
       <thead>
@@ -698,28 +706,29 @@ body {
       </thead>
       <tbody>
         <tr><td>Apex Stomp</td><td>Title screen: upright bass, acoustic dobro, drums and horn melody</td><td>Startup &amp; menus</td></tr>
-        <tr><td>Jungle Drums</td><td>Congas, clave and a marimba under the canopy, a wooden flute, birds overhead</td><td>Verdant Canopy</td></tr>
-        <tr><td>Misty Ferns</td><td>Ambient: slow pads, a kalimba wandering in the echo, wind, crickets, something huge calling far off</td><td>Fernback Ruins and Glassmere Lake</td></tr>
+        <tr><td>Jungle Drums</td><td>Congas, clave and marimba under the canopy, wooden flute, birds overhead</td><td>Verdant Canopy</td></tr>
+        <tr><td>Rex Riff</td><td>Driving marimba, upright bass, bowed strings and a swung drum kit</td><td>Fernback Ruins</td></tr>
         <tr><td>Bayou Haze</td><td>A slow swampy shuffle: upright bass, a dobro on the blues scale, bullfrogs and cicadas</td><td>Murky Bayou</td></tr>
-        <tr><td>Magma Chamber</td><td>A deep rumble, taiko drums, a distorted riff, bubbling lava and steam</td><td>Bubbling Basalt</td></tr>
-        <tr><td>Sunken Temple</td><td>Ancient magic: a droning tanpura, temple bells, a ritual drum, a choir and a snake-charmer reed</td><td>The Bone Throne</td></tr>
+        <tr><td>Misty Ferns</td><td>Ambient: slow pads, a kalimba wandering in the echo, wind and crickets</td><td>Glassmere Lake</td></tr>
+        <tr><td>Magma Chamber</td><td>Deep rumble, taiko drums, a distorted riff, bubbling lava and steam</td><td>Bubbling Basalt</td></tr>
+        <tr><td>Sunken Temple</td><td>Ancient magic: droning tanpura, temple bells, ritual drum, choir and reed</td><td>The Bone Throne</td></tr>
         <tr><td>Iron Forge</td><td>Pistons, a hammer on the anvil, clockwork and a growling bass</td><td>The Iron Forge</td></tr>
         <tr><td>Apex Predator</td><td>The boss fight: pounding drums, brass stabs and a horn theme</td><td>Any floor, once a boss notices you</td></tr>
-        <tr><td>Rex Riff</td><td>The original stomp: a bass riff, a drum kit and a square-wave tune</td><td>Pick it in the editor</td></tr>
-        <tr><td>Silence</td><td>No music, just the dinos</td><td>Pick it in the editor</td></tr>
+        <tr><td>Silence</td><td>No music, just the dinos and your footsteps</td><td>Pick it in the editor</td></tr>
       </tbody>
     </table>
   </div>
 
   <h2 class="section-title">Build your own floors</h2>
-  <img class="editor-shot" src="media/editor.jpg" alt="The level editor open on the Murky Bayou: floor settings along the top, the 24 by 24 grid, and the tile palette on the right" loading="lazy">
-  <p class="lede">The level editor is built into the game. Open it from the title screen, or press <kbd style="background:#1e3122;border:1px solid #36553b;border-radius:4px;padding:1px 6px;font-size:0.8rem">Esc</kbd> while playing and choose <b>Edit this floor</b>.</p>
+  <img class="editor-shot" src="media/editor.jpg" alt="The built-in level editor showing the pixel-art toolbar, palette, Floors tab, validation bar and map grid" loading="lazy">
+  <p class="lede">The level editor is built right into the game. Open it from the title screen, or press <kbd style="background:#1e3122;border:1px solid #36553b;border-radius:4px;padding:1px 6px;font-size:0.8rem">Esc</kbd> while playing and choose <b>Edit this floor</b>.</p>
   <ul class="feature-list" style="margin-top: 12px;">
-    <li><b>Paint</b> walls, doors, trees, dinos, bosses, eggs, keys and pickups onto the 24×24 grid, with a mouse or a finger.</li>
-    <li><b>Set the mood</b>: floor and ceiling textures, the ceiling height, and the floor's music. Press <b>Listen</b> to hear a track right there. The tiles bring their own sounds with them, so painting lava gives you lava to hear.</li>
-    <li><b>Choose the exit's goal</b>: the footprint can be there from the start, or appear only once you beat the boss, scare off every dino, or find every egg.</li>
-    <li><b>It checks your work</b> as you paint: a tree plugging a one-tile passage, an exit you can't reach, a walled-in boss, or a key locked behind its own gate.</li>
-    <li><b>Playtest</b> in one click. <b>Export</b> a floor to share it, and <b>Import</b> one someone sent you. Your changes are saved in your browser.</li>
+    <li><b>Paint &amp; Erase</b> walls, doors, trees, dinos, bosses, eggs, keys, heart/star containers and pickups onto flexible <b>12×12 up to 36×36</b> grids, using the <b>Eraser</b> (<kbd style="background:#1e3122;border:1px solid #36553b;border-radius:4px;padding:1px 6px;font-size:0.8rem">X</kbd>) and full <b>Undo / Redo</b>.</li>
+    <li><b>Per-tile Floors layer</b> (<kbd style="background:#1e3122;border:1px solid #36553b;border-radius:4px;padding:1px 6px;font-size:0.8rem">N</kbd>): paint mud patches, shallow/deep water, ash, stone tile, steel plate or wooden cabin interiors directly over any base floor — with smart edge blending, matching footsteps and automatic surface-aware ground litter.</li>
+    <li><b>Mood, lighting &amp; music</b>: set ceiling height, sky/ceiling texture, per-level <b>Mood</b> fog &amp; lighting tint, and music track. Press <b>Listen</b> to preview any track in place.</li>
+    <li><b>Spawn Triggers &amp; Goals</b>: configure exit goals (Always open, Defeat boss, All dinos, All eggs), boss-key gates, and chained ambush or boss-drop triggers.</li>
+    <li><b>Live validation</b>: catches blocked passages, unreachable dinos or pickups, door gaps, walled-in bosses, or keys locked behind their own gate before you play.</li>
+    <li><b>Export &amp; Share</b>: generate compact <b><code>REX1:</code> share codes</b> and playable web links (<kbd style="background:#1e3122;border:1px solid #36553b;border-radius:4px;padding:1px 6px;font-size:0.8rem">?level=…</kbd>) in visible copy/paste modals — paste a friend's link or code to play immediately without overwriting your campaign.</li>
   </ul>
 
   <footer class="footer">

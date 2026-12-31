@@ -4423,3 +4423,208 @@ fn render_goal_hud_and_pause_previews() {
         write_png(&format!("{out_dir}/goal_pause_screen.png"), &c);
     }
 }
+
+#[test]
+#[ignore]
+fn export_website_media() {
+    use rex_rumble::assets::load_fredoka_font;
+    use rex_rumble::ui::editor::{draw_editor, EditorState};
+    use rex_rumble::ui::hud::draw_hud;
+    use rex_rumble::ui::{Canvas, FontCache, UH, UW};
+
+    let out_dir = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch/web_media";
+    std::fs::create_dir_all(out_dir).expect("mkdir web_media");
+    let art = ArtBank::load_embedded().expect("art bank");
+    let mut fc = FontCache::new(load_fredoka_font().expect("font"));
+    let write_png = |path: &str, c: &Canvas| {
+        let file = std::fs::File::create(path).expect("create png");
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), c.w as u32, c.h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().expect("png header");
+        let bytes: Vec<u8> = c.buf.iter().flat_map(|p| p.to_le_bytes()).collect();
+        writer.write_image_data(&bytes).expect("png write");
+    };
+
+    let mut snap = |gs: &GameState, name: &str| {
+        let mut buf = vec![0u32; RW * RH];
+        let mut zbuf = [0.0f32; RW];
+        let w = gs.world.as_ref().unwrap();
+        let cam = camera(&gs.player, w, 0.0);
+        render_world(w, &gs.player, &cam, &art, (&mut buf[..]).try_into().unwrap(), &mut zbuf);
+        let mut c = Canvas::new(UW, UH);
+        c.blit_world_2x((&buf[..]).try_into().unwrap());
+        draw_hud(&mut c, &mut fc, &art, gs);
+        write_png(&format!("{out_dir}/{name}.png"), &c);
+    };
+
+    // 1. Verdant Canopy — safe pine glade facing South in 3rd-person view
+    {
+        let mut gs = make_game();
+        gs.load_level(0, false);
+        gs.mode = GameMode::Play;
+        gs.msgs.clear();
+        gs.set.behind = true;
+        gs.player.view = 1.0;
+        gs.player.fp_arms = 0.0;
+        gs.player.x = 6.2;
+        gs.player.y = 14.5;
+        gs.player.ang = PI * 0.5;
+        gs.player.update_basis();
+        {
+            let w = gs.world.as_mut().unwrap();
+            w.time = 12.0; // hide desktop bottom control hint for clean screenshots
+            for t in &mut w.things {
+                if t.dino_type == Some(DinoType::Raptor) {
+                    t.angle = -PI * 0.5;
+                }
+            }
+        }
+        snap(&gs, "biome-verdant-canopy");
+    }
+
+    // 2. Fernback Ruins — mossy stone ruins + Triceratops in view
+    {
+        let mut gs = make_game();
+        gs.load_level(1, false);
+        gs.mode = GameMode::Play;
+        gs.msgs.clear();
+        gs.set.behind = false;
+        gs.player.view = 0.0;
+        gs.player.x = 11.2;
+        gs.player.y = 7.0;
+        gs.player.ang = 0.08;
+        gs.player.update_basis();
+        {
+            let w = gs.world.as_mut().unwrap();
+            w.time = 12.0;
+            w.spawn_dino(DinoType::Trike, 16.2, 7.2, false, &mut gs.rng);
+            if let Some(t) = w.things.last_mut() {
+                t.angle = PI;
+            }
+        }
+        snap(&gs, "biome-fernback-ruins");
+    }
+
+    // 3. Murky Bayou — 3-slice mud walls, shimmering water, cypress trees, croc & bone gate
+    {
+        let mut gs = make_game();
+        gs.load_level(2, false);
+        gs.mode = GameMode::Play;
+        gs.msgs.clear();
+        gs.set.behind = false;
+        gs.player.view = 0.0;
+        gs.player.x = 5.5;
+        gs.player.y = 24.5;
+        gs.player.ang = 0.28;
+        gs.player.update_basis();
+        {
+            let w = gs.world.as_mut().unwrap();
+            w.time = 12.0;
+        }
+        snap(&gs, "biome-murky-bayou");
+    }
+
+    // 4. Glassmere Lake — wide open lake, tightened shore pines, Mosasaurus swimming in frame
+    {
+        let mut gs = make_game();
+        gs.load_level(3, false);
+        gs.mode = GameMode::Play;
+        gs.msgs.clear();
+        gs.set.behind = false;
+        gs.player.view = 0.0;
+        gs.player.x = 8.5;
+        gs.player.y = 8.2;
+        gs.player.ang = 0.05;
+        gs.player.update_basis();
+        {
+            let w = gs.world.as_mut().unwrap();
+            w.time = 12.0;
+            w.spawn_dino(DinoType::Mosasaurus, 15.0, 8.6, false, &mut gs.rng);
+            if let Some(t) = w.things.last_mut() {
+                t.angle = PI;
+                t.state = DinoState::Chase;
+            }
+        }
+        snap(&gs, "biome-glassmere-lake");
+    }
+
+    // 5. Bubbling Basalt — lava walls, ash floor, raptor/trike pack
+    {
+        let mut gs = make_game();
+        gs.load_level(4, false);
+        gs.mode = GameMode::Play;
+        gs.msgs.clear();
+        gs.set.behind = false;
+        gs.player.view = 0.0;
+        gs.player.x = 12.5;
+        gs.player.y = 14.5;
+        gs.player.ang = 0.0;
+        gs.player.update_basis();
+        {
+            let w = gs.world.as_mut().unwrap();
+            w.time = 12.0;
+        }
+        snap(&gs, "biome-bubbling-basalt");
+    }
+
+    // 6. The Bone Throne — floor-anchored gold walls, Bone King boss awake + boss HP bar
+    {
+        let mut gs = make_game();
+        gs.load_level(5, false);
+        gs.mode = GameMode::Play;
+        gs.msgs.clear();
+        gs.set.behind = false;
+        gs.player.view = 0.0;
+        gs.player.x = 15.5;
+        gs.player.y = 11.6;
+        gs.player.ang = -PI * 0.5;
+        gs.player.update_basis();
+        {
+            let w = gs.world.as_mut().unwrap();
+            w.time = 12.0;
+            for t in &mut w.things {
+                if t.is_boss {
+                    t.state = DinoState::Chase;
+                    t.angle = PI * 0.5;
+                }
+            }
+        }
+        snap(&gs, "biome-bone-throne");
+    }
+
+    // 7. The Iron Forge — 3-slice iron walls + hazard baseboard, Robo-Spinosaurus boss awake
+    {
+        let mut gs = make_game();
+        gs.load_level(6, false);
+        gs.mode = GameMode::Play;
+        gs.msgs.clear();
+        gs.set.behind = false;
+        gs.player.view = 0.0;
+        gs.player.x = 15.5;
+        gs.player.y = 12.2;
+        gs.player.ang = -PI * 0.5;
+        gs.player.update_basis();
+        {
+            let w = gs.world.as_mut().unwrap();
+            w.time = 12.0;
+            for t in &mut w.things {
+                if t.is_boss {
+                    t.state = DinoState::Chase;
+                    t.angle = PI * 0.5;
+                }
+            }
+        }
+        snap(&gs, "biome-iron-forge");
+    }
+
+    // 8. Level Editor screenshot on Floor 3 (Murky Bayou)
+    {
+        let mut gs = make_game();
+        let mut ed = EditorState::default();
+        ed.open(&mut gs, 2);
+        let mut c = Canvas::new(UW, UH);
+        draw_editor(&mut c, &mut fc, &gs, &mut ed);
+        write_png(&format!("{out_dir}/editor.png"), &c);
+    }
+}

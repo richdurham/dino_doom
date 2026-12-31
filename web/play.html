@@ -422,7 +422,10 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
   let audioNode = null;
   let audioInitStarted = false;
   let workletReady = false;
+  let workletAlive = false;
+  let workletWaitStart = 0;
   let workletBuffered = 0;
+  let usingFallbackNode = false;
 
   // Gamepad state
   let padSeen = false;
@@ -724,12 +727,38 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
     }
   }
 
-  function initAudio() {
+  function kickWebAudio(ctx) {
+    if (!ctx || ctx.state === 'closed') return;
+    try {
+      const buf = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch (_) {}
+  }
+
+  function switchToFallbackAudio() {
+    if (usingFallbackNode || !audioCtx || audioCtx.state === 'closed') return;
+    if (audioNode) {
+      try { audioNode.port.onmessage = null; } catch (_) {}
+      try { audioNode.disconnect(); } catch (_) {}
+      audioNode = null;
+    }
+    workletReady = false;
+    workletAlive = false;
+    workletWaitStart = 0;
+    setupScriptProcessorFallback();
+  }
+
+  function initAudio(fromGesture) {
     if (!wasm) return;
     if (audioCtx) {
-      if (audioCtx.state === 'suspended' && !document.hidden) {
+      if (audioCtx.state !== 'running' && audioCtx.state !== 'closed' && !document.hidden) {
+        if (fromGesture) kickWebAudio(audioCtx);
         audioCtx.resume().catch(() => {});
       } else if (audioCtx.state === 'running') {
+        if (fromGesture && !workletAlive && !usingFallbackNode) kickWebAudio(audioCtx);
         pumpAudioChunks(2048);
         notifyAudioRunning();
       }
@@ -741,21 +770,27 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
     if (!AC) return;
 
     try {
-      audioCtx = new AC({ sampleRate: 44100 });
+      // Let iOS/hardware pick its native sample rate (usually 48 kHz); both
+      // audio-worklet.js and setupScriptProcessorFallback resample from 44.1 kHz.
+      audioCtx = new AC();
     } catch (_) {
-      try {
-        audioCtx = new AC();
-      } catch (__) {
-        return;
-      }
+      audioInitStarted = false;
+      return;
     }
     audioCtx.addEventListener('statechange', () => {
       if (audioCtx && audioCtx.state === 'running') {
+        workletBuffered = 0;
+        if (workletReady && !workletAlive) {
+          workletWaitStart = performance.now();
+        }
         pumpAudioChunks(2048);
         notifyAudioRunning();
       }
     });
-    if (audioCtx.state === 'suspended' && !document.hidden) {
+    if (fromGesture) {
+      kickWebAudio(audioCtx);
+    }
+    if (audioCtx.state !== 'running' && audioCtx.state !== 'closed' && !document.hidden) {
       audioCtx.resume().catch(() => {});
     } else if (audioCtx.state === 'running') {
       notifyAudioRunning();
@@ -763,6 +798,7 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
 
     if (audioCtx.audioWorklet && audioCtx.audioWorklet.addModule) {
       audioCtx.audioWorklet.addModule('audio-worklet.js').then(() => {
+        if (!audioCtx || audioCtx.state === 'closed' || usingFallbackNode) return;
         const node = new AudioWorkletNode(audioCtx, 'rex-audio-processor', {
           numberOfInputs: 0,
           numberOfOutputs: 1,
@@ -770,6 +806,7 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
         });
         node.port.onmessage = (ev) => {
           if (ev.data && typeof ev.data.buffered === 'number') {
+            workletAlive = true;
             workletBuffered = ev.data.buffered;
             pumpAudioChunks(2048);
           }
@@ -777,7 +814,9 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
         node.connect(audioCtx.destination);
         audioNode = node;
         workletReady = true;
+        workletAlive = false;
         workletBuffered = 0;
+        workletWaitStart = audioCtx.state === 'running' ? performance.now() : 0;
         pumpAudioChunks(2048);
       }).catch(() => {
         setupScriptProcessorFallback();
@@ -788,7 +827,8 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
   }
 
   function setupScriptProcessorFallback() {
-    if (!audioCtx || !audioCtx.createScriptProcessor) return;
+    if (usingFallbackNode || !audioCtx || audioCtx.state === 'closed' || !audioCtx.createScriptProcessor) return;
+    usingFallbackNode = true;
     const bufSize = 1024;
     const node = audioCtx.createScriptProcessor(bufSize, 0, 2);
     node.onaudioprocess = (ev) => {
@@ -926,7 +966,7 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
     }
     if (mask !== 0) {
       setTouchMode(false);
-      initAudio();
+      initAudio(true);
     }
     const lt = btn[6] ? btn[6].value : 0;
     const rt = btn[7] ? btn[7].value : 0;
@@ -1025,6 +1065,13 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
       handleFlags(flags);
       syncTouchHud();
       blitFrame();
+      if (audioCtx && audioCtx.state === 'running' && workletReady && !workletAlive) {
+        if (!workletWaitStart) {
+          workletWaitStart = now;
+        } else if (now - workletWaitStart >= 800) {
+          switchToFallbackAudio();
+        }
+      }
       pumpAudioChunks(3072);
     }
     requestAnimationFrame(frame);
@@ -1044,7 +1091,7 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
   touchZone.addEventListener('touchstart', (e) => {
     if (!wasm) return;
     setTouchMode(true);
-    initAudio();
+    initAudio(true);
     const w = wrapEl.clientWidth || window.innerWidth;
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
@@ -1092,13 +1139,13 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
       e.preventDefault();
       e.stopPropagation();
       setTouchMode(true);
-      initAudio();
+      initAudio(true);
       if (wasm) wasm.rex_on_touch_action(actionCode);
     }, { passive: false });
     el.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      initAudio();
+      initAudio(true);
       if (wasm) wasm.rex_on_touch_action(actionCode);
     });
   }
@@ -1115,14 +1162,14 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
       e.stopPropagation();
       lastFsTouch = performance.now();
       setTouchMode(true);
-      initAudio();
+      initAudio(true);
       toggleFullscreen();
     }, { passive: false });
     bFsEl.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
       if (performance.now() - lastFsTouch < 400) return;
-      initAudio();
+      initAudio(true);
       toggleFullscreen();
     });
   }
@@ -1130,7 +1177,7 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
   // Keyboard wiring
   window.addEventListener('keydown', (e) => {
     if (!wasm) return;
-    initAudio();
+    initAudio(true);
     const keyName = mapKeyCode(e.code);
     if (keyName && shouldPreventDefault(keyName)) {
       if (!(textInputActive && keyName === 'Space')) {
@@ -1172,7 +1219,7 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
     if (!wasm) return;
     e.preventDefault();
     canvas.focus();
-    initAudio();
+    initAudio(true);
     const [ux, uy] = toUiCoords(e.clientX, e.clientY);
     const wasWantLock = wasm.rex_wants_lock() !== 0;
     wasm.rex_on_mouse_button(e.button, 1, ux, uy);
@@ -1224,7 +1271,7 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
       if (audioCtx && audioCtx.state === 'running') {
         audioCtx.suspend().catch(() => {});
       }
-    } else if (audioCtx && audioCtx.state === 'suspended') {
+    } else if (audioCtx && audioCtx.state !== 'running' && audioCtx.state !== 'closed') {
       audioCtx.resume().catch(() => {});
     }
   });
@@ -1237,11 +1284,11 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
       parentFullscreen = !!e.data.active;
       syncFullscreen();
     } else if (e.data && e.data.rexRumble === 'unlockAudio') {
-      initAudio();
+      initAudio(true);
     }
   });
-  for (const evName of ['pointerdown', 'keydown', 'touchstart']) {
-    window.addEventListener(evName, () => initAudio(), { capture: true, passive: true });
+  for (const evName of ['pointerdown', 'keydown', 'touchstart', 'touchend', 'click']) {
+    window.addEventListener(evName, () => initAudio(true), { capture: true, passive: true });
   }
   window.addEventListener('resize', resizeCanvas);
   window.addEventListener('orientationchange', () => {
@@ -1303,7 +1350,9 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
 
       const flags = wasm.rex_tick(0);
       handleFlags(flags);
-      initAudio();
+      if (!touchMode) {
+        initAudio(false);
+      }
       resizeCanvas();
       blitFrame();
       loadingEl.classList.add('hidden');
