@@ -8,10 +8,19 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Rex Rumble">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="media/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest?v=2">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2">
+<link rel="icon" type="image/png" sizes="32x32" href="media/favicon-32.png?v=2">
+<link rel="icon" type="image/png" sizes="192x192" href="media/icon-192.png?v=2">
 <title>Rex Rumble</title>
 <style>
+@font-face {
+  font-family: "RexPixel";
+  src: url("data:font/woff;base64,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") format("woff");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: block;
+}
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body {
   width: 100%;
@@ -87,32 +96,46 @@ body.touch.playing #touchzone { display: block; }
   border: 3px solid #20140f;
 }
 
-/* Bottom-right thumb-arc button cluster */
+/* Bottom-right thumb-arc pixel button cluster */
 #pad {
   position: absolute;
-  right: max(12px, env(safe-area-inset-right));
-  bottom: max(12px, env(safe-area-inset-bottom));
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(14px, env(safe-area-inset-bottom));
   display: none;
   z-index: 20;
   grid-template-columns: auto auto;
   grid-template-areas: ". roar" "claw bite";
-  gap: 8px 10px;
+  gap: 10px 12px;
   align-items: end;
   justify-items: end;
-  opacity: 0.88;
+  opacity: 0.92;
+}
+body.in-frame #pad {
+  right: 14px;
+  bottom: 14px;
 }
 body.touch.playing #pad { display: grid; }
 .tbtn {
-  width: clamp(48px, 16vmin, 84px);
-  height: clamp(48px, 16vmin, 84px);
-  border-radius: 12px;
-  border: 3px solid #20140f;
-  font-family: inherit;
-  font-weight: 800;
-  font-size: clamp(11px, 2.9vmin, 16px);
+  width: clamp(50px, 16vmin, 82px);
+  height: clamp(50px, 16vmin, 82px);
+  margin: 2px 2px 5px;
+  border: none;
+  border-radius: 0;
+  font-family: "RexPixel", ui-monospace, monospace;
+  font-synthesis: none;
+  font-weight: 400;
+  font-size: clamp(11px, 3vmin, 15px);
+  letter-spacing: 0.02em;
   color: #20140f;
-  background: #8be04e;
-  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.42), inset 0 -4px 0 rgba(0, 0, 0, 0.22), 0 4px 0 #20140f;
+  background: #7ed947;
+  box-shadow:
+    inset 2px 2px 0 0 #c2f598,
+    inset 0 -3px 0 0 #498f21,
+    0 -2px 0 0 #20140f,
+    0 2px 0 0 #20140f,
+    -2px 0 0 0 #20140f,
+    2px 0 0 0 #20140f,
+    0 6px 0 0 #20140f;
   touch-action: none;
   -webkit-touch-callout: none;
   cursor: pointer;
@@ -120,17 +143,44 @@ body.touch.playing #pad { display: grid; }
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 4px;
 }
 .tbtn:active {
   transform: translateY(3px);
-  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.16), 0 1px 0 #20140f;
+  box-shadow:
+    inset 0 2px 0 0 rgba(0, 0, 0, 0.2),
+    0 -2px 0 0 #20140f,
+    0 2px 0 0 #20140f,
+    -2px 0 0 0 #20140f,
+    2px 0 0 0 #20140f,
+    0 3px 0 0 #20140f;
 }
-#bRoar { grid-area: roar; background: #e85d3f; color: #f7f0dd; }
+#bRoar {
+  grid-area: roar;
+  background: #e85d3f;
+  color: #f7f0dd;
+  text-shadow: 0 2px 0 #20140f;
+  box-shadow:
+    inset 2px 2px 0 0 #ff9b80,
+    inset 0 -3px 0 0 #9c311b,
+    0 -2px 0 0 #20140f,
+    0 2px 0 0 #20140f,
+    -2px 0 0 0 #20140f,
+    2px 0 0 0 #20140f,
+    0 6px 0 0 #20140f;
+}
 #bRoar.empty {
-  background: #3d2c28;
-  color: rgba(247, 240, 221, 0.52);
-  border-color: rgba(32, 20, 15, 0.85);
+  background: #352824;
+  color: rgba(247, 240, 221, 0.55);
+  text-shadow: none;
+  box-shadow:
+    inset 2px 2px 0 0 #4d3b35,
+    inset 0 -3px 0 0 #1f1714,
+    0 -2px 0 0 #20140f,
+    0 2px 0 0 #20140f,
+    -2px 0 0 0 #20140f,
+    2px 0 0 0 #20140f,
+    0 6px 0 0 #20140f;
 }
 .roar-pips {
   display: flex;
@@ -140,9 +190,9 @@ body.touch.playing #pad { display: grid; }
 .roar-pip {
   width: 7px;
   height: 7px;
-  border-radius: 2px;
-  border: 1px solid #20140f;
-  background: rgba(16, 10, 8, 0.45);
+  border-radius: 0;
+  border: 2px solid #20140f;
+  background: rgba(16, 10, 8, 0.55);
 }
 .roar-pip.on {
   background: #ffd23f;
@@ -150,62 +200,104 @@ body.touch.playing #pad { display: grid; }
 #bClaw { grid-area: claw; }
 #bBite {
   grid-area: bite;
-  width: clamp(58px, 20vmin, 104px);
-  height: clamp(58px, 20vmin, 104px);
-  font-size: clamp(12px, 3.3vmin, 18px);
-  background: #f4be38;
+  width: clamp(60px, 20vmin, 100px);
+  height: clamp(60px, 20vmin, 100px);
+  font-size: clamp(13px, 3.4vmin, 17px);
+  background: #ffd23f;
+  box-shadow:
+    inset 2px 2px 0 0 #fff1a8,
+    inset 0 -3px 0 0 #c97b16,
+    0 -2px 0 0 #20140f,
+    0 2px 0 0 #20140f,
+    -2px 0 0 0 #20140f,
+    2px 0 0 0 #20140f,
+    0 6px 0 0 #20140f;
 }
 
-/* Top-left compact touch bar (Pause + 1st/3rd-person View + Fullscreen) docked cleanly above HUD vitals */
+/* Top-left compact pixel touch bar (Pause + 1st/3rd-person View + Fullscreen) docked cleanly above HUD vitals */
 #topTouch {
   position: absolute;
   top: max(8px, env(safe-area-inset-top));
   left: max(10px, env(safe-area-inset-left));
   z-index: 20;
   display: none;
-  gap: 6px;
+  gap: 10px;
   align-items: center;
+}
+body.in-frame #topTouch {
+  top: 8px;
+  left: 10px;
 }
 body.touch.playing #topTouch { display: flex; }
 #bFs { display: none; }
 body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; justify-content: center; }
 .tmini {
-  min-width: 38px;
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 6px;
-  border: 2px solid #20140f;
-  background: #1a3527;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  height: 26px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 0;
+  background: rgba(25, 54, 40, 0.94);
   color: #f7f0dd;
-  font-size: 13px;
-  font-weight: 800;
-  font-family: inherit;
-  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.18), inset 0 -2px 0 rgba(0, 0, 0, 0.35), 0 2px 0 #20140f;
+  font-family: "RexPixel", ui-monospace, monospace;
+  font-synthesis: none;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  text-shadow: 0 2px 0 #20140f;
+  box-shadow:
+    inset 2px 2px 0 0 #2d5942,
+    inset 0 -2px 0 0 #0d1e16,
+    0 -2px 0 0 rgba(201, 189, 162, 0.85),
+    0 2px 0 0 rgba(201, 189, 162, 0.85),
+    -2px 0 0 0 rgba(201, 189, 162, 0.85),
+    2px 0 0 0 rgba(201, 189, 162, 0.85),
+    0 4px 0 0 #20140f;
   touch-action: none;
   -webkit-touch-callout: none;
   cursor: pointer;
 }
 .tmini:active {
   transform: translateY(2px);
-  box-shadow: 0 0 0 #20140f;
+  box-shadow:
+    inset 0 2px 0 0 #0d1e16,
+    0 -2px 0 0 rgba(201, 189, 162, 0.85),
+    0 2px 0 0 rgba(201, 189, 162, 0.85),
+    -2px 0 0 0 rgba(201, 189, 162, 0.85),
+    2px 0 0 0 rgba(201, 189, 162, 0.85),
+    0 2px 0 0 #20140f;
 }
 
 #rotate {
   position: absolute;
   left: 50%;
-  top: 56px;
+  top: 52px;
   transform: translateX(-50%);
   z-index: 35;
   display: none;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: rgba(13, 31, 24, 0.88);
+  padding: 7px 14px;
+  border-radius: 0;
+  background: rgba(16, 36, 27, 0.94);
   color: #f7f0dd;
-  font-size: 12px;
-  font-weight: 600;
+  font-family: "RexPixel", ui-monospace, monospace;
+  font-synthesis: none;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
   pointer-events: none;
   white-space: nowrap;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 2px 2px 0 0 #3b634a,
+    inset 0 -2px 0 0 #08140e,
+    0 -2px 0 0 rgba(201, 189, 162, 0.72),
+    0 2px 0 0 rgba(201, 189, 162, 0.72),
+    -2px 0 0 0 rgba(201, 189, 162, 0.72),
+    2px 0 0 0 rgba(201, 189, 162, 0.72),
+    0 4px 0 0 #20140f;
 }
 @media (orientation: portrait) {
   body.touch #rotate { display: block; }
@@ -228,20 +320,25 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
   pointer-events: none;
 }
 #loading h1 {
+  font-family: "RexPixel", ui-monospace, monospace;
+  font-synthesis: none;
   font-size: 2rem;
-  font-weight: 900;
+  font-weight: 400;
   color: #ffd23f;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   text-shadow: 0 4px 0 #20140f, 0 6px 0 #4a230b;
 }
 #loading p {
-  font-size: 0.95rem;
-  color: #c9d8cc;
-  background: rgba(16, 36, 27, 0.85);
+  font-family: "RexPixel", ui-monospace, monospace;
+  font-synthesis: none;
+  font-size: 0.85rem;
+  color: #d8e8dc;
+  background: rgba(16, 36, 27, 0.92);
   border: 2px solid #3b634a;
-  padding: 6px 14px;
-  border-radius: 6px;
+  box-shadow: 0 3px 0 #20140f;
+  padding: 7px 14px;
+  border-radius: 0;
 }
 #loading #err:empty { display: none; }
 #err {
@@ -364,6 +461,9 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
   }
 
   const wrapEl = document.getElementById('wrap');
+  if (window.parent && window.parent !== window) {
+    document.body.classList.add('in-frame');
+  }
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d', { alpha: false });
   const touchZone = document.getElementById('touchzone');
@@ -593,6 +693,7 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
   function isStandaloneDisplay() {
     try {
       return !!(
+        window.AndroidBridge ||
         window.navigator.standalone ||
         (window.matchMedia && (
           window.matchMedia('(display-mode: fullscreen)').matches ||
@@ -897,6 +998,12 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
   async function handleClipboardWrite() {
     const text = readWasmString(wasm.rex_export_ptr(), wasm.rex_export_len());
     if (!text) return;
+    if (window.AndroidBridge && typeof window.AndroidBridge.writeClipboard === 'function') {
+      try {
+        window.AndroidBridge.writeClipboard(text);
+        return;
+      } catch (_) {}
+    }
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(text);
@@ -910,11 +1017,18 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
 
   async function handleClipboardRead() {
     let raw = '';
-    try {
-      if (navigator.clipboard && navigator.clipboard.readText) {
-        raw = await navigator.clipboard.readText();
-      }
-    } catch (_) {}
+    if (window.AndroidBridge && typeof window.AndroidBridge.readClipboard === 'function') {
+      try {
+        raw = String(window.AndroidBridge.readClipboard() || '');
+      } catch (_) {}
+    }
+    if (!raw || !raw.trim()) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          raw = await navigator.clipboard.readText();
+        }
+      } catch (_) {}
+    }
     if (!raw || !raw.trim()) {
       raw = window.prompt('Paste REX1 share code, playable web link, or level JSON:') || '';
     }
@@ -1368,6 +1482,12 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
 
   boot();
 })();
+
+if ('serviceWorker' in navigator && !window.AndroidBridge && location.protocol !== 'file:') {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function () {});
+  });
+}
 </script>
 </body>
 </html>

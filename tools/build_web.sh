@@ -9,7 +9,8 @@ cargo rustc --release --target wasm32-unknown-unknown --lib --manifest-path nati
 rm -rf _site
 mkdir -p _site
 cp index.html _site/
-cp web/play.html web/audio-worklet.js web/manifest.webmanifest _site/
+cp web/play.html web/audio-worklet.js web/manifest.webmanifest web/sw.js _site/
+cp media/apple-touch-icon.png _site/apple-touch-icon.png
 cp native/target/wasm32-unknown-unknown/release/rex_rumble.wasm _site/
 cp -R fonts media _site/
 

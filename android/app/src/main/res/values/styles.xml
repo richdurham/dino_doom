@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.RexRumble" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#070f0b</item>
+        <item name="android:statusBarColor">#070f0b</item>
+        <item name="android:navigationBarColor">#070f0b</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

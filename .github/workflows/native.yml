@@ -8,12 +8,16 @@ on:
       - "native/**"
       - "fonts/**"
       - "sounds/**"
+      - "web/**"
+      - "android/**"
       - ".github/workflows/native.yml"
   pull_request:
     paths:
       - "native/**"
       - "fonts/**"
       - "sounds/**"
+      - "web/**"
+      - "android/**"
       - ".github/workflows/native.yml"
   workflow_dispatch:
 
@@ -119,9 +123,99 @@ jobs:
           name: rex-rumble-${{ matrix.target_name }}
           path: native/rex-rumble-${{ matrix.target_name }}.${{ matrix.archive }}
 
+  build-android:
+    name: Build (android)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+          key: wasm-cargo-${{ hashFiles('native/Cargo.lock') }}
+
+      - name: Cache Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            /tmp/gradle-8.10.2
+          key: gradle-8.10.2-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle.properties') }}
+
+      - name: Build Rust Wasm & stage APK assets
+        run: |
+          cargo rustc --release --target wasm32-unknown-unknown --lib --manifest-path native/Cargo.toml --crate-type=cdylib
+          mkdir -p android/app/src/main/assets/www
+          cp web/play.html web/audio-worklet.js web/manifest.webmanifest android/app/src/main/assets/www/
+          cp native/target/wasm32-unknown-unknown/release/rex_rumble.wasm android/app/src/main/assets/www/
+
+      - name: Download Gradle 8.10.2
+        run: |
+          if [ ! -x /tmp/gradle-8.10.2/bin/gradle ]; then
+            curl -fsSL https://services.gradle.org/distributions/gradle-8.10.2-bin.zip -o /tmp/gradle.zip
+            unzip -q /tmp/gradle.zip -d /tmp
+            rm -f /tmp/gradle.zip
+          fi
+
+      - name: Assemble, align & sign Android APK
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          /tmp/gradle-8.10.2/bin/gradle -p android assembleRelease --no-daemon
+          BT_DIR="$(ls -d "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)"
+          UNSIGNED="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          ALIGNED="rex-rumble-android-aligned.apk"
+          OUT_APK="rex-rumble-android.apk"
+          "$BT_DIR/zipalign" -p -f 4 "$UNSIGNED" "$ALIGNED"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/release.keystore
+            KS="/tmp/release.keystore"
+            KS_PASS="$ANDROID_KEYSTORE_PASS"
+            KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            KEY_PASS="${ANDROID_KEY_PASS:-$ANDROID_KEYSTORE_PASS}"
+          else
+            KS="/tmp/ci-release.keystore"
+            KS_PASS="rexrumble"
+            KEY_ALIAS="rexrumble"
+            KEY_PASS="rexrumble"
+            "$JAVA_HOME/bin/keytool" -genkeypair -v -keystore "$KS" -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KS_PASS" -keypass "$KEY_PASS" \
+              -dname "CN=Rex Rumble, O=Rex Rumble, C=US"
+          fi
+          "$BT_DIR/apksigner" sign --ks "$KS" --ks-pass "pass:$KS_PASS" \
+            --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASS" \
+            --out "$OUT_APK" "$ALIGNED"
+          "$BT_DIR/apksigner" verify "$OUT_APK"
+          rm -f "$ALIGNED" /tmp/release.keystore /tmp/ci-release.keystore
+          ls -lh "$OUT_APK"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rex-rumble-android
+          path: rex-rumble-android.apk
+
   publish-release:
     name: Publish GitHub Release
-    needs: build-and-test
+    needs: [build-and-test, build-android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -137,7 +231,7 @@ jobs:
         working-directory: release-assets
         run: |
           ls -la
-          sha256sum rex-rumble-*.tar.gz rex-rumble-*.zip > SHA256SUMS.txt
+          sha256sum rex-rumble-*.tar.gz rex-rumble-*.zip rex-rumble-*.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish Release
