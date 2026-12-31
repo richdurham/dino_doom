@@ -530,15 +530,35 @@ kbd {
     justify-content: center;
     font-size: 12px;
     border-radius: 0;
-    background: rgba(25, 54, 40, 0.94);
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(0, 0, 0, 0.16) 100%),
+      rgba(25, 54, 40, 0.96);
     box-shadow:
-      inset 2px 2px 0 0 var(--ghost-hi),
-      inset 0 -2px 0 0 var(--ghost-lo),
+      inset 3px 3px 0 0 #3a6e53,
+      inset -3px -3px 0 0 #0f241a,
       0 -2px 0 0 var(--bone-trim-strong),
-      0 2px 0 0 var(--bone-trim-strong),
       -2px 0 0 0 var(--bone-trim-strong),
       2px 0 0 0 var(--bone-trim-strong),
-      0 4px 0 0 var(--ink);
+      -2px 4px 0 0 var(--bone-trim-strong),
+      2px 4px 0 0 var(--bone-trim-strong),
+      0 4px 0 0 #0b1b13,
+      0 6px 0 0 var(--ink),
+      0 8px 8px rgba(0, 0, 0, 0.48);
+    transition: transform 0.045s ease-out, box-shadow 0.045s ease-out, filter 0.045s ease-out;
+  }
+  .game-container.expanded .exit-full-btn:active {
+    transform: translateY(3px);
+    filter: brightness(0.92);
+    box-shadow:
+      inset 2px 3px 0 0 rgba(0, 0, 0, 0.35),
+      inset -2px -2px 0 0 rgba(255, 255, 255, 0.12),
+      0 -2px 0 0 var(--bone-trim-strong),
+      -2px 0 0 0 var(--bone-trim-strong),
+      2px 0 0 0 var(--bone-trim-strong),
+      -2px 1px 0 0 var(--bone-trim-strong),
+      2px 1px 0 0 var(--bone-trim-strong),
+      0 1px 0 0 #0b1b13,
+      0 3px 0 0 var(--ink);
   }
 }
 
@@ -1063,16 +1083,36 @@ kbd {
     border-radius: 0;
     border: none;
     z-index: 1000000;
-    background: rgba(25, 54, 40, 0.94);
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(0, 0, 0, 0.16) 100%),
+      rgba(25, 54, 40, 0.96);
     color: var(--bone);
     box-shadow:
-      inset 2px 2px 0 0 var(--ghost-hi),
-      inset 0 -2px 0 0 var(--ghost-lo),
+      inset 3px 3px 0 0 #3a6e53,
+      inset -3px -3px 0 0 #0f241a,
       0 -2px 0 0 var(--bone-trim-strong),
-      0 2px 0 0 var(--bone-trim-strong),
       -2px 0 0 0 var(--bone-trim-strong),
       2px 0 0 0 var(--bone-trim-strong),
-      0 4px 0 0 var(--ink);
+      -2px 4px 0 0 var(--bone-trim-strong),
+      2px 4px 0 0 var(--bone-trim-strong),
+      0 4px 0 0 #0b1b13,
+      0 6px 0 0 var(--ink),
+      0 8px 8px rgba(0, 0, 0, 0.48);
+    transition: transform 0.045s ease-out, box-shadow 0.045s ease-out, filter 0.045s ease-out;
+  }
+  .game-container.expanded .exit-full-btn:active {
+    transform: translateY(3px);
+    filter: brightness(0.92);
+    box-shadow:
+      inset 2px 3px 0 0 rgba(0, 0, 0, 0.35),
+      inset -2px -2px 0 0 rgba(255, 255, 255, 0.12),
+      0 -2px 0 0 var(--bone-trim-strong),
+      -2px 0 0 0 var(--bone-trim-strong),
+      2px 0 0 0 var(--bone-trim-strong),
+      -2px 1px 0 0 var(--bone-trim-strong),
+      2px 1px 0 0 var(--bone-trim-strong),
+      0 1px 0 0 #0b1b13,
+      0 3px 0 0 var(--ink);
   }
 }
 
@@ -1822,13 +1862,7 @@ if ('serviceWorker' in navigator && !window.AndroidBridge && location.protocol !
   );
   if (isStandalone) return;
 
-  let previewMode = '';
-  try {
-    previewMode = new URLSearchParams(window.location.search).get('preview-install') || '';
-  } catch (e) {}
-
   function isDismissed() {
-    if (previewMode) return false;
     try {
       const ts = parseInt(localStorage.getItem(DISMISS_KEY) || '0', 10);
       return ts > 0 && (Date.now() - ts) < DISMISS_MS;
@@ -1843,7 +1877,7 @@ if ('serviceWorker' in navigator && !window.AndroidBridge && location.protocol !
 
   let hideTimer = null;
   function showBanner(mode) {
-    if (!previewMode && isDismissed()) return;
+    if (isDismissed()) return;
     if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
     if (mode === 'android') {
       descEl.textContent = 'Add Rex Rumble to your home screen for fullscreen offline play.';
@@ -1869,13 +1903,8 @@ if ('serviceWorker' in navigator && !window.AndroidBridge && location.protocol !
   }
 
   dismissBtn.addEventListener('click', function () {
-    hideBanner(!previewMode);
+    hideBanner(true);
   });
-
-  if (previewMode === 'ios' || previewMode === 'android') {
-    setTimeout(function () { showBanner(previewMode); }, 150);
-    return;
-  }
 
   const isMobile = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||

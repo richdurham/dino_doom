@@ -1,6 +1,6 @@
 /* Rex Rumble offline Service Worker — precaches the full Wasm game runtime
    so iOS "Add to Home Screen" and Android/desktop PWAs play 100% offline. */
-const CACHE_NAME = 'rex-rumble-v1';
+const CACHE_NAME = 'rex-rumble-v2';
 const PRECACHE_URLS = [
   './',
   './index.html',
