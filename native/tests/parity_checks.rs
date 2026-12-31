@@ -4618,11 +4618,13 @@ fn export_website_media() {
         snap(&gs, "biome-iron-forge");
     }
 
-    // 8. Level Editor screenshot on Floor 3 (Murky Bayou)
+    // 8. Level Editor screenshot on Floor 1 (Verdant Canopy) with Floors tab — vibrant & spoiler-free
     {
+        use rex_rumble::ui::editor::EditorPanel;
         let mut gs = make_game();
         let mut ed = EditorState::default();
-        ed.open(&mut gs, 2);
+        ed.open(&mut gs, 0);
+        ed.panel = EditorPanel::Floors;
         let mut c = Canvas::new(UW, UH);
         draw_editor(&mut c, &mut fc, &gs, &mut ed);
         write_png(&format!("{out_dir}/editor.png"), &c);

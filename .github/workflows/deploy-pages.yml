@@ -48,7 +48,7 @@ jobs:
           cp index.html _site/
           cp web/play.html web/audio-worklet.js web/manifest.webmanifest _site/
           cp native/target/wasm32-unknown-unknown/release/rex_rumble.wasm _site/
-          cp -R media _site/
+          cp -R fonts media _site/
       - name: Upload artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
