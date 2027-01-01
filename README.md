@@ -5,7 +5,7 @@ A retro 1st- and 3rd-person dinosaur action game built in **Rust** (`native/`), 
 - **Play in your browser:** [richdurham.github.io/dino_doom](https://richdurham.github.io/dino_doom/) (GitHub Pages landing page, controls, roster, and live player)
 - **Desktop & mobile builds:** [GitHub Releases](https://github.com/richdurham/dino_doom/releases/latest) (macOS, Linux, Windows, offline Android APK)
 
-![Rex Rumble title screen](screenshot.png)
+![Rex Rumble title screen](media/screenshot.png)
 
 > This README covers the technical architecture, build pipeline, and contributor workflow. For the player-facing overview, see the [GitHub Pages site](https://richdurham.github.io/dino_doom/).
 
@@ -50,11 +50,10 @@ The entire game ships from a single Rust crate in `native/`, targeting both desk
 │   ├── packaging/              # Desktop icon.png and Linux .desktop / macOS Info.plist
 │   └── tests/                  # Integration tests (phase1_assets, audio_checks, editor_checks, parity_checks)
 ├── fonts/                      # RexPixel.woff (webpage UI font) & Fredoka.woff2 / OFL.txt (embedded fallback)
-├── media/                      # Website roster GIFs, biome previews, editor shot, opaque PWA/favicon PNGs
+├── media/                      # Website roster GIFs, biome previews, screenshots, opaque PWA/favicon PNGs
 ├── sounds/                     # Source roar sample decoded at compile time
-├── tools/                      # Build, packaging, font generation, sprite slicing & legacy check scripts
-├── .github/workflows/          # deploy-pages.yml, native.yml, checks.yml, dependabot-auto-merge.yml
-└── rex-rumble.html             # Archived legacy single-file JS/Canvas prototype
+├── tools/                      # Build, packaging, font generation & sprite/art scripts
+└── .github/workflows/          # deploy-pages.yml, native.yml, dependabot-auto-merge.yml
 ```
 
 ---
@@ -131,8 +130,6 @@ Covers unit tests inside `native/src/` plus integration suites in `native/tests/
 | `tools/slice_sprites.js` | Pure-Node sprite-sheet slicer (chroma flood-fill, fringe despill, nearest-neighbor downscale, `#20140f` 1px outline). |
 | `tools/slice_fp_hud.js` | Slices 1st-person claw/jaw HUD sprites. |
 | `tools/gen_pixel_art.js` / `tools/gen_tree_views.js` | Procedural texture/prop generators. |
-| `tools/export_assets.js` | Legacy asset extractor from the archived `rex-rumble.html` prototype. |
-| `tools/check.js` / `tools/harness.js` | Headless Node check suite for the archived `rex-rumble.html` prototype (run by `.github/workflows/checks.yml`). |
 
 ---
 
@@ -140,7 +137,6 @@ Covers unit tests inside `native/src/` plus integration suites in `native/tests/
 
 - **`.github/workflows/deploy-pages.yml`** — Builds `rex_rumble.wasm` on pushes to `main` and deploys `_site/` to GitHub Pages.
 - **`.github/workflows/native.yml`** — Tests and builds standalone desktop binaries (`macos-arm64`, `linux-x86_64`, `windows-x86_64`) plus the signed offline Android APK (`rex-rumble-android.apk`) on changes to `native/`, `fonts/`, `sounds/`, `web/`, or `android/`. Pushing a `v*` tag publishes a GitHub Release with all archives, the APK, and `SHA256SUMS.txt`.
-- **`.github/workflows/checks.yml`** — Runs `node tools/check.js` against the archived single-file JS prototype on PRs and pushes to `main`.
 
 ---
 
