@@ -425,20 +425,23 @@ fn layout_button_row(
     items: &[(&str, bool, bool, UiAction)],
 ) {
     let gap = 14i32;
-    let widths: Vec<i32> = items
-        .iter()
-        .map(|(label, _, small, _)| {
-            let fpx = if *small { 16 } else { 20 };
-            let tw = fonts.measure(label, fpx) as i32;
-            (tw + if *small { 34 } else { 48 }).max(if *small { 104 } else { 150 })
-        })
-        .collect();
-    let total_w: i32 = widths.iter().sum::<i32>() + gap * (items.len().saturating_sub(1) as i32);
+    let mut widths_arr = [0i32; 8];
+    let mut total_w = gap * (items.len().saturating_sub(1) as i32);
+    for (i, (label, _, small, _)) in items.iter().enumerate() {
+        let fpx = if *small { 16 } else { 20 };
+        let tw = fonts.measure(label, fpx) as i32;
+        let w = (tw + if *small { 34 } else { 48 }).max(if *small { 104 } else { 150 });
+        if i < widths_arr.len() {
+            widths_arr[i] = w;
+        }
+        total_w += w;
+    }
     let mut x = (UW as i32 - total_w) / 2;
     let time = ms.time;
     for (i, (label, ghost, small, action)) in items.iter().enumerate() {
         let h = if *small { 38 } else { 46 };
-        let rect = Rect::new(x, y, widths[i], h);
+        let w = if i < widths_arr.len() { widths_arr[i] } else { 120 };
+        let rect = Rect::new(x, y, w, h);
         let idx = ms.widgets.len();
         draw_button(c, fonts, rect, label, *ghost, *small, ms.focus == idx, time);
         ms.widgets.push(UiWidget {
@@ -446,7 +449,7 @@ fn layout_button_row(
             action: action.clone(),
             is_slider: false,
         });
-        x += widths[i] + gap;
+        x += w + gap;
     }
 }
 
@@ -743,7 +746,16 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 &[
                     ("Keep stomping", false, false, UiAction::Resume),
                     ("Restart floor", true, false, UiAction::RestartFloor),
-                    ("Edit this floor", true, false, UiAction::OpenEditor(gs.cur_level)),
+                    (
+                        "Edit this floor",
+                        true,
+                        false,
+                        if gs.playing_shared {
+                            UiAction::ImportSharedToEditor
+                        } else {
+                            UiAction::OpenEditor(gs.cur_level)
+                        },
+                    ),
                 ],
             );
             let pause_bottom: &[(&str, bool, bool, UiAction)] = if cfg!(target_arch = "wasm32") {
@@ -1150,7 +1162,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
 
             let link_rows: [(&str, i32, &str, &'static str); 3] = [
                 ("T. rex roar (CC BY 3.0)", 268, "BESTROFLMAN on FreeSound >", "https://freesound.org/people/BESTROFLMAN/sounds/212433/"),
-                ("Lettering", 322, "Custom 16-bit Pixel Arcade Font >", "https://github.com/hafontia/Fredoka-One"),
+                ("Lettering", 322, "Custom 16-bit Pixel Arcade Font", "https://github.com/richdurham/dino_doom"),
                 ("Source code", 376, "GitHub (MIT License) >", "https://github.com/richdurham/dino_doom"),
             ];
             for (heading, y, label, url) in link_rows {
@@ -1202,7 +1214,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 c.fill_rect(sx, by + bh - 7, seg_w, 3, EGG_LO);
             };
 
-            match gs.update_status.clone() {
+            match &gs.update_status {
                 crate::updater::UpdateStatus::Idle => {
                     c.draw_text(fonts, "Check GitHub Releases for a newer desktop build.", 480.0, 248.0, 16, BODY, TextAlign::Center, 1.0);
                     c.draw_text(fonts, "Updates are SHA-256 verified before replacing the app.", 480.0, 286.0, 13, MUTED, TextAlign::Center, 1.0);
@@ -1289,8 +1301,8 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 }
                 crate::updater::UpdateStatus::DownloadedToFolder { tag, path } => {
                     c.draw_text(fonts, &format!("Verified {tag} saved to Downloads!"), 480.0, 232.0, 18, LIME, TextAlign::Center, 1.0);
-                    let mut shown = path;
-                    while fonts.measure(&shown, 13) > 660.0 && shown.len() > 16 {
+                    let mut shown = path.clone();
+                    while fonts.measure(&shown, 13) > 660.0 && shown.chars().count() > 16 {
                         shown.remove(0);
                     }
                     c.draw_text(fonts, &shown, 480.0, 274.0, 13, BODY, TextAlign::Center, 1.0);
@@ -1308,8 +1320,8 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 }
                 crate::updater::UpdateStatus::Error(msg) => {
                     c.draw_text(fonts, "Update failed", 480.0, 222.0, 20, rgba(0xff, 0x6b, 0x6b, 255), TextAlign::Center, 1.0);
-                    let mut shown = msg;
-                    while fonts.measure(&shown, 14) > 660.0 && shown.len() > 12 {
+                    let mut shown = msg.clone();
+                    while fonts.measure(&shown, 14) > 660.0 && shown.chars().count() > 12 {
                         shown.pop();
                     }
                     c.draw_text(fonts, &shown, 480.0, 266.0, 14, BODY, TextAlign::Center, 1.0);
@@ -1481,7 +1493,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 let shown_best = if tally.new_best_shown {
                     r.floor_best
                 } else if r.is_new_best {
-                    r.floor_best.min(shown_floor.max(0))
+                    r.floor_best.min(shown_floor)
                 } else {
                     r.floor_best
                 };
@@ -1728,7 +1740,7 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 let is_custom = gs
                     .factory_levels
                     .get(i)
-                    .is_some_and(|f| f.level_key() != lvl.level_key());
+                    .is_some_and(|f| f != lvl);
                 let title = if is_custom {
                     format!("{} [Custom]", lvl.name)
                 } else {
@@ -1797,7 +1809,23 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 } else {
                     lvl.sub.as_str()
                 };
-                draw_title_claws(c, fonts, &lvl.name, sub, 168.0);
+                let mut fit_title = |txt: &str, max_w: f32, fpx: u16| -> String {
+                    if fonts.measure(txt, fpx) <= max_w {
+                        return txt.to_string();
+                    }
+                    let mut out: String = txt.chars().collect();
+                    while !out.is_empty() {
+                        out.pop();
+                        let cand = format!("{out}...");
+                        if fonts.measure(&cand, fpx) <= max_w {
+                            return cand;
+                        }
+                    }
+                    "...".to_string()
+                };
+                let safe_name = fit_title(&lvl.name, 620.0, 62);
+                let safe_sub = fit_title(sub, 620.0, 18);
+                draw_title_claws(c, fonts, &safe_name, &safe_sub, 168.0);
                 let (w, h) = lvl.dims();
                 let eggs = lvl.grid.iter().flat_map(|r| r.chars()).filter(|&ch| ch == '$').count();
                 let dinos = lvl
@@ -1857,16 +1885,30 @@ pub fn draw_menu(c: &mut Canvas, fonts: &mut FontCache, gs: &GameState, ms: &mut
                 TextAlign::Center,
                 1.0,
             );
-            layout_button_row(
-                c,
-                fonts,
-                ms,
-                312,
-                &[
-                    ("Try this floor again", false, false, UiAction::RestartFloor),
-                    ("Back to the start", true, false, UiAction::ToTitle),
-                ],
-            );
+            if gs.playtesting {
+                layout_button_row(
+                    c,
+                    fonts,
+                    ms,
+                    312,
+                    &[
+                        ("Try again", false, false, UiAction::RestartFloor),
+                        ("Back to editor", true, false, UiAction::BackToEditor),
+                        ("Main Menu", true, false, UiAction::ToTitle),
+                    ],
+                );
+            } else {
+                layout_button_row(
+                    c,
+                    fonts,
+                    ms,
+                    312,
+                    &[
+                        ("Try this floor again", false, false, UiAction::RestartFloor),
+                        ("Back to the start", true, false, UiAction::ToTitle),
+                    ],
+                );
+            }
             draw_nav_footer(c, fonts, gs, None);
         }
         _ => {}

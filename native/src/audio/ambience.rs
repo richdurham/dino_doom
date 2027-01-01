@@ -223,7 +223,7 @@ pub struct AmbBed {
     b1: Biquad,
     b2: Biquad,
     noise_pos: usize,
-    phase: f32,
+    phase: f64,
     upd: u8,
 }
 
@@ -294,37 +294,42 @@ impl AmbBed {
         if self.noise_pos >= noise.len() {
             self.noise_pos = 0;
         }
-        self.phase += 1.0 / SR;
-        let t = self.phase;
+        self.phase += 1.0 / (SR as f64);
+        if self.phase >= 1000.0 * 3600.0 {
+            self.phase = 0.0;
+        }
+        let ph = self.phase;
+        let sin_hz = |hz: f64| -> f32 {
+            ((std::f64::consts::TAU * hz * ph).rem_euclid(std::f64::consts::TAU) as f32).sin()
+        };
 
         let raw = match self.kind {
             AmbKind::Lava => {
-                let swell = 0.65 + 0.35 * (std::f32::consts::TAU * 0.13 * t).sin();
+                let swell = 0.65 + 0.35 * sin_hz(0.13);
                 self.b1.tick(n) * swell + self.b2.tick(n) * 0.1
             }
             AmbKind::Iron => {
                 // Warm muffled furnace rumble + slow piston pulse (replaces raw electric sawtooth buzz)
-                let swell = 0.62 + 0.38 * (std::f32::consts::TAU * 0.32 * t).sin();
-                let drone = (std::f32::consts::TAU * 55.0 * t).sin() * 0.14
-                    + (std::f32::consts::TAU * 82.41 * t).sin() * 0.06;
+                let swell = 0.62 + 0.38 * sin_hz(0.32);
+                let drone = sin_hz(55.0) * 0.14 + sin_hz(82.41) * 0.06;
                 (self.b1.tick(n) * 0.65 + drone) * swell + self.b2.tick(n) * 0.14
             }
             AmbKind::Mud => {
-                let swell = 0.4 + 0.6 * (std::f32::consts::TAU * 0.25 * t).sin();
+                let swell = 0.4 + 0.6 * sin_hz(0.25);
                 self.b1.tick(n) * swell
             }
             AmbKind::Leaves => {
-                let swell = 0.3 + 0.7 * (std::f32::consts::TAU * 0.11 * t).sin();
+                let swell = 0.3 + 0.7 * sin_hz(0.11);
                 self.b1.tick(n) * swell
             }
             AmbKind::Gold => {
                 // Gentle faint crystal air shimmer (intermittent chimes live in pops — no continuous ringing!)
-                let swell = 0.25 + 0.75 * (std::f32::consts::TAU * 0.09 * t).sin();
+                let swell = 0.25 + 0.75 * sin_hz(0.09);
                 self.b1.tick(n) * 0.08 * swell
             }
             AmbKind::Water => {
-                let sw1 = 0.3 + 0.7 * (std::f32::consts::TAU * 0.21 * t).sin();
-                let sw2 = 0.2 + 0.8 * (std::f32::consts::TAU * 0.33 * t).sin();
+                let sw1 = 0.3 + 0.7 * sin_hz(0.21);
+                let sw2 = 0.2 + 0.8 * sin_hz(0.33);
                 self.b1.tick(n) * sw1 + self.b2.tick(n) * 0.25 * sw2
             }
         };

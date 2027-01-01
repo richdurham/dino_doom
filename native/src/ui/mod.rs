@@ -5,8 +5,6 @@ pub mod pixel_font;
 
 use std::f32::consts::{PI, TAU};
 
-use fontdue::Font;
-
 use crate::assets::IconImage;
 use crate::constants::{rgba, RH, RW};
 
@@ -41,28 +39,16 @@ pub fn blend_u32(dst: u32, src: u32, alpha_mul: f32) -> u32 {
     blend_px(dst, sr, sg, sb, sa)
 }
 
-pub struct GlyphBitmap {
-    pub width: usize,
-    pub height: usize,
-    pub xmin: i32,
-    pub ymin: i32,
-    pub advance: f32,
-    pub bitmap: Vec<u8>,
-}
-
+#[derive(Debug, Default, Clone, Copy)]
 pub struct FontCache;
 
 impl FontCache {
-    pub fn new(_font: Font) -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
     pub fn measure(&mut self, text: &str, px: u16) -> f32 {
         pixel_font::measure_text(text, px)
-    }
-
-    pub fn line_ascent(&self, px: u16) -> f32 {
-        (pixel_font::CAP_H * pixel_font::scale_for_px(px)) as f32
     }
 }
 
@@ -158,10 +144,13 @@ impl Canvas {
         if a == 0 || w <= 0 || h <= 0 {
             return;
         }
-        let x0 = x.max(0) as usize;
-        let y0 = y.max(0) as usize;
-        let x1 = (x + w).min(self.w as i32).max(0) as usize;
-        let y1 = (y + h).min(self.h as i32).max(0) as usize;
+        let x0 = x.clamp(0, self.w as i32) as usize;
+        let y0 = y.clamp(0, self.h as i32) as usize;
+        let x1 = x.saturating_add(w).clamp(0, self.w as i32) as usize;
+        let y1 = y.saturating_add(h).clamp(0, self.h as i32) as usize;
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
         if a == 255 {
             for yy in y0..y1 {
                 self.buf[yy * self.w + x0..yy * self.w + x1].fill(col);
@@ -330,36 +319,6 @@ impl Canvas {
         }
     }
 
-    pub fn draw_thick_arc(&mut self, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, thick: f32, col: u32, alpha: f32) {
-        let span = (a1 - a0).abs();
-        let steps = ((span * r / 3.0) as usize).max(8);
-        let mut px = cx + a0.cos() * r;
-        let mut py = cy + a0.sin() * r;
-        for i in 1..=steps {
-            let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
-            let nx = cx + a.cos() * r;
-            let ny = cy + a.sin() * r;
-            self.draw_thick_line(px, py, nx, ny, thick, col, alpha);
-            px = nx;
-            py = ny;
-        }
-    }
-
-    pub fn draw_quad_bezier(&mut self, x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, thick: f32, col: u32, alpha: f32) {
-        let steps = 16usize;
-        let mut px = x0;
-        let mut py = y0;
-        for i in 1..=steps {
-            let t = i as f32 / steps as f32;
-            let u = 1.0 - t;
-            let nx = u * u * x0 + 2.0 * u * t * cx + t * t * x1;
-            let ny = u * u * y0 + 2.0 * u * t * cy + t * t * y1;
-            self.draw_thick_line(px, py, nx, ny, thick, col, alpha);
-            px = nx;
-            py = ny;
-        }
-    }
-
     pub fn fill_triangle(&mut self, p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), col: u32) {
         let min_x = p0.0.min(p1.0).min(p2.0).floor().max(0.0) as i32;
         let max_x = p0.0.max(p1.0).max(p2.0).ceil().min(self.w as f32 - 1.0) as i32;
@@ -429,7 +388,7 @@ impl Canvas {
     }
 
     pub fn blit_icon(&mut self, icon: &IconImage, dx: i32, dy: i32, dw: usize, dh: usize, alpha_mul: f32) {
-        if dw == 0 || dh == 0 {
+        if dw == 0 || dh == 0 || icon.w == 0 || icon.h == 0 {
             return;
         }
         for y in 0..dh {

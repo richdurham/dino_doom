@@ -1,4 +1,4 @@
-use rex_rumble::assets::{decode_roar_mp3, load_fredoka_font, ArtBank};
+use rex_rumble::assets::{decode_roar_mp3, ArtBank};
 use rex_rumble::levels::load_factory_levels;
 
 #[test]
@@ -78,14 +78,6 @@ fn embedded_assets_decode_cleanly() {
 }
 
 #[test]
-fn fredoka_font_loads_and_rasterizes() {
-    let font = load_fredoka_font().expect("load_fredoka_font failed");
-    let (metrics, bitmap) = font.rasterize('R', 24.0);
-    assert!(metrics.width > 0 && metrics.height > 0);
-    assert!(bitmap.iter().any(|&a| a > 0));
-}
-
-#[test]
 fn roar_mp3_decodes_finite_samples() {
     let (samples, sr) = decode_roar_mp3().expect("decode_roar_mp3 failed");
     assert!(sr == 44100 || sr == 48000 || sr == 22050, "unexpected sample rate {sr}");
@@ -136,8 +128,7 @@ fn render_font_specimen() {
     use std::fs::File;
     use std::io::BufWriter;
 
-    let font = load_fredoka_font().expect("load_fredoka_font failed");
-    let mut fc = FontCache::new(font);
+    let mut fc = FontCache::new();
     let mut c = Canvas::new(UW, UH);
     c.draw_radial_menu_bg();
 
@@ -281,8 +272,7 @@ fn render_title_preview() {
     use std::io::BufWriter;
 
     let art = ArtBank::load_embedded().expect("ArtBank::load_embedded failed");
-    let font = load_fredoka_font().expect("load_fredoka_font failed");
-    let mut fc = FontCache::new(font);
+    let mut fc = FontCache::new();
     let levels = load_factory_levels();
     let mut showcase = TitleShowcase::new(&levels[0]);
     for _ in 0..45 {
@@ -323,8 +313,7 @@ fn render_clear_preview() {
     use std::io::BufWriter;
 
     let art = ArtBank::load_embedded().expect("ArtBank::load_embedded failed");
-    let font = load_fredoka_font().expect("load_fredoka_font failed");
-    let mut fc = FontCache::new(font);
+    let mut fc = FontCache::new();
     let levels = load_factory_levels();
     let mut showcase = TitleShowcase::new(&levels[0]);
     for _ in 0..30 {

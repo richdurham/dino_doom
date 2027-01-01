@@ -528,14 +528,19 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
 
+  const MSG_ORIGIN = window.location.origin === 'null' ? '*' : window.location.origin;
+
   let wasm = null;
   let frameW = UW;
   let imgData = ctx.createImageData(frameW, UH);
   let lastFrameBuf = null;
+  let lastFramePtr = 0;
   let textInputActive = false;
   let wantsLock = false;
   let prevWantsLock = false;
   let hadPointerLock = false;
+  let pointerLockFailed = false;
+  let activePointerId = null;
   let lastT = performance.now();
 
   // Touch state
@@ -550,7 +555,10 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
   let workletReady = false;
   let workletAlive = false;
   let workletWaitStart = 0;
+  let workletWaitFrames = 0;
   let workletBuffered = 0;
+  let sentFrames = 0;
+  let ackedFrames = 0;
   let usingFallbackNode = false;
 
   // Gamepad state
@@ -603,9 +611,9 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
   }
 
   function setTouchMode(on) {
-    if (wasm && wasm.rex_set_touch_mode) wasm.rex_set_touch_mode(on ? 1 : 0);
     if (touchMode === on) return;
     touchMode = on;
+    if (wasm && wasm.rex_set_touch_mode) wasm.rex_set_touch_mode(on ? 1 : 0);
     document.body.classList.toggle('touch', on);
     releaseTouchInputs();
     if (on && isLocked()) releasePointerLock();
@@ -786,14 +794,14 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
     }
 
     if (parentFullscreen && window.parent && window.parent !== window) {
-      window.parent.postMessage({ rexRumble: 'fullscreen' }, '*');
+      window.parent.postMessage({ rexRumble: 'fullscreen' }, MSG_ORIGIN);
       return;
     }
 
     if (req && !isStandaloneDisplay()) {
       const fallbackToParent = () => {
         if (window.parent && window.parent !== window) {
-          window.parent.postMessage({ rexRumble: 'fullscreen' }, '*');
+          window.parent.postMessage({ rexRumble: 'fullscreen' }, MSG_ORIGIN);
         }
       };
       try {
@@ -832,13 +840,25 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
     }
 
     if (window.parent && window.parent !== window) {
-      window.parent.postMessage({ rexRumble: 'fullscreen' }, '*');
+      window.parent.postMessage({ rexRumble: 'fullscreen' }, MSG_ORIGIN);
+    }
+  }
+
+  function effectiveWorkletBuffered() {
+    return workletBuffered + Math.max(0, sentFrames - ackedFrames);
+  }
+
+  function clearWorkletBuffer() {
+    workletBuffered = 0;
+    ackedFrames = sentFrames;
+    if (audioNode && audioNode.port && workletReady) {
+      try { audioNode.port.postMessage({ clear: true, acked: sentFrames }); } catch (_) {}
     }
   }
 
   function pumpAudioChunks(targetFrames) {
     if (!wasm || !workletReady || !audioNode || !audioCtx || audioCtx.state !== 'running') return;
-    while (workletBuffered < targetFrames) {
+    while (effectiveWorkletBuffered() < targetFrames) {
       const chunkFrames = 512;
       const samples = wasm.rex_render_audio(chunkFrames);
       if (samples === 0) break;
@@ -846,15 +866,21 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
       const copy = new Float32Array(samples);
       copy.set(new Float32Array(wasm.memory.buffer, ptr, samples));
       audioNode.port.postMessage({ pcm: copy.buffer }, [copy.buffer]);
-      workletBuffered += chunkFrames;
+      sentFrames += chunkFrames;
+    }
+  }
+
+  function notifyAudioState(running) {
+    if (window.parent && window.parent !== window) {
+      try {
+        window.parent.postMessage({ rexRumble: running ? 'audioRunning' : 'audioSuspended' }, MSG_ORIGIN);
+      } catch (_) {}
     }
   }
 
   function notifyAudioRunning() {
     if (!audioCtx || audioCtx.state !== 'running') return;
-    if (window.parent && window.parent !== window) {
-      try { window.parent.postMessage({ rexRumble: 'audioRunning' }, '*'); } catch (_) {}
-    }
+    notifyAudioState(true);
   }
 
   function kickWebAudio(ctx) {
@@ -888,9 +914,11 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
         if (fromGesture) kickWebAudio(audioCtx);
         audioCtx.resume().catch(() => {});
       } else if (audioCtx.state === 'running') {
-        if (fromGesture && !workletAlive && !usingFallbackNode) kickWebAudio(audioCtx);
-        pumpAudioChunks(2048);
-        notifyAudioRunning();
+        if (fromGesture && !workletAlive && !usingFallbackNode) {
+          kickWebAudio(audioCtx);
+          pumpAudioChunks(2048);
+          notifyAudioRunning();
+        }
       }
       return;
     }
@@ -908,13 +936,19 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
       return;
     }
     audioCtx.addEventListener('statechange', () => {
-      if (audioCtx && audioCtx.state === 'running') {
-        workletBuffered = 0;
+      if (!audioCtx) return;
+      if (audioCtx.state === 'running') {
+        clearWorkletBuffer();
         if (workletReady && !workletAlive) {
           workletWaitStart = performance.now();
+          workletWaitFrames = 0;
         }
         pumpAudioChunks(2048);
         notifyAudioRunning();
+      } else {
+        workletWaitStart = 0;
+        workletWaitFrames = 0;
+        notifyAudioState(false);
       }
     });
     if (fromGesture) {
@@ -938,6 +972,9 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
           if (ev.data && typeof ev.data.buffered === 'number') {
             workletAlive = true;
             workletBuffered = ev.data.buffered;
+            if (typeof ev.data.acked === 'number') {
+              ackedFrames = ev.data.acked;
+            }
             pumpAudioChunks(2048);
           }
         };
@@ -945,8 +982,11 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
         audioNode = node;
         workletReady = true;
         workletAlive = false;
+        sentFrames = 0;
+        ackedFrames = 0;
         workletBuffered = 0;
         workletWaitStart = audioCtx.state === 'running' ? performance.now() : 0;
+        workletWaitFrames = 0;
         pumpAudioChunks(2048);
       }).catch(() => {
         setupScriptProcessorFallback();
@@ -961,6 +1001,9 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
     usingFallbackNode = true;
     const bufSize = 1024;
     const node = audioCtx.createScriptProcessor(bufSize, 0, 2);
+    let spFrac = 0;
+    let prevL = 0;
+    let prevR = 0;
     node.onaudioprocess = (ev) => {
       const outL = ev.outputBuffer.getChannelData(0);
       const outR = ev.outputBuffer.getChannelData(1);
@@ -984,25 +1027,34 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
           outL[i] = src[i * 2];
           outR[i] = src[i * 2 + 1];
         }
+        prevL = src[(frames - 1) * 2];
+        prevR = src[(frames - 1) * 2 + 1];
       } else {
-        const srcFrames = Math.ceil(frames * step) + 2;
-        const samples = wasm.rex_render_audio(srcFrames);
-        if (samples < srcFrames * 2) {
+        const needed = Math.max(1, Math.floor(spFrac + frames * step));
+        const samples = wasm.rex_render_audio(needed);
+        if (samples < needed * 2) {
           outL.fill(0);
           outR.fill(0);
           return;
         }
         const ptr = wasm.rex_audio_ptr();
-        const src = new Float32Array(wasm.memory.buffer, ptr, srcFrames * 2);
+        const src = new Float32Array(wasm.memory.buffer, ptr, needed * 2);
+        let pos = spFrac;
         for (let i = 0; i < frames; i++) {
-          const pos = i * step;
           const idx = Math.floor(pos);
           const f = pos - idx;
-          const i0 = idx * 2;
-          const i1 = Math.min(srcFrames - 1, idx + 1) * 2;
-          outL[i] = src[i0] + (src[i1] - src[i0]) * f;
-          outR[i] = src[i0 + 1] + (src[i1 + 1] - src[i0 + 1]) * f;
+          const s0l = idx === 0 ? prevL : src[(idx - 1) * 2];
+          const s0r = idx === 0 ? prevR : src[(idx - 1) * 2 + 1];
+          const i1 = Math.min(needed - 1, idx);
+          const s1l = src[i1 * 2];
+          const s1r = src[i1 * 2 + 1];
+          outL[i] = s0l + (s1l - s0l) * f;
+          outR[i] = s0r + (s1r - s0r) * f;
+          pos += step;
         }
+        spFrac = Math.max(0, pos - needed);
+        prevL = src[(needed - 1) * 2];
+        prevR = src[(needed - 1) * 2 + 1];
       }
     };
     node.connect(audioCtx.destination);
@@ -1086,6 +1138,13 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
 
   function pollGamepad() {
     if (!wasm || !navigator.getGamepads) return;
+    if (!document.hasFocus()) {
+      if (padSeen) {
+        padSeen = false;
+        wasm.rex_on_gamepad(0, 0, 0, 0, 0, 0, 0, 0);
+      }
+      return;
+    }
     const pads = navigator.getGamepads();
     let pad = null;
     for (let i = 0; i < pads.length; i++) {
@@ -1189,13 +1248,20 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
     if (w !== frameW || canvas.width !== w) {
       frameW = w;
       canvas.width = w;
-      imgData = ctx.createImageData(w, UH);
-      lastFrameBuf = wasm.memory.buffer;
-    } else if (lastFrameBuf !== wasm.memory.buffer || imgData.data.length !== len) {
-      lastFrameBuf = wasm.memory.buffer;
-      imgData = ctx.createImageData(w, UH);
+      lastFrameBuf = null;
     }
-    imgData.data.set(new Uint8Array(wasm.memory.buffer, ptr, len));
+    if (lastFrameBuf !== wasm.memory.buffer || lastFramePtr !== ptr || imgData.data.length !== len) {
+      lastFrameBuf = wasm.memory.buffer;
+      lastFramePtr = ptr;
+      try {
+        imgData = new ImageData(new Uint8ClampedArray(wasm.memory.buffer, ptr, len), w, UH);
+      } catch (_) {
+        imgData = ctx.createImageData(w, UH);
+      }
+    }
+    if (imgData.data.buffer !== wasm.memory.buffer) {
+      imgData.data.set(new Uint8Array(wasm.memory.buffer, ptr, len));
+    }
     ctx.putImageData(imgData, 0, 0);
   }
 
@@ -1211,8 +1277,12 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
       if (audioCtx && audioCtx.state === 'running' && workletReady && !workletAlive) {
         if (!workletWaitStart) {
           workletWaitStart = now;
-        } else if (now - workletWaitStart >= 800) {
-          switchToFallbackAudio();
+          workletWaitFrames = 0;
+        } else {
+          workletWaitFrames++;
+          if (workletWaitFrames >= 15 && now - workletWaitStart >= 1500) {
+            switchToFallbackAudio();
+          }
         }
       }
       pumpAudioChunks(3072);
@@ -1230,11 +1300,24 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
     if (e.pointerType === 'mouse') setTouchMode(false);
   }, true);
 
+  function reconcileTouches(touches) {
+    let hasJoy = false;
+    let hasLook = false;
+    for (let i = 0; i < touches.length; i++) {
+      const id = touches[i].identifier;
+      if (id === joy.id) hasJoy = true;
+      if (id === lookPtr.id) hasLook = true;
+    }
+    if (joy.active && !hasJoy) joyEnd();
+    if (lookPtr.id !== -1 && !hasLook) lookPtr.id = -1;
+  }
+
   // Touch play controls: left 45% floating stick, right 55% look drag
   touchZone.addEventListener('touchstart', (e) => {
     if (!wasm) return;
     setTouchMode(true);
     initAudio(true);
+    reconcileTouches(e.touches);
     const w = wrapEl.clientWidth || window.innerWidth;
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
@@ -1251,6 +1334,7 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
 
   touchZone.addEventListener('touchmove', (e) => {
     if (!wasm) return;
+    reconcileTouches(e.touches);
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
       if (t.identifier === joy.id) {
@@ -1270,10 +1354,13 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
       if (t.identifier === joy.id) joyEnd();
       if (t.identifier === lookPtr.id) lookPtr.id = -1;
     }
-    e.preventDefault();
+    if (e.touches) reconcileTouches(e.touches);
+    if (e.cancelable) e.preventDefault();
   }
   touchZone.addEventListener('touchend', touchEnd, { passive: false });
   touchZone.addEventListener('touchcancel', touchEnd, { passive: false });
+  window.addEventListener('touchend', (e) => { if (e.touches) reconcileTouches(e.touches); }, { passive: true });
+  window.addEventListener('touchcancel', (e) => { if (e.touches) reconcileTouches(e.touches); }, { passive: true });
 
   function wirePressedFeedback(el) {
     let downAt = 0;
@@ -1303,9 +1390,11 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
     const el = document.getElementById(id);
     if (!el) return;
     wirePressedFeedback(el);
+    let lastTouch = 0;
     el.addEventListener('touchstart', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      lastTouch = performance.now();
       setTouchMode(true);
       initAudio(true);
       if (wasm) wasm.rex_on_touch_action(actionCode);
@@ -1313,6 +1402,7 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
     el.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (performance.now() - lastTouch < 400) return;
       initAudio(true);
       if (wasm) wasm.rex_on_touch_action(actionCode);
     });
@@ -1347,6 +1437,13 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
   window.addEventListener('keydown', (e) => {
     if (!wasm) return;
     initAudio(true);
+    if (e.key === 'Meta' && !textInputActive) {
+      wasm.rex_on_blur();
+      return;
+    }
+    if (e.metaKey && !textInputActive) {
+      return;
+    }
     const keyName = mapKeyCode(e.code);
     if (keyName && shouldPreventDefault(keyName)) {
       if (!(textInputActive && keyName === 'Space')) {
@@ -1386,11 +1483,18 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
   // Pointer events for canvas (works seamlessly for mouse AND touch on menus/sliders/editor)
   canvas.addEventListener('pointerdown', (e) => {
     if (!wasm) return;
+    if (activePointerId !== null && e.pointerId !== activePointerId) return;
     e.preventDefault();
     canvas.focus();
     initAudio(true);
+    activePointerId = e.pointerId;
+    try { if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId); } catch (_) {}
     const [ux, uy] = toUiCoords(e.clientX, e.clientY);
     const wasWantLock = wasm.rex_wants_lock() !== 0;
+    if (e.pointerType === 'mouse' && !touchMode && wasWantLock && !isLocked() && !pointerLockFailed) {
+      tryRequestPointerLock();
+      return;
+    }
     wasm.rex_on_mouse_button(e.button, 1, ux, uy);
     flushImmediateFlags();
     if (e.pointerType === 'mouse' && !touchMode && (wasWantLock || wasm.rex_wants_lock() !== 0)) {
@@ -1398,20 +1502,21 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
     }
   });
 
-  window.addEventListener('pointerup', (e) => {
+  function onCanvasPointerEnd(e) {
     if (!wasm) return;
+    if (e.pointerType === 'touch' && wantsLock) return;
+    if (activePointerId !== null && e.pointerId !== activePointerId) return;
+    activePointerId = null;
     const [ux, uy] = toUiCoords(e.clientX, e.clientY);
     wasm.rex_on_mouse_button(e.button, 0, ux, uy);
-  });
-
-  window.addEventListener('pointercancel', (e) => {
-    if (!wasm) return;
-    const [ux, uy] = toUiCoords(e.clientX, e.clientY);
-    wasm.rex_on_mouse_button(e.button, 0, ux, uy);
-  });
+  }
+  window.addEventListener('pointerup', onCanvasPointerEnd);
+  window.addEventListener('pointercancel', onCanvasPointerEnd);
 
   window.addEventListener('pointermove', (e) => {
     if (!wasm) return;
+    if (e.pointerType === 'touch' && wantsLock) return;
+    if (activePointerId !== null && e.pointerType === 'touch' && e.pointerId !== activePointerId) return;
     const [ux, uy] = toUiCoords(e.clientX, e.clientY);
     wasm.rex_on_mouse_move(ux, uy, e.movementX || 0, e.movementY || 0, isLocked() ? 1 : 0);
   });
@@ -1422,15 +1527,33 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
     if (!wasm) return;
     if (isLocked()) {
       hadPointerLock = true;
+      pointerLockFailed = false;
     } else if (hadPointerLock) {
       hadPointerLock = false;
       if (!touchMode) wasm.rex_on_pointer_lock_lost();
     }
   });
+  document.addEventListener('pointerlockerror', () => {
+    pointerLockFailed = true;
+  });
 
   window.addEventListener('blur', () => {
     releaseTouchInputs();
+    activePointerId = null;
     if (wasm) wasm.rex_on_blur();
+  });
+
+  window.addEventListener('pagehide', () => {
+    releaseTouchInputs();
+    if (wasm) wasm.rex_on_blur();
+    if (audioCtx && audioCtx.state === 'running') {
+      audioCtx.suspend().catch(() => {});
+    }
+  });
+  window.addEventListener('pageshow', () => {
+    if (audioCtx && !document.hidden && audioCtx.state !== 'running' && audioCtx.state !== 'closed') {
+      audioCtx.resume().catch(() => {});
+    }
   });
 
   document.addEventListener('visibilitychange', () => {
@@ -1448,6 +1571,7 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
   document.addEventListener('fullscreenchange', syncFullscreen);
   document.addEventListener('webkitfullscreenchange', syncFullscreen);
   window.addEventListener('message', (e) => {
+    if (MSG_ORIGIN !== '*' && e.origin !== MSG_ORIGIN) return;
     if (e.source !== window.parent) return;
     if (e.data && e.data.rexRumble === 'fullscreenState') {
       parentFullscreen = !!e.data.active;
@@ -1456,6 +1580,17 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
       initAudio(true);
     }
   });
+
+  window.__rexOnBack = function () {
+    if (!wasm) return false;
+    if (wasm.rex_is_title_screen && wasm.rex_is_title_screen() === 1) {
+      return false;
+    }
+    const opts = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
+    window.dispatchEvent(new KeyboardEvent('keydown', opts));
+    window.dispatchEvent(new KeyboardEvent('keyup', opts));
+    return true;
+  };
   for (const evName of ['pointerdown', 'keydown', 'touchstart', 'touchend', 'click']) {
     window.addEventListener(evName, () => initAudio(true), { capture: true, passive: true });
   }
@@ -1514,7 +1649,7 @@ body.touch.playing.can-fs #bFs { display: inline-flex; align-items: center; just
       } catch (_) {}
       syncFullscreen();
       if (window.parent && window.parent !== window) {
-        try { window.parent.postMessage({ rexRumble: 'queryFullscreen' }, '*'); } catch (_) {}
+        try { window.parent.postMessage({ rexRumble: 'queryFullscreen' }, MSG_ORIGIN); } catch (_) {}
       }
 
       const flags = wasm.rex_tick(0);

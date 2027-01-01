@@ -89,14 +89,16 @@ fn draw_fp_claws(c: &mut Canvas, art: &ArtBank, gs: &GameState, rise: f32) {
 
     // Preserve exact 16:9 arm proportions on Hor+ ultrawide viewports by splitting left/right arms.
     if let Some(claws) = art.sprites.get("fp_claw") {
-        let frame = &claws[frame_idx % claws.len()];
-        let mid = frame.w / 2;
-        let half_w = 498i32;
-        let ay = (-12.0 + (dy + punch_y).max(-18.0) + slide_y).round() as i32;
-        let lx = (-18.0 + dx - spread_dx).round() as i32;
-        let rx = c.w as i32 - half_w + 18 + (dx + spread_dx).round() as i32;
-        c.blit_sprite_sub_nearest(frame, 0, mid, lx, ay, half_w, 560);
-        c.blit_sprite_sub_nearest(frame, mid, frame.w, rx, ay, half_w, 560);
+        if !claws.is_empty() {
+            let frame = &claws[frame_idx % claws.len()];
+            let mid = frame.w / 2;
+            let half_w = 498i32;
+            let ay = (-12.0 + (dy + punch_y).max(-18.0) + slide_y).round() as i32;
+            let lx = (-18.0 + dx - spread_dx).round() as i32;
+            let rx = c.w as i32 - half_w + 18 + (dx + spread_dx).round() as i32;
+            c.blit_sprite_sub_nearest(frame, 0, mid, lx, ay, half_w, 560);
+            c.blit_sprite_sub_nearest(frame, mid, frame.w, rx, ay, half_w, 560);
+        }
     }
 }
 

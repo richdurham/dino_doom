@@ -351,6 +351,14 @@ pub struct ClearTally {
 
 impl FloorScoreReport {
     pub fn row_targets(&self) -> [i32; 8] {
+        let raw_bonus = self.all_eggs_bonus
+            + self.dmg_dealt_pts
+            + self.interrupt_pts
+            + self.punish_pts
+            + self.roar_stun_pts
+            + self.time_pts
+            + self.no_hit_bonus;
+        let shown_pen = self.dmg_taken_pen.min(raw_bonus);
         [
             (self.eggs_pts + self.all_eggs_bonus) as i32,
             (self.dinos_pts + self.meat_pts) as i32,
@@ -358,7 +366,7 @@ impl FloorScoreReport {
             if self.dmg_taken == 0 {
                 self.no_hit_bonus as i32
             } else {
-                -(self.dmg_taken_pen as i32)
+                -(shown_pen as i32)
             },
             self.interrupt_pts as i32,
             self.punish_pts as i32,
@@ -411,8 +419,6 @@ pub struct World {
     pub solid_indices: Vec<usize>,
     pub seen: Vec<u8>,
     pub triggers: Vec<RuntimeTrigger>,
-    pub triggered_dino_pts: u32,
-    pub triggered_dmg_pts: u32,
     pub is_outdoor: bool,
     pub door_tex_key: &'static str,
     pub key_door_tex_key: &'static str,
@@ -515,10 +521,26 @@ impl World {
     }
 
     pub fn lava_touch_normal(&self, x: f32, y: f32, r: f32) -> Option<(f32, f32)> {
-        let min_x = (x.floor() as isize - 1).max(0) as usize;
-        let max_x = (x.floor() as isize + 1).min(self.width as isize - 1) as usize;
-        let min_y = (y.floor() as isize - 1).max(0) as usize;
-        let max_y = (y.floor() as isize + 1).min(self.height as isize - 1) as usize;
+        if !x.is_finite() || !y.is_finite() || !r.is_finite() || self.width == 0 || self.height == 0 {
+            return None;
+        }
+        let fx = x.floor() as isize;
+        let fy = y.floor() as isize;
+        let min_x_i = fx - 1;
+        let max_x_i = fx + 1;
+        let min_y_i = fy - 1;
+        let max_y_i = fy + 1;
+        if max_x_i < 0
+            || max_y_i < 0
+            || min_x_i >= self.width as isize
+            || min_y_i >= self.height as isize
+        {
+            return None;
+        }
+        let min_x = min_x_i.max(0) as usize;
+        let max_x = max_x_i.min(self.width as isize - 1) as usize;
+        let min_y = min_y_i.max(0) as usize;
+        let max_y = max_y_i.min(self.height as isize - 1) as usize;
         let mut nx = 0.0f32;
         let mut ny = 0.0f32;
         let mut hit = false;
@@ -997,7 +1019,7 @@ impl World {
             .tiles
             .iter()
             .enumerate()
-            .any(|(i, &t)| t == 7 && self.doors.get(&i).is_none_or(|d| d.open < 0.98));
+            .any(|(i, &t)| t == 7 && self.doors.get(&i).is_none_or(|d| d.locked));
         let has_living_boss = self.things.iter().any(|t| {
             t.kind == ThingKind::Dino && t.is_boss && t.alive && t.state != DinoState::Poof
         }) || self
@@ -1147,8 +1169,6 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
         solid_indices: Vec::new(),
         seen: vec![0; width * height],
         triggers: Vec::new(),
-        triggered_dino_pts: 0,
-        triggered_dmg_pts: 0,
         is_outdoor,
         door_tex_key: if is_outdoor { "vinedoor" } else { "door" },
         key_door_tex_key: if is_outdoor { "bonegate" } else { "keydoor" },
@@ -1355,11 +1375,8 @@ pub fn build_level(idx: usize, lvl: &LevelDef, rng: &mut Rng) -> World {
     // Initialize runtime spawn triggers & pre-account their dinos/eggs in totals and score budget.
     for tr in &lvl.triggers {
         if let Some((dt, is_boss)) = dino_tile_spec(tr.spawn_ch) {
-            let def = dt.def();
-            let hp = if is_boss { (def.hp * 1.4).floor() } else { def.hp };
+            let _ = (dt, is_boss);
             w.dinos_total += tr.count as usize;
-            w.triggered_dino_pts += def.pts * tr.count;
-            w.triggered_dmg_pts += ((hp.round() as u32) / 2) * tr.count;
         } else if tr.spawn_ch == '$' {
             w.eggs_total += tr.count as usize;
         }
@@ -2125,20 +2142,42 @@ impl GameState {
             let floor_total = w.eggs_pts + w.dinos_pts + w.meat_pts + floor_bonus;
             // Rank is evaluated against Normal base_possible, excluding RNG meat bonus.
             let rank_score = floor_total.saturating_sub(w.meat_pts);
+            let mut unfired_dino_pts = 0u32;
+            let mut unfired_dmg_pts = 0u32;
+            for tr in &w.triggers {
+                if tr.fired {
+                    continue;
+                }
+                if let Some((dt, is_boss)) = dino_tile_spec(tr.def.spawn_ch) {
+                    let def = dt.def();
+                    let base_hp = if dt == DinoType::Carnotaurus && !is_boss {
+                        205.0
+                    } else {
+                        def.hp
+                    };
+                    let hp = if is_boss && dt != DinoType::King && dt != DinoType::Spino {
+                        (base_hp * 1.4).floor()
+                    } else {
+                        base_hp
+                    };
+                    unfired_dino_pts += def.pts * tr.def.count;
+                    unfired_dmg_pts += ((hp.round() as u32) / 2) * tr.def.count;
+                }
+            }
             let possible_dinos_pts: u32 = w
                 .things
                 .iter()
                 .filter(|t| t.kind == ThingKind::Dino)
                 .filter_map(|t| t.dino_type.map(|dt| dt.def().pts))
                 .sum::<u32>()
-                + w.triggered_dino_pts;
+                + unfired_dino_pts;
             let possible_dmg_pts: u32 = w
                 .things
                 .iter()
                 .filter(|t| t.kind == ThingKind::Dino)
                 .map(|t| (t.max_hp.round() as u32) / 2)
                 .sum::<u32>()
-                + w.triggered_dmg_pts;
+                + unfired_dmg_pts;
             let possible_eggs_pts: u32 =
                 w.eggs_total as u32 * 50 + if w.eggs_total > 0 { 500 } else { 0 };
             let base_possible =

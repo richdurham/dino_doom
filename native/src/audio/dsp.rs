@@ -81,10 +81,11 @@ impl Biquad {
         if !y.is_finite() {
             self.z1 = 0.0;
             self.z2 = 0.0;
-            0.0
-        } else {
-            y
+            return 0.0;
         }
+        if self.z1.abs() < 1e-20 { self.z1 = 0.0; }
+        if self.z2.abs() < 1e-20 { self.z2 = 0.0; }
+        y
     }
 }
 
@@ -337,6 +338,30 @@ impl Voice {
         }
         let rem = self.total.saturating_sub(self.age);
         if rem > max_rem {
+            // Compute current envelope gain so the fade continues seamlessly from the present level
+            // instead of jumping back to 1.0 (decaying voices) or ramping up (attacking voices).
+            let cur_env = if self.age < self.att_s {
+                if self.smooth_release {
+                    let u = self.age as f32 / self.att_s.max(1) as f32;
+                    0.5 * (1.0 - (PI * u).cos())
+                } else {
+                    self.age as f32 / self.att_s.max(1) as f32
+                }
+            } else if self.age < self.hold_end_s {
+                1.0
+            } else {
+                let dec_len = self.total.saturating_sub(self.hold_end_s).max(1) as f32;
+                let u = ((self.age - self.hold_end_s) as f32 / dec_len).clamp(0.0, 1.0);
+                if self.smooth_release {
+                    (0.5 * PI * u).cos().powi(2)
+                } else if matches!(self.src, VoiceSource::RoarSample) {
+                    if rem < 441 { rem as f32 / 441.0 } else { 1.0 }
+                } else {
+                    (0.0001f32 / self.vol.max(0.01)).powf(u)
+                }
+            };
+            self.vol *= cur_env.clamp(0.0, 1.0);
+            self.att_s = 0;
             self.hold_end_s = self.age;
             self.total = self.age.saturating_add(max_rem);
             self.smooth_release = true;
@@ -562,10 +587,16 @@ impl EchoLine {
     pub fn tick(&mut self, in_l: f32, in_r: f32) -> (f32, f32) {
         self.fb += (self.target_fb - self.fb) * 0.0005;
         let read_idx = (self.idx + ECHO_BUF_LEN - self.delay_samples) % ECHO_BUF_LEN;
-        let yl = self.lp_l.tick(self.buf_l[read_idx]);
-        let yr = self.lp_r.tick(self.buf_r[read_idx]);
-        self.buf_l[self.idx] = in_l + yl * self.fb;
-        self.buf_r[self.idx] = in_r + yr * self.fb;
+        let mut yl = self.lp_l.tick(self.buf_l[read_idx]);
+        let mut yr = self.lp_r.tick(self.buf_r[read_idx]);
+        if !yl.is_finite() || yl.abs() < 1e-20 { yl = 0.0; }
+        if !yr.is_finite() || yr.abs() < 1e-20 { yr = 0.0; }
+        let mut wl = in_l + yl * self.fb;
+        let mut wr = in_r + yr * self.fb;
+        if !wl.is_finite() || wl.abs() < 1e-20 { wl = 0.0; }
+        if !wr.is_finite() || wr.abs() < 1e-20 { wr = 0.0; }
+        self.buf_l[self.idx] = wl;
+        self.buf_r[self.idx] = wr;
         self.idx = (self.idx + 1) % ECHO_BUF_LEN;
         (yl, yr)
     }
@@ -596,9 +627,20 @@ impl Comb {
 
     #[inline]
     fn tick(&mut self, input: f32, feedback: f32, damp: f32) -> f32 {
-        let out = self.buf[self.idx];
-        self.filter_store = out * (1.0 - damp) + self.filter_store * damp;
-        self.buf[self.idx] = input + self.filter_store * feedback;
+        let mut out = self.buf[self.idx];
+        if !out.is_finite() || out.abs() < 1e-20 {
+            out = 0.0;
+        }
+        let mut fs = out * (1.0 - damp) + self.filter_store * damp;
+        if !fs.is_finite() || fs.abs() < 1e-20 {
+            fs = 0.0;
+        }
+        self.filter_store = fs;
+        let mut w = input + self.filter_store * feedback;
+        if !w.is_finite() || w.abs() < 1e-20 {
+            w = 0.0;
+        }
+        self.buf[self.idx] = w;
         self.idx += 1;
         if self.idx >= self.buf.len() {
             self.idx = 0;
@@ -622,9 +664,16 @@ impl Allpass {
 
     #[inline]
     fn tick(&mut self, input: f32) -> f32 {
-        let bufout = self.buf[self.idx];
+        let mut bufout = self.buf[self.idx];
+        if !bufout.is_finite() || bufout.abs() < 1e-20 {
+            bufout = 0.0;
+        }
         let out = -input + bufout;
-        self.buf[self.idx] = input + bufout * 0.5;
+        let mut w = input + bufout * 0.5;
+        if !w.is_finite() || w.abs() < 1e-20 {
+            w = 0.0;
+        }
+        self.buf[self.idx] = w;
         self.idx += 1;
         if self.idx >= self.buf.len() {
             self.idx = 0;

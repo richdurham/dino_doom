@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: native-${{ github.ref }}
@@ -95,7 +95,7 @@ jobs:
           mkdir -p dist
           chmod +x ../tools/package_macos_app.sh
           ../tools/package_macos_app.sh target/release/rex-rumble dist
-          cp ../README.md ../fonts/OFL.txt dist/
+          cp ../README.md dist/
           tar -czf rex-rumble-${{ matrix.target_name }}.tar.gz -C dist .
 
       - name: Package (Linux)
@@ -105,7 +105,7 @@ jobs:
           cp target/release/rex-rumble dist/
           cp packaging/rex-rumble.desktop dist/
           cp packaging/icon.png dist/rex-rumble.png
-          cp ../README.md ../fonts/OFL.txt dist/
+          cp ../README.md dist/
           tar -czf rex-rumble-${{ matrix.target_name }}.tar.gz -C dist .
 
       - name: Package (Windows)
@@ -114,7 +114,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/rex-rumble.exe dist/
-          Copy-Item ../README.md, ../fonts/OFL.txt dist/
+          Copy-Item ../README.md dist/
           Compress-Archive -Path dist/* -DestinationPath rex-rumble-${{ matrix.target_name }}.zip -Force
 
       - name: Upload artifact
@@ -172,6 +172,7 @@ jobs:
         run: |
           if [ ! -x /tmp/gradle-8.10.2/bin/gradle ]; then
             curl -fsSL https://services.gradle.org/distributions/gradle-8.10.2-bin.zip -o /tmp/gradle.zip
+            echo "31c55713e40233a8303827ceb42ca48a47267a0ad4bab9177123121e71524c26  /tmp/gradle.zip" | sha256sum -c -
             unzip -q /tmp/gradle.zip -d /tmp
             rm -f /tmp/gradle.zip
           fi
@@ -186,15 +187,19 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Assemble, align & sign Android APK
+      - name: Build unsigned Android APK
+        run: |
+          java -version
+          /tmp/gradle-8.10.2/bin/gradle -p android assembleRelease --no-daemon --stacktrace
+
+      - name: Align & sign Android APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
-          java -version
-          /tmp/gradle-8.10.2/bin/gradle -p android assembleRelease --no-daemon --stacktrace
+          set -euo pipefail
           SDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           if [ -d "$SDK_DIR/build-tools/35.0.0" ]; then
             BT_DIR="$SDK_DIR/build-tools/35.0.0"
@@ -204,28 +209,29 @@ jobs:
           UNSIGNED="android/app/build/outputs/apk/release/app-release-unsigned.apk"
           ALIGNED="rex-rumble-android-aligned.apk"
           OUT_APK="rex-rumble-android.apk"
+          trap 'rm -f "$ALIGNED" /tmp/release.keystore /tmp/ci-release.keystore' EXIT
           "$BT_DIR/zipalign" -p -f 4 "$UNSIGNED" "$ALIGNED"
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/release.keystore
             KS="/tmp/release.keystore"
-            KS_PASS="$ANDROID_KEYSTORE_PASS"
+            export KS_PASS="$ANDROID_KEYSTORE_PASS"
             KEY_ALIAS="$ANDROID_KEY_ALIAS"
-            KEY_PASS="${ANDROID_KEY_PASS:-$ANDROID_KEYSTORE_PASS}"
+            export KEY_PASS="${ANDROID_KEY_PASS:-$ANDROID_KEYSTORE_PASS}"
           else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; signing with an ephemeral keystore. Existing Android installs cannot upgrade in place across ephemeral keys."
             KS="/tmp/ci-release.keystore"
-            KS_PASS="rexrumble"
+            export KS_PASS="rexrumble"
             KEY_ALIAS="rexrumble"
-            KEY_PASS="rexrumble"
+            export KEY_PASS="rexrumble"
             "$JAVA_HOME/bin/keytool" -genkeypair -v -keystore "$KS" -alias "$KEY_ALIAS" \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$KS_PASS" -keypass "$KEY_PASS" \
+              -storepass:env KS_PASS -keypass:env KEY_PASS \
               -dname "CN=Rex Rumble, O=Rex Rumble, C=US"
           fi
-          "$BT_DIR/apksigner" sign --ks "$KS" --ks-pass "pass:$KS_PASS" \
-            --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASS" \
+          "$BT_DIR/apksigner" sign --ks "$KS" --ks-pass env:KS_PASS \
+            --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASS \
             --out "$OUT_APK" "$ALIGNED"
           "$BT_DIR/apksigner" verify "$OUT_APK"
-          rm -f "$ALIGNED" /tmp/release.keystore /tmp/ci-release.keystore
           ls -lh "$OUT_APK"
 
       - name: Upload Android APK artifact

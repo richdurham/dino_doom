@@ -2,6 +2,9 @@ use std::f32::consts::{PI, TAU};
 
 #[inline]
 pub fn clamp(v: f32, a: f32, b: f32) -> f32 {
+    if !v.is_finite() {
+        return a;
+    }
     if v < a {
         a
     } else if v > b {
@@ -13,6 +16,9 @@ pub fn clamp(v: f32, a: f32, b: f32) -> f32 {
 
 #[inline]
 pub fn clamp_f64(v: f64, a: f64, b: f64) -> f64 {
+    if !v.is_finite() {
+        return a;
+    }
     if v < a {
         a
     } else if v > b {
@@ -28,14 +34,16 @@ pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
 }
 
 #[inline]
-pub fn wrap_angle(mut a: f32) -> f32 {
-    while a <= -PI {
-        a += TAU;
+pub fn wrap_angle(a: f32) -> f32 {
+    if !a.is_finite() {
+        return 0.0;
     }
-    while a > PI {
-        a -= TAU;
+    let r = (a + PI).rem_euclid(TAU) - PI;
+    if r <= -PI {
+        PI
+    } else {
+        r
     }
-    a
 }
 
 /// Mulberry32 PRNG matching `rngFrom(seed)` in rex-rumble.html.

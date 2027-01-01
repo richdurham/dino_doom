@@ -391,6 +391,9 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
         let Some(dt_kind) = t.dino_type else {
             return;
         };
+        if dt_kind == DinoType::King && t.recover > 0.0 {
+            t.recover = (t.recover - dt).max(0.0);
+        }
         (dt_kind, t.state, t.x, t.y, t.is_boss, t.lunging)
     };
 
@@ -421,9 +424,9 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
 
     if state == DinoState::Stun {
         let t = &mut gs.world.as_mut().unwrap().things[idx];
-        if d.swims {
-            t.lunging = 0.0;
-        }
+        t.lunging = 0.0;
+        t.pawing = 0.0;
+        t.trike_charging = 0.0;
         t.swoop = 0.0;
         t.tell = 0.0;
         t.crouch = 0.0;
@@ -629,13 +632,16 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     t.angle = t.charge_y.atan2(t.charge_x);
                     (t.charge_x, t.charge_y, t.x, t.y)
                 };
-                w.move_dino(idx, cx * spd * 1.7 * dt, cy * spd * 1.7 * dt, 0.3);
+                let step_x = cx * spd * 1.7 * dt;
+                let step_y = cy * spd * 1.7 * dt;
+                let attempted = step_x.hypot(step_y);
+                w.move_dino(idx, step_x, step_y, 0.3);
                 let (nx, ny, ch_left) = {
                     let t = &w.things[idx];
                     (t.x, t.y, t.charging)
                 };
                 let post_dist = (gs.player.x - nx).hypot(gs.player.y - ny);
-                if (nx - pre_x).hypot(ny - pre_y) < 0.0005 {
+                if attempted > 1e-6 && (nx - pre_x).hypot(ny - pre_y) < attempted * 0.15 {
                     let t = &mut w.things[idx];
                     t.charging = 0.0;
                     t.stun = 0.8;
@@ -780,7 +786,10 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     (t.charge_x, t.charge_y, t.x, t.y)
                 };
                 let cmul = if raged { 2.35 } else { 2.10 };
-                w.move_dino(idx, cx * spd * cmul * dt, cy * spd * cmul * dt, 0.35);
+                let step_x = cx * spd * cmul * dt;
+                let step_y = cy * spd * cmul * dt;
+                let attempted = step_x.hypot(step_y);
+                w.move_dino(idx, step_x, step_y, 0.35);
                 let (nx, ny, ch_left) = {
                     let t = &w.things[idx];
                     (t.x, t.y, t.charging)
@@ -789,7 +798,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                 let pdy = gs.player.y - ny;
                 let post_dist = pdx.hypot(pdy);
                 let denom = if post_dist > 1e-4 { post_dist } else { 1.0 };
-                if (nx - pre_x).hypot(ny - pre_y) < 0.0005 {
+                if attempted > 1e-6 && (nx - pre_x).hypot(ny - pre_y) < attempted * 0.15 {
                     let t = &mut w.things[idx];
                     t.charging = 0.0;
                     t.stun = 1.2;
@@ -1081,17 +1090,23 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     t.angle = t.lunge_y.atan2(t.lunge_x);
                     (t.lunge_x, t.lunge_y, t.x, t.y)
                 };
-                w.move_dino(idx, lx * spd * 2.4 * dt, ly * spd * 2.4 * dt, 0.3);
+                let step_x = lx * spd * 2.4 * dt;
+                let step_y = ly * spd * 2.4 * dt;
+                let attempted = step_x.hypot(step_y);
+                w.move_dino(idx, step_x, step_y, 0.3);
+                let (tx, ty) = (w.things[idx].x, w.things[idx].y);
+                let los = w.los_clear(tx, ty, gs.player.x, gs.player.y);
                 let t = &mut w.things[idx];
                 let post_dist = (gs.player.x - t.x).hypot(gs.player.y - t.y);
-                if (t.x - pre_x).hypot(t.y - pre_y) < 0.0005 {
+                if attempted > 1e-6 && (t.x - pre_x).hypot(t.y - pre_y) < attempted * 0.15 {
                     t.lunging = 0.0;
                     t.stun = 0.6;
                     t.state = DinoState::Stun;
                     (true, false)
-                } else if post_dist <= d.reach {
+                } else if post_dist <= d.reach && los {
                     t.state = DinoState::Wind;
                     t.t = d.wind * 0.7;
+                    t.hit_done = false;
                     t.lunging = 0.0;
                     (false, false)
                 } else if t.lunging <= 0.0 {
@@ -1155,10 +1170,13 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     t.angle = t.charge_y.atan2(t.charge_x);
                     (t.charge_x, t.charge_y, t.x, t.y)
                 };
-                w.move_dino(idx, cx * spd * 1.9 * dt, cy * spd * 1.9 * dt, 0.3);
+                let step_x = cx * spd * 1.9 * dt;
+                let step_y = cy * spd * 1.9 * dt;
+                let attempted = step_x.hypot(step_y);
+                w.move_dino(idx, step_x, step_y, 0.3);
                 let (nx, ny) = (w.things[idx].x, w.things[idx].y);
                 let post_dist = (gs.player.x - nx).hypot(gs.player.y - ny);
-                if (nx - pre_x).hypot(ny - pre_y) < 0.0005 {
+                if attempted > 1e-6 && (nx - pre_x).hypot(ny - pre_y) < attempted * 0.15 {
                     let t = &mut w.things[idx];
                     t.trike_charging = 0.0;
                     t.stun = 0.8;
@@ -1235,7 +1253,10 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     t.v_off += (-0.05 - t.v_off) * (dt * 12.0).min(1.0);
                     (t.swoop_x, t.swoop_y, t.x, t.y)
                 };
-                w.move_dino(idx, sx * spd * 2.4 * dt, sy * spd * 2.4 * dt, 0.3);
+                let step_x = sx * spd * 2.4 * dt;
+                let step_y = sy * spd * 2.4 * dt;
+                let attempted = step_x.hypot(step_y);
+                w.move_dino(idx, step_x, step_y, 0.3);
                 let (nx, ny, sw_left) = {
                     let t = &w.things[idx];
                     (t.x, t.y, t.swoop)
@@ -1247,7 +1268,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     t.state = DinoState::Rest;
                     t.t = -0.3;
                     true
-                } else if sw_left <= 0.0 || (nx - pre_x).hypot(ny - pre_y) < 0.0005 {
+                } else if sw_left <= 0.0 || (attempted > 1e-6 && (nx - pre_x).hypot(ny - pre_y) < attempted * 0.15) {
                     let t = &mut w.things[idx];
                     t.swoop = 0.0;
                     t.state = DinoState::Rest;
@@ -1310,7 +1331,10 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     t.frame = 2;
                     (t.leap_x, t.leap_y, t.x, t.y)
                 };
-                w.move_dino(idx, lx * spd * 2.6 * dt, ly * spd * 2.6 * dt, 0.3);
+                let step_x = lx * spd * 2.6 * dt;
+                let step_y = ly * spd * 2.6 * dt;
+                let attempted = step_x.hypot(step_y);
+                w.move_dino(idx, step_x, step_y, 0.3);
                 let (nx, ny, leap_left) = {
                     let t = &mut w.things[idx];
                     if t.side == 0.0 {
@@ -1324,7 +1348,7 @@ pub fn update_dino(gs: &mut GameState, idx: usize, dt: f32) {
                     t.leap = 0.0;
                     t.backoff = 0.7;
                     true
-                } else if leap_left <= 0.0 || (nx - pre_x).hypot(ny - pre_y) < 0.0005 {
+                } else if leap_left <= 0.0 || (attempted > 1e-6 && (nx - pre_x).hypot(ny - pre_y) < attempted * 0.15) {
                     let t = &mut w.things[idx];
                     t.leap = 0.0;
                     t.backoff = 0.55;
@@ -2367,7 +2391,7 @@ pub fn update_effect(gs: &mut GameState, idx: usize, dt: f32) {
 
 impl GameState {
     pub fn update(&mut self, dt: f32) {
-        if self.mode != GameMode::Play {
+        if self.mode != GameMode::Play || !dt.is_finite() || dt <= 0.0 {
             return;
         }
         // Freeze world simulation during Heart/Star Container celebration while HUD highlights the new slot.
@@ -2528,6 +2552,9 @@ impl GameState {
             if let Some((nx, ny)) = lava_norm {
                 self.push_sfx(SfxKind::LavaBurn);
                 crate::combat::hurt_player(self, 10.0);
+                if self.mode != GameMode::Play {
+                    return;
+                }
                 // Very light repel (~2.0 / 14.0 ≈ 0.14 tiles total) — clears the 0.285 touch skin
                 // without bouncing the player across a 1-tile lava corridor.
                 self.player.lava_push_x = nx * 2.0;
@@ -2745,13 +2772,17 @@ impl GameState {
             let outdoor = w.is_outdoor;
             let boss_key = w.boss_key;
             let has_keys = self.player.keys > 0;
-            // Collect living dino positions for doorway clearance check.
-            let dino_pos: Vec<(f32, f32)> = w
-                .things
-                .iter()
-                .filter(|t| t.kind == ThingKind::Dino && t.alive && t.state != DinoState::Poof)
-                .map(|t| (t.x, t.y))
-                .collect();
+            let has_open_door = w.doors.values().any(|d| d.open > 0.0);
+            // Collect living dino positions only when at least one door is open.
+            let dino_pos: Vec<(f32, f32)> = if has_open_door {
+                w.things
+                    .iter()
+                    .filter(|t| t.kind == ThingKind::Dino && t.alive && t.state != DinoState::Poof)
+                    .map(|t| (t.x, t.y))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let mut bump_open_seeds = Vec::new();
             let mut bump_locked_seeds = Vec::new();
             for (&i, d) in w.doors.iter() {
@@ -2920,8 +2951,18 @@ impl GameState {
                 continue;
             }
             match kind {
-                ThingKind::Dino => update_dino(self, i, dt),
-                ThingKind::Fire | ThingKind::Fx => update_effect(self, i, dt),
+                ThingKind::Dino => {
+                    update_dino(self, i, dt);
+                    if self.mode != GameMode::Play {
+                        return;
+                    }
+                }
+                ThingKind::Fire | ThingKind::Fx => {
+                    update_effect(self, i, dt);
+                    if self.mode != GameMode::Play {
+                        return;
+                    }
+                }
                 ThingKind::Item => {
                     let do_pick = {
                         let w = self.world.as_mut().unwrap();
@@ -3128,9 +3169,11 @@ pub fn try_open_door_cell(gs: &mut GameState, door_idx: usize) {
             let mut unlocked = false;
             for gi in group {
                 if let Some(d) = w.doors.get_mut(&gi) {
+                    if !d.moving && d.open < 1.0 {
+                        play_sfx = true;
+                    }
                     d.moving = true;
                     d.close_t = 0.0;
-                    play_sfx = true;
                     if d.locked {
                         d.locked = false;
                         unlocked = true;

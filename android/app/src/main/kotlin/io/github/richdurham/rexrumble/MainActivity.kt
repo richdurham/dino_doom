@@ -4,38 +4,75 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private inner class AndroidBridge {
         @JavascriptInterface
         fun writeClipboard(text: String) {
-            runOnUiThread {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@runOnUiThread
-                cm.setPrimaryClip(ClipData.newPlainText("Rex Rumble", text))
+            mainHandler.post {
+                try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@post
+                    cm.setPrimaryClip(ClipData.newPlainText("Rex Rumble", text.take(65536)))
+                } catch (_: Throwable) {
+                }
             }
         }
 
         @JavascriptInterface
         fun readClipboard(): String {
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
-            val clip = cm.primaryClip ?: return ""
-            if (clip.itemCount == 0) return ""
-            return clip.getItemAt(0).coerceToText(this@MainActivity)?.toString() ?: ""
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                return readClipboardOnMain()
+            }
+            val latch = CountDownLatch(1)
+            var result = ""
+            mainHandler.post {
+                try {
+                    result = readClipboardOnMain()
+                } finally {
+                    latch.countDown()
+                }
+            }
+            return try {
+                latch.await(500, TimeUnit.MILLISECONDS)
+                result
+            } catch (_: InterruptedException) {
+                ""
+            }
+        }
+
+        private fun readClipboardOnMain(): String {
+            return try {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
+                val clip = cm.primaryClip ?: return ""
+                if (clip.itemCount == 0) return ""
+                (clip.getItemAt(0).coerceToText(this@MainActivity)?.toString() ?: "").take(65536)
+            } catch (_: Throwable) {
+                ""
+            }
         }
     }
 
@@ -67,8 +104,26 @@ class MainActivity : AppCompatActivity() {
             }
 
             addJavascriptInterface(AndroidBridge(), "AndroidBridge")
+            webChromeClient = WebChromeClient()
 
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): Boolean {
+                    val uri = request.url ?: return true
+                    if (uri.host == "appassets.androidplatform.net" && uri.scheme == "https") {
+                        return false
+                    }
+                    if (uri.scheme == "https") {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    return true
+                }
+
                 override fun shouldInterceptRequest(
                     view: WebView,
                     request: WebResourceRequest
@@ -85,20 +140,23 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
+            val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(cutout.left, cutout.top, cutout.right, cutout.bottom)
+            insets
+        }
+
         setContentView(webView)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 webView.evaluateJavascript(
-                    """
-                    (function () {
-                      var opts = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
-                      window.dispatchEvent(new KeyboardEvent('keydown', opts));
-                      window.dispatchEvent(new KeyboardEvent('keyup', opts));
-                    })();
-                    """.trimIndent(),
-                    null
-                )
+                    "(function(){ return window.__rexOnBack ? window.__rexOnBack() : false; })();"
+                ) { result ->
+                    if (result == "false" || result == "null") {
+                        moveTaskToBack(true)
+                    }
+                }
             }
         })
 
@@ -112,17 +170,28 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::webView.isInitialized) webView.onResume()
+        if (::webView.isInitialized) {
+            webView.onResume()
+            webView.resumeTimers()
+        }
         hideSystemBars()
     }
 
     override fun onPause() {
-        if (::webView.isInitialized) webView.onPause()
+        if (::webView.isInitialized) {
+            webView.evaluateJavascript("window.dispatchEvent(new Event('blur'));", null)
+            webView.pauseTimers()
+            webView.onPause()
+        }
         super.onPause()
     }
 
     override fun onDestroy() {
-        if (::webView.isInitialized) webView.destroy()
+        if (::webView.isInitialized) {
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.removeJavascriptInterface("AndroidBridge")
+            webView.destroy()
+        }
         super.onDestroy()
     }
 

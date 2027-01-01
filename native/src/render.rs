@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
@@ -8,9 +9,61 @@ use crate::constants::{
     SWIM_EYE,
 };
 use crate::levels::LevelDef;
-use crate::math::{clamp, lerp, Rng};
+use crate::math::{clamp, lerp, wrap_angle, Rng};
 use crate::storage::BehindCamMode;
 use crate::world::{build_level, AttackKind, DinoState, Player, Thing, ThingKind, World};
+
+#[derive(Default)]
+struct RenderScratch {
+    shadow_mask: Vec<u8>,
+    draw_list: Vec<(f32, usize, bool)>,
+}
+
+thread_local! {
+    static RENDER_SCRATCH: RefCell<RenderScratch> = RefCell::new(RenderScratch::default());
+}
+
+/// Checks whether a sprite is visible from Rex's position in 3rd-person view.
+/// Fast-paths on center ray; for blocked centers, samples across the sprite's body width
+/// perpendicular to the sightline so wide bosses (Bone King, Robo-Spino) stay visible around pillars.
+fn sprite_visible_from_rex(w: &World, t: &Thing, you_x: f32, you_y: f32) -> bool {
+    if w.walls_clear(t.x, t.y, you_x, you_y) {
+        return true;
+    }
+    let vx = t.x - you_x;
+    let vy = t.y - you_y;
+    let len = vx.hypot(vy);
+    if len <= 1e-4 {
+        return true;
+    }
+    let px = -vy / len;
+    let py = vx / len;
+    let half_w = (t.scale * 0.42).max(t.col_r.max(0.25));
+    let check = |off: f32| {
+        let ex = t.x + px * off;
+        let ey = t.y + py * off;
+        !w.solid_at(ex, ey) && w.walls_clear(ex, ey, you_x, you_y)
+    };
+    if check(-half_w) || check(half_w) {
+        return true;
+    }
+    if t.scale >= 1.6 && (check(-half_w * 0.5) || check(half_w * 0.5)) {
+        return true;
+    }
+    false
+}
+
+/// Format `<base><suffix>` into a stack buffer to avoid per-sprite heap Strings.
+fn format_spr_key<'a>(buf: &'a mut [u8; 48], base: &str, suffix: &str) -> Option<&'a str> {
+    let b = base.as_bytes();
+    let s = suffix.as_bytes();
+    if b.len() + s.len() > buf.len() {
+        return None;
+    }
+    buf[..b.len()].copy_from_slice(b);
+    buf[b.len()..b.len() + s.len()].copy_from_slice(s);
+    std::str::from_utf8(&buf[..b.len() + s.len()]).ok()
+}
 
 #[derive(Clone, Copy, Default)]
 struct CutawayCol {
@@ -423,7 +476,14 @@ fn draw_rex_shadow(
     }
     let bw = (bb_x1 - bb_x0 + 1) as usize;
     let bh = (bb_y1 - bb_y0 + 1) as usize;
-    let mut mask = vec![0u8; bw * bh];
+    let needed = bw * bh;
+    RENDER_SCRATCH.with(|cell| {
+    let mut scratch = cell.borrow_mut();
+    if scratch.shadow_mask.len() < needed {
+        scratch.shadow_mask.resize(needed, 0);
+    }
+    let mask = &mut scratch.shadow_mask[..needed];
+    mask.fill(0);
 
     let stamp = |mask: &mut [u8], sx: i32, sy: i32, a: u8| {
         if a == 0 || sx < bb_x0 || sx > bb_x1 || sy < bb_y0 || sy > bb_y1 {
@@ -456,7 +516,7 @@ fn draw_rex_shadow(
             let r2 = nx * nx + ny2;
             if r2 < 1.0 {
                 let a = ((1.0 - r2) * 92.0 * shadow_vis) as u8;
-                stamp(&mut mask, sx, sy, a);
+                stamp(mask, sx, sy, a);
             }
         }
     }
@@ -515,10 +575,10 @@ fn draw_rex_shadow(
             if sy < 0 || sy >= RH as i32 {
                 continue;
             }
-            stamp(&mut mask, sx, sy, a);
+            stamp(mask, sx, sy, a);
             let fill_x = sx + if sun_right >= 0.0 { 1 } else { -1 };
             if fill_x >= bb_x0 && fill_x <= bb_x1 && zbuf[fill_x as usize] >= t_y.min(d) - 0.12 {
-                stamp(&mut mask, fill_x, sy, a);
+                stamp(mask, fill_x, sy, a);
             }
         }
     }
@@ -537,6 +597,7 @@ fn draw_rex_shadow(
             }
         }
     }
+    });
 }
 
 #[inline]
@@ -666,7 +727,7 @@ pub fn rex_thing(p: &Player, roar_fx: f32) -> Thing {
 /// Solid spring-arm camera sweep along `(dx, dy)`: returns the furthest safe distance in `0.0..=desired`
 /// where a 0.20-tile safety envelope around the camera stays completely outside all solid walls.
 pub fn spring_arm_back_dir(p: &Player, w: &World, dx: f32, dy: f32, desired: f32) -> f32 {
-    if desired <= 0.0 {
+    if !desired.is_finite() || desired <= 0.0 {
         return 0.0;
     }
     const OFFSETS: [(f32, f32); 9] = [
@@ -1690,8 +1751,13 @@ pub fn render_world_sized(
     // Sprites (creatures, pickups, effects, and player in 3rd-person view)
     let you_x = cam.rex.as_ref().map(|r| r.x).unwrap_or(p.x);
     let you_y = cam.rex.as_ref().map(|r| r.y).unwrap_or(p.y);
-    let mut draw_list: Vec<(f32, &Thing, bool)> = Vec::with_capacity(w.things.len() + 1);
-    for t in &w.things {
+    let mut draw_list = RENDER_SCRATCH.with(|cell| {
+        let mut s = cell.borrow_mut();
+        let mut v = std::mem::take(&mut s.draw_list);
+        v.clear();
+        v
+    });
+    for (ti, t) in w.things.iter().enumerate() {
         if !t.alive {
             continue;
         }
@@ -1701,28 +1767,38 @@ pub fn render_world_sized(
         if d2 > 900.0 {
             continue;
         }
-        if back > 0.0 && t.kind != ThingKind::Fx && !w.walls_clear(t.x, t.y, you_x, you_y) {
+        if back > 0.0 && t.kind != ThingKind::Fx && !sprite_visible_from_rex(w, t, you_x, you_y) {
             let always_cull = matches!(t.kind, ThingKind::Dino | ThingKind::Item | ThingKind::Exit);
             let cut_lim = if near > 0.0 { near } else { back - 0.2 };
             if always_cull || dx * dir_x + dy * dir_y < cut_lim {
                 continue;
             }
         }
-        draw_list.push((d2, t, false));
+        draw_list.push((d2, ti, false));
     }
     if let Some(ref rex) = cam.rex {
         let dx = rex.x - pos_x;
         let dy = rex.y - pos_y;
-        draw_list.push((dx * dx + dy * dy, rex, true));
+        draw_list.push((dx * dx + dy * dy, usize::MAX, true));
     }
     draw_list.sort_by(|a, b| b.0.total_cmp(&a.0));
 
     let det = plane_x * dir_y - dir_x * plane_y;
     if det.abs() < 1e-8 {
+        RENDER_SCRATCH.with(|cell| cell.borrow_mut().draw_list = draw_list);
         return;
     }
     let inv_det = 1.0 / det;
-    for (_, t, is_self) in draw_list {
+    let mut key_buf = [0u8; 48];
+    for &(_, ti, is_self) in &draw_list {
+        let t = if is_self {
+            match cam.rex.as_ref() {
+                Some(r) => r,
+                None => continue,
+            }
+        } else {
+            &w.things[ti]
+        };
         let sx = t.x - pos_x;
         let sy = t.y - pos_y;
         let t_x = inv_det * (dir_y * sx - dir_x * sy);
@@ -1741,19 +1817,12 @@ pub fn render_world_sized(
         }
         let veil = back > 0.0 && !is_self && t_y < back - 0.15 && !t.mote;
 
-        let spr_key: String;
         let mut flip = false;
-        if t.kind == ThingKind::Dino || t.kind == ThingKind::Tree {
+        let spr_key: &str = if t.kind == ThingKind::Dino || t.kind == ThingKind::Tree {
             let to_px = pos_x - t.x;
             let to_py = pos_y - t.y;
             let ang_to_p = to_py.atan2(to_px);
-            let mut diff = ang_to_p - t.angle;
-            while diff <= -PI {
-                diff += TAU;
-            }
-            while diff > PI {
-                diff -= TAU;
-            }
+            let diff = wrap_angle(ang_to_p - t.angle);
             let abs_diff = diff.abs();
             let front_cut = if t.kind == ThingKind::Tree {
                 PI * 0.25
@@ -1766,26 +1835,29 @@ pub fn render_world_sized(
                 PI * 0.78
             };
             if abs_diff < front_cut {
-                spr_key = t.spr.to_string();
+                t.spr
             } else if abs_diff > back_cut {
-                spr_key = format!("{}_back", t.spr);
+                format_spr_key(&mut key_buf, t.spr, "_back").unwrap_or(t.spr)
             } else {
-                spr_key = format!("{}_side", t.spr);
                 if diff < 0.0 {
                     flip = true;
                 }
+                format_spr_key(&mut key_buf, t.spr, "_side").unwrap_or(t.spr)
             }
         } else {
-            spr_key = t.spr.to_string();
-        }
+            t.spr
+        };
 
         let bank_set = art
             .sprites
-            .get(&spr_key)
+            .get(spr_key)
             .or_else(|| art.sprites.get(t.spr));
         let Some(bank_set) = bank_set else {
             continue;
         };
+        if bank_set.is_empty() {
+            continue;
+        }
         let frame_idx = if t.kind == ThingKind::Tree && bank_set.len() > 1 {
             ((w.time * 1.45 + t.bob) as usize) % bank_set.len()
         } else {
@@ -1793,6 +1865,10 @@ pub fn render_world_sized(
         };
         let frame = &bank_set[frame_idx];
         let sw = frame.w;
+        let sh = frame.h;
+        if sw == 0 || sh == 0 {
+            continue;
+        }
         let size = ((RH as f32 / t_y) * t.scale).abs() as i32;
         if size < 2 {
             continue;
@@ -1827,10 +1903,11 @@ pub fn render_world_sized(
         let lr = &tint[0];
         let lg = &tint[1];
         let lb = &tint[2];
-        let tstep = sw as f32 / size as f32;
+        let tstep_x = sw as f32 / size as f32;
+        let tstep_y = sh as f32 / size as f32;
         let mut ty0 = 0.0f32;
         if y0 < 0 {
-            ty0 = (-y0) as f32 * tstep;
+            ty0 = (-y0) as f32 * tstep_y;
             y0 = 0;
         }
         let mut y_end = y1.min(RH as i32);
@@ -1848,7 +1925,7 @@ pub fn render_world_sized(
         if is_self {
             if cam.rex_alpha >= 90 {
                 draw_rex_shadow(
-                    buf, zbuf, rw, frame, flip, screen_x, y0, size, tstep, t_y, dir_x, dir_y,
+                    buf, zbuf, rw, frame, flip, screen_x, y0, size, tstep_y, t_y, dir_x, dir_y,
                     horizon, eye_h, ceil_h, p.swim,
                 );
             }
@@ -1889,7 +1966,7 @@ pub fn render_world_sized(
             if wall_in_front && !(use_cutaway && is_self) {
                 continue;
             }
-            let raw_tex_x = ((xi - x0) as f32 * tstep) as usize;
+            let raw_tex_x = ((xi - x0) as f32 * tstep_x) as usize;
             let tex_x = if flip {
                 sw.saturating_sub(1 + raw_tex_x)
             } else {
@@ -1901,7 +1978,7 @@ pub fn render_world_sized(
             let mut last_out = 0u32;
             for yi in y0..y_end {
                 let tyi = tex_y as usize;
-                if tyi < sw {
+                if tyi < sh {
                     let c = frame.px[tyi * sw + tex_x];
                     if c != 0 && !(veil && ((xi + yi) & 1) != 0) {
                         if c != last_c {
@@ -1920,12 +1997,12 @@ pub fn render_world_sized(
                         }
                     }
                 }
-                tex_y += tstep;
+                tex_y += tstep_y;
                 o += rw;
             }
             if foam_y >= 1 {
-                let ly = (ty0 + (foam_y - 1 - y0) as f32 * tstep) as i32;
-                if ly >= 0 && (ly as usize) < sw && frame.px[ly as usize * sw + tex_x] != 0 {
+                let ly = (ty0 + (foam_y - 1 - y0) as f32 * tstep_y) as i32;
+                if ly >= 0 && (ly as usize) < sh && frame.px[ly as usize * sw + tex_x] != 0 {
                     let fy2 = (foam_y + if (x as f32 * 0.7 + w.time * 5.0).sin() > 0.2 {
                         1
                     } else {
@@ -1955,6 +2032,7 @@ pub fn render_world_sized(
             );
         }
     }
+    RENDER_SCRATCH.with(|cell| cell.borrow_mut().draw_list = draw_list);
 
     // Cutaway overlay pass for Translucent & Peephole 3rd-person modes.
     if near > 0.0 {

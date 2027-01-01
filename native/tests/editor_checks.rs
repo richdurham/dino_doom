@@ -139,7 +139,6 @@ fn editor_paint_line_export_import_and_close_from_pause() {
 
 #[test]
 fn editor_keyboard_and_gamepad_navigation() {
-    use rex_rumble::assets::load_fredoka_font;
     use rex_rumble::ui::editor::{draw_editor, EditorFocus};
     use rex_rumble::ui::{Canvas, FontCache, UH, UW};
 
@@ -183,8 +182,7 @@ fn editor_keyboard_and_gamepad_navigation() {
     assert_eq!(ed.grid[5].chars().nth(5), Some('.'));
 
     // Spatial UI focus works across rendered hitboxes
-    let font = load_fredoka_font().unwrap();
-    let mut fonts = FontCache::new(font);
+    let mut fonts = FontCache::new();
     let mut cv = Canvas::new(UW, UH);
     draw_editor(&mut cv, &mut fonts, &gs, &mut ed);
     assert!(!ed.hitboxes.is_empty());
@@ -277,7 +275,6 @@ fn editor_creator_tools_undo_redo_and_diagnostics() {
 
 #[test]
 fn editor_confirm_modal_hitboxes_and_campaign_audit() {
-    use rex_rumble::assets::load_fredoka_font;
     use rex_rumble::levels::{goal_of, ExitGoal};
     use rex_rumble::ui::editor::{draw_editor, EditorAction, EditorConfirm};
     use rex_rumble::ui::{Canvas, FontCache, UH, UW};
@@ -292,8 +289,7 @@ fn editor_confirm_modal_hitboxes_and_campaign_audit() {
     // even though their rects overlap the map grid region.
     ed.apply_action(&mut gs, EditorAction::ResetFloor);
     assert_eq!(ed.confirm, EditorConfirm::Reset);
-    let font = load_fredoka_font().unwrap();
-    let mut fonts = FontCache::new(font);
+    let mut fonts = FontCache::new();
     let mut cv = Canvas::new(UW, UH);
     draw_editor(&mut cv, &mut fonts, &gs, &mut ed);
     let confirm_hb = ed
@@ -454,7 +450,6 @@ fn editor_confirm_modal_hitboxes_and_campaign_audit() {
 
 #[test]
 fn editor_validation_modal_fits_and_lists_errors() {
-    use rex_rumble::assets::load_fredoka_font;
     use rex_rumble::ui::editor::{draw_editor, EditorAction, EditorConfirm};
     use rex_rumble::ui::{Canvas, FontCache, UH, UW};
 
@@ -472,7 +467,7 @@ fn editor_validation_modal_fits_and_lists_errors() {
     ed.confirm = EditorConfirm::PlaytestWithErrors;
     ed.confirm_yes = true;
 
-    let mut fonts = FontCache::new(load_fredoka_font().unwrap());
+    let mut fonts = FontCache::new();
     assert!(
         fonts.measure("This floor has validation errors. Playtest anyway?", 14) < 580.0,
         "modal title must fit inside 620px modal"
@@ -496,7 +491,6 @@ fn editor_validation_modal_fits_and_lists_errors() {
 #[test]
 #[ignore]
 fn export_editor_modal_preview_png() {
-    use rex_rumble::assets::load_fredoka_font;
     use rex_rumble::ui::editor::{draw_editor, EditorConfirm};
     use rex_rumble::ui::{Canvas, FontCache, UH, UW};
 
@@ -513,7 +507,7 @@ fn export_editor_modal_preview_png() {
     }
     ed.confirm = EditorConfirm::PlaytestWithErrors;
     ed.confirm_yes = true;
-    let mut fonts = FontCache::new(load_fredoka_font().unwrap());
+    let mut fonts = FontCache::new();
     let mut cv = Canvas::new(UW, UH);
     draw_editor(&mut cv, &mut fonts, &gs, &mut ed);
 
@@ -538,7 +532,6 @@ fn export_editor_modal_preview_png() {
 
 #[test]
 fn editor_mood_cycler_persists_and_fits_layout() {
-    use rex_rumble::assets::load_fredoka_font;
     use rex_rumble::constants::MOOD_IDS;
     use rex_rumble::levels::clean_level;
     use rex_rumble::ui::editor::draw_editor;
@@ -560,7 +553,7 @@ fn editor_mood_cycler_persists_and_fits_layout() {
     assert_eq!(cleaned.mood, gs.levels[0].mood);
 
     // Render and confirm Row-3 hitboxes (H slider, Mood, Goal) do not overlap each other.
-    let mut fonts = FontCache::new(load_fredoka_font().unwrap());
+    let mut fonts = FontCache::new();
     let mut cv = Canvas::new(UW, UH);
     draw_editor(&mut cv, &mut fonts, &gs, &mut ed);
     let row3: Vec<_> = ed
@@ -583,7 +576,6 @@ fn editor_mood_cycler_persists_and_fits_layout() {
 #[test]
 #[ignore]
 fn export_editor_mood_preview_png() {
-    use rex_rumble::assets::load_fredoka_font;
     use rex_rumble::ui::editor::draw_editor;
     use rex_rumble::ui::{Canvas, FontCache, UH, UW};
 
@@ -591,7 +583,7 @@ fn export_editor_mood_preview_png() {
     gs.persist_saves = false;
     let mut ed = EditorState::default();
     ed.open(&mut gs, 0);
-    let mut fonts = FontCache::new(load_fredoka_font().unwrap());
+    let mut fonts = FontCache::new();
     let mut cv = Canvas::new(UW, UH);
     draw_editor(&mut cv, &mut fonts, &gs, &mut ed);
     let out_path = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch/vis_editor_mood.png";
@@ -720,7 +712,6 @@ fn editor_eraser_and_export_import_modals() {
 #[test]
 #[ignore]
 fn export_replay_and_sharing_previews() {
-    use rex_rumble::assets::load_fredoka_font;
     use rex_rumble::storage::FloorBest;
     use rex_rumble::ui::editor::{draw_editor, EditorPanel, EditorTool};
     use rex_rumble::ui::menus::{draw_menu, MenuState};
@@ -743,7 +734,7 @@ fn export_replay_and_sharing_previews() {
         wr.write_image_data(&rgba).unwrap();
     };
     let out_dir = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch";
-    let mut fonts = FontCache::new(load_fredoka_font().unwrap());
+    let mut fonts = FontCache::new();
     let mut cv = Canvas::new(UW, UH);
 
     let mut gs = GameState::new(load_factory_levels(), Default::default(), 7);

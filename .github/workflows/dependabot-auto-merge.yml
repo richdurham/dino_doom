@@ -14,7 +14,7 @@ jobs:
     name: Auto-merge Dependabot PRs
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.actor == 'dependabot[bot]'
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
     steps:
       - name: Fetch Dependabot metadata
         id: metadata
@@ -24,7 +24,6 @@ jobs:
 
       - name: Wait for checks and squash-merge
         if: >-
-          steps.metadata.outputs.package-ecosystem == 'github-actions' ||
           steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
           steps.metadata.outputs.update-type == 'version-update:semver-minor'
         env:
@@ -43,7 +42,7 @@ jobs:
             runs_json="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/check-runs" --paginate --slurp)"
             summary="$(printf '%s' "$runs_json" | jq -r --arg self "$SELF_NAME" '
               [.[].check_runs[] | select(.name != $self)] as $checks
-              | (["Build (macos-arm64)", "Build (linux-x86_64)", "Build (windows-x86_64)"]
+              | (["Build (macos-arm64)", "Build (linux-x86_64)", "Build (windows-x86_64)", "Build (android)"]
                  | map(. as $req | ($checks | any(.name == $req and .status == "completed" and .conclusion == "success")))
                  | all) as $native_ok
               | {

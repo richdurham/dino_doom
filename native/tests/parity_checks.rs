@@ -1117,14 +1117,12 @@ fn third_person_spring_arm_stays_outside_walls_and_corners() {
 
 #[test]
 fn spring_arm_closeup_raises_fp_claws_and_jaws() {
-    use rex_rumble::assets::load_fredoka_font;
     use rex_rumble::render::is_first_person_effective;
     use rex_rumble::ui::hud::draw_hud;
     use rex_rumble::ui::{Canvas, FontCache, UH, UW};
 
     let art = ArtBank::load_embedded().expect("art bank");
-    let font = load_fredoka_font().unwrap();
-    let mut fonts = FontCache::new(font);
+    let mut fonts = FontCache::new();
     let mut gs = make_game();
     gs.load_level(1, false);
     gs.set.behind = true;
@@ -1315,8 +1313,7 @@ fn third_person_claw_swipe_renders_behind_rex() {
 fn export_bugfix_verify_png() {
     let mut gs = make_game();
     let art = ArtBank::load_embedded().expect("art bank");
-    let font = rex_rumble::assets::load_fredoka_font().expect("font");
-    let mut fonts = rex_rumble::ui::FontCache::new(font);
+    let mut fonts = rex_rumble::ui::FontCache::new();
     gs.load_level(1, false);
     gs.player.view = 1.0;
     gs.player.x = 18.0;
@@ -1367,8 +1364,7 @@ fn export_bugfix_verify_png() {
 fn export_fp_hud_verify_pngs() {
     let mut gs = make_game();
     let art = ArtBank::load_embedded().expect("art bank");
-    let font = rex_rumble::assets::load_fredoka_font().expect("font");
-    let mut fonts = rex_rumble::ui::FontCache::new(font);
+    let mut fonts = rex_rumble::ui::FontCache::new();
     gs.load_level(0, false);
     gs.player.view = 0.0;
 
@@ -1432,8 +1428,7 @@ fn export_fp_hud_verify_pngs() {
 fn export_cutaway_verify_pngs() {
     let mut gs = make_game();
     let art = ArtBank::load_embedded().expect("art bank");
-    let font = rex_rumble::assets::load_fredoka_font().expect("font");
-    let mut fonts = rex_rumble::ui::FontCache::new(font);
+    let mut fonts = rex_rumble::ui::FontCache::new();
     gs.load_level(1, false);
     gs.player.view = 1.0;
 
@@ -1676,7 +1671,6 @@ fn trees_render_multi_angle_and_animate_sway() {
 
 #[test]
 fn third_person_behind_dist_setting_and_slider() {
-    use rex_rumble::assets::load_fredoka_font;
     use rex_rumble::constants::{BEHIND_BACK, BEHIND_BACK_MAX, BEHIND_BACK_MIN};
     use rex_rumble::ui::menus::{draw_menu, MenuState, UiAction};
     use rex_rumble::ui::{Canvas, FontCache, UH, UW};
@@ -1694,8 +1688,7 @@ fn third_person_behind_dist_setting_and_slider() {
     set.sanitize(7, 3);
     assert!((set.behind_dist - 1.20).abs() < 1e-4);
 
-    let font = load_fredoka_font().unwrap();
-    let mut fonts = FontCache::new(font);
+    let mut fonts = FontCache::new();
     let mut gs = make_game();
     gs.mode = GameMode::Settings;
 
@@ -2475,12 +2468,10 @@ fn elite_carno_stats_and_roar_repeat_guard() {
 
 #[test]
 fn pause_music_toggle_label_reflects_state() {
-    use rex_rumble::assets::load_fredoka_font;
     use rex_rumble::ui::menus::{draw_menu, MenuState};
     use rex_rumble::ui::{Canvas, FontCache, UH, UW};
 
-    let font = load_fredoka_font().unwrap();
-    let mut fonts = FontCache::new(font);
+    let mut fonts = FontCache::new();
     let mut gs = make_game();
     gs.load_level(0, false);
     gs.mode = GameMode::Paused;
@@ -3554,7 +3545,6 @@ fn third_person_camera_option_toggles_behave_distinctly() {
 #[test]
 #[ignore]
 fn export_settings_camera_toggles_png() {
-    use rex_rumble::assets::load_fredoka_font;
     use rex_rumble::storage::BehindCamMode;
     use rex_rumble::ui::menus::{draw_menu, MenuState};
     use rex_rumble::ui::{Canvas, FontCache, UH, UW};
@@ -3575,8 +3565,7 @@ fn export_settings_camera_toggles_png() {
         wr.write_image_data(&rgba_bytes).expect("write png");
     };
 
-    let font = load_fredoka_font().unwrap();
-    let mut fonts = FontCache::new(font);
+    let mut fonts = FontCache::new();
     let mut gs = make_game();
     gs.mode = GameMode::Settings;
     gs.set.behind = true;
@@ -4289,7 +4278,13 @@ fn level_goal_objective_text_tracks_all_floor_states() {
             ("Goal: Unlock the gate & reach the exit!".to_string(), true)
         );
         for d in w.doors.values_mut() {
+            d.locked = false;
             d.open = 1.0;
+        }
+        assert_eq!(w.objective_text(0), ("Goal: Reach the exit!".to_string(), true));
+        // Auto-closing an already-unlocked gate must NOT revert the objective to "Find the key"
+        for d in w.doors.values_mut() {
+            d.open = 0.0;
         }
         assert_eq!(w.objective_text(0), ("Goal: Reach the exit!".to_string(), true));
     }
@@ -4347,14 +4342,13 @@ fn level_goal_objective_text_tracks_all_floor_states() {
 #[test]
 #[ignore]
 fn render_goal_hud_and_pause_previews() {
-    use rex_rumble::assets::load_fredoka_font;
     use rex_rumble::ui::hud::draw_hud;
     use rex_rumble::ui::menus::{draw_menu, MenuState};
     use rex_rumble::ui::{Canvas, FontCache, UH, UW};
 
     let out_dir = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch";
     let art = ArtBank::load_embedded().expect("art bank");
-    let mut fc = FontCache::new(load_fredoka_font().expect("font"));
+    let mut fc = FontCache::new();
     let write_png = |path: &str, c: &Canvas| {
         let file = std::fs::File::create(path).expect("create png");
         let mut enc = png::Encoder::new(std::io::BufWriter::new(file), c.w as u32, c.h as u32);
@@ -4427,7 +4421,6 @@ fn render_goal_hud_and_pause_previews() {
 #[test]
 #[ignore]
 fn export_website_media() {
-    use rex_rumble::assets::load_fredoka_font;
     use rex_rumble::ui::editor::{draw_editor, EditorState};
     use rex_rumble::ui::hud::draw_hud;
     use rex_rumble::ui::{Canvas, FontCache, UH, UW};
@@ -4435,7 +4428,7 @@ fn export_website_media() {
     let out_dir = "/Users/richdurham/.gemini/antigravity/brain/23255535-7081-40c0-90d9-67b2e0eb0539/scratch/web_media";
     std::fs::create_dir_all(out_dir).expect("mkdir web_media");
     let art = ArtBank::load_embedded().expect("art bank");
-    let mut fc = FontCache::new(load_fredoka_font().expect("font"));
+    let mut fc = FontCache::new();
     let write_png = |path: &str, c: &Canvas| {
         let file = std::fs::File::create(path).expect("create png");
         let mut enc = png::Encoder::new(std::io::BufWriter::new(file), c.w as u32, c.h as u32);
@@ -4629,4 +4622,122 @@ fn export_website_media() {
         draw_editor(&mut c, &mut fc, &gs, &mut ed);
         write_png(&format!("{out_dir}/editor.png"), &c);
     }
+}
+
+#[test]
+fn third_person_wide_boss_stays_visible_behind_single_pillar() {
+    use rex_rumble::constants::{DinoType, RH, RW};
+    use rex_rumble::render::{camera, render_world};
+    use rex_rumble::storage::BehindCamMode;
+
+    let art = ArtBank::load_embedded().expect("art");
+    // Open room with a single 1-tile pillar at (8, 5)
+    let mut grid = vec!["OOOOOOOOOOOOOO".to_string(); 11];
+    grid[0] = "OOOOOOOOOOOOOO".to_string();
+    for y in 1..10 {
+        let mut r = String::from("O");
+        for x in 1..13 {
+            if x == 8 && y == 5 {
+                r.push('#');
+            } else if x == 3 && y == 5 {
+                r.push('P');
+            } else {
+                r.push('.');
+            }
+        }
+        r.push('O');
+        grid[y] = r;
+    }
+    let mut lvl = load_factory_levels()[0].clone();
+    lvl.grid = grid;
+    lvl.floors.clear();
+    lvl.triggers.clear();
+    lvl.mood = "neutral".to_string();
+
+    let mut gs = GameState::new(vec![lvl], Settings::default(), 7);
+    gs.set.behind = true;
+    gs.set.behind_dist = 1.55;
+    gs.set.behind_cam_mode = BehindCamMode::SpringArm;
+    gs.load_level(0, false);
+    {
+        let p = &mut gs.player;
+        p.x = 3.5;
+        p.y = 5.5;
+        p.ang = 0.0;
+        p.dir_x = 1.0;
+        p.dir_y = 0.0;
+        p.plane_x = 0.0;
+        p.plane_y = 0.72;
+        p.view = 1.0;
+    }
+
+    let mut buf_empty = vec![0u32; RW * RH];
+    let mut zbuf = [0.0f32; RW];
+    let base_things = gs.world.as_ref().unwrap().things.len();
+    let cam = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    render_world(
+        gs.world.as_ref().unwrap(),
+        &gs.player,
+        &cam,
+        &art,
+        (&mut buf_empty[..]).try_into().unwrap(),
+        &mut zbuf,
+    );
+
+    // Place Bone King (scale 2.3) behind the 1-tile pillar so center ray is blocked
+    // (hits pillar at x=8, y=5.74) while his wide body clearly sticks out past y=6.0.
+    let _ = gs.world.as_mut().unwrap().spawn_dino_triggered(
+        DinoType::King,
+        10.2,
+        5.85,
+        true,
+        &mut gs.rng,
+    );
+    assert!(!gs.world.as_ref().unwrap().walls_clear(10.2, 5.85, gs.player.x, gs.player.y));
+
+    let mut buf_king = vec![0u32; RW * RH];
+    let cam2 = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    render_world(
+        gs.world.as_ref().unwrap(),
+        &gs.player,
+        &cam2,
+        &art,
+        (&mut buf_king[..]).try_into().unwrap(),
+        &mut zbuf,
+    );
+    let diff_king = buf_empty
+        .iter()
+        .zip(buf_king.iter())
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(
+        diff_king > 100,
+        "Bone King behind 1-tile pillar should still show visible side pixels in 3rd-person, got {diff_king} changed px"
+    );
+
+    // Now test a small dino tucked close behind the same 1-tile pillar (fully occluded)
+    {
+        let w = gs.world.as_mut().unwrap();
+        w.things.truncate(base_things);
+        w.spawn_dino_triggered(DinoType::Raptor, 9.2, 5.5, false, &mut gs.rng);
+    }
+    let mut buf_raptor = vec![0u32; RW * RH];
+    let cam3 = camera(&gs.player, gs.world.as_ref().unwrap(), 0.0);
+    render_world(
+        gs.world.as_ref().unwrap(),
+        &gs.player,
+        &cam3,
+        &art,
+        (&mut buf_raptor[..]).try_into().unwrap(),
+        &mut zbuf,
+    );
+    let diff_raptor = buf_empty
+        .iter()
+        .zip(buf_raptor.iter())
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(
+        diff_raptor == 0,
+        "Fully occluded Raptor behind pillar should remain culled in 3rd-person, got {diff_raptor} changed px"
+    );
 }

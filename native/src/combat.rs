@@ -101,7 +101,7 @@ pub fn check_goal(gs: &mut GameState) {
 }
 
 pub fn attack(gs: &mut GameState, kind: AttackKind) {
-    if gs.mode != GameMode::Play {
+    if gs.mode != GameMode::Play || gs.upgrade_fx.is_some() {
         return;
     }
     if gs.player.atk.is_some() {
@@ -224,24 +224,12 @@ pub fn hurt_dino(gs: &mut GameState, idx: usize, dmg: f32, kind: AttackKind, pun
         };
         let mut final_dmg = dmg;
         if dt == DinoType::Trike {
-            let mut diff = (gs.player.y - t.y).atan2(gs.player.x - t.x) - t.angle;
-            while diff <= -PI {
-                diff += TAU;
-            }
-            while diff > PI {
-                diff -= TAU;
-            }
+            let diff = crate::math::wrap_angle((gs.player.y - t.y).atan2(gs.player.x - t.x) - t.angle);
             if diff.abs() < PI * 0.35 {
                 final_dmg = dmg * 0.6;
             }
         } else if dt == DinoType::Borealosuchus {
-            let mut diff = (gs.player.y - t.y).atan2(gs.player.x - t.x) - t.angle;
-            while diff <= -PI {
-                diff += TAU;
-            }
-            while diff > PI {
-                diff -= TAU;
-            }
+            let diff = crate::math::wrap_angle((gs.player.y - t.y).atan2(gs.player.x - t.x) - t.angle);
             if diff.abs() <= PI * 0.65 {
                 final_dmg = dmg * 0.65;
             }
@@ -387,8 +375,54 @@ pub fn on_dino_scared(
         .things
         .iter()
         .any(|t| t.kind == ThingKind::Dino && t.alive && t.state != DinoState::Poof);
+    let clear_ids: std::collections::HashSet<u32> = w
+        .triggers
+        .iter()
+        .filter(|tr| !tr.fired && tr.def.cond == TriggerCond::ClearDinos)
+        .map(|tr| tr.def.id)
+        .collect();
+    let mut blocked_ids = clear_ids;
+    loop {
+        let mut added = false;
+        for tr in &w.triggers {
+            if tr.fired || tr.def.cond != TriggerCond::AfterTrigger || blocked_ids.contains(&tr.def.id) {
+                continue;
+            }
+            if tr.def.after_id.is_some_and(|aid| blocked_ids.contains(&aid)) {
+                blocked_ids.insert(tr.def.id);
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
     let pending_non_clear = w.triggers.iter().any(|tr| {
-        !tr.fired && tr.def.cond != TriggerCond::ClearDinos && is_dino_ch(tr.def.spawn_ch)
+        if tr.fired || tr.def.cond == TriggerCond::ClearDinos || !is_dino_ch(tr.def.spawn_ch) {
+            return false;
+        }
+        if blocked_ids.contains(&tr.def.id) {
+            return false;
+        }
+        // An armed trigger or an AfterTrigger depending on a non-ClearDinos trigger can still fire.
+        if tr.def.cond == TriggerCond::KillEnemy {
+            if tr.armed {
+                return true;
+            }
+            return w.things.iter().any(|t| {
+                t.kind == ThingKind::Dino
+                    && t.alive
+                    && t.state != DinoState::Poof
+                    && t.dino_type.is_some_and(|dt| {
+                        let ch = dino_char(dt, t.is_boss);
+                        match tr.def.target_ch {
+                            Some(tch) => tch == ch,
+                            None => t.spawn_tile == Some((tr.def.target_x, tr.def.target_y)),
+                        }
+                    })
+            });
+        }
+        true
     });
     for tr in &mut w.triggers {
         if tr.fired || tr.armed {
@@ -422,15 +456,45 @@ fn is_dino_ch(ch: char) -> bool {
     dino_tile_spec(ch).is_some()
 }
 
+fn clear_spawn_pos(w: &World, swims: bool, x: f32, y: f32, r: f32) -> bool {
+    !w.blocked_at(swims, x, y)
+        && !w.blocked_at(swims, x - r, y - r)
+        && !w.blocked_at(swims, x + r, y - r)
+        && !w.blocked_at(swims, x - r, y + r)
+        && !w.blocked_at(swims, x + r, y + r)
+        && !w.thing_collides(None, x, y, r)
+}
+
 fn find_near_player_spawn(w: &World, px: f32, py: f32, swims: bool, rng: &mut crate::math::Rng) -> (f32, f32) {
+    let r_body = 0.35f32;
+    let mut fallback: Option<(f32, f32)> = None;
     for &(r_min, r_max) in &[(4.0f32, 7.5f32), (2.5f32, 10.0f32)] {
         for _ in 0..24 {
             let a = rng.next_f32() * TAU;
             let r = r_min + rng.next_f32() * (r_max - r_min);
             let x = (px + a.cos() * r).clamp(1.5, w.width as f32 - 1.5);
             let y = (py + a.sin() * r).clamp(1.5, w.height as f32 - 1.5);
-            if !w.blocked_at(swims, x, y) && !w.thing_collides(None, x, y, 0.35) {
-                return (x, y);
+            if clear_spawn_pos(w, swims, x, y, r_body) {
+                if w.walls_clear(px, py, x, y) {
+                    return (x, y);
+                }
+                if fallback.is_none() {
+                    fallback = Some((x, y));
+                }
+            }
+        }
+    }
+    if let Some(p) = fallback {
+        return p;
+    }
+    if swims {
+        for y in 1..w.height.saturating_sub(1) {
+            for x in 1..w.width.saturating_sub(1) {
+                let cx = x as f32 + 0.5;
+                let cy = y as f32 + 0.5;
+                if clear_spawn_pos(w, true, cx, cy, r_body) {
+                    return (cx, cy);
+                }
             }
         }
     }
@@ -500,7 +564,7 @@ pub fn tick_triggers(gs: &mut GameState, dt: f32) {
                 let cand_x = base_pos.0 + a.cos() * off;
                 let cand_y = base_pos.1 + a.sin() * off;
                 let w = gs.world.as_ref().unwrap();
-                if !w.blocked_at(swims, cand_x, cand_y) && !w.thing_collides(None, cand_x, cand_y, 0.3) {
+                if clear_spawn_pos(w, swims, cand_x, cand_y, 0.35) {
                     (cand_x, cand_y)
                 } else {
                     base_pos
@@ -589,8 +653,13 @@ pub fn scare_off(gs: &mut GameState, idx: usize) {
         if is_boss && no_active_boss {
             w.boss_quiet = w.time + 3.0;
         }
+        let pending_boss = w
+            .triggers
+            .iter()
+            .any(|tr| !tr.fired && is_boss_tile(tr.def.spawn_ch));
         let drop_key = is_boss
             && w.boss_key
+            && !pending_boss
             && !w.things.iter().any(|o| {
                 o.kind == ThingKind::Dino && o.is_boss && o.alive && o.state != DinoState::Poof
             });
@@ -599,7 +668,14 @@ pub fn scare_off(gs: &mut GameState, idx: usize) {
         }
         let drop_meat = gs.rng.next_f32() < 0.34;
         if drop_meat {
-            w.spawn_item(ItemType::Meat, tx + 0.3, ty, &mut gs.rng);
+            let (mx, my) = if !w.solid_at(tx + 0.3, ty) {
+                (tx + 0.3, ty)
+            } else if !w.solid_at(tx - 0.3, ty) {
+                (tx - 0.3, ty)
+            } else {
+                (tx, ty)
+            };
+            w.spawn_item(ItemType::Meat, mx, my, &mut gs.rng);
         }
         (dt, is_boss, tx, ty, spawn_tile, drop_key, drop_meat, no_active_boss)
     };
@@ -638,7 +714,7 @@ pub fn scare_off(gs: &mut GameState, idx: usize) {
 }
 
 pub fn do_roar(gs: &mut GameState) {
-    if gs.mode != GameMode::Play {
+    if gs.mode != GameMode::Play || gs.upgrade_fx.is_some() {
         return;
     }
     if gs.player.roars <= 0 {
@@ -786,6 +862,9 @@ pub fn pickup(gs: &mut GameState, idx: usize) {
                 gs.say("Roar refilled!", false);
             } else {
                 gs.total_score += egg_pts;
+                if let Some(ref mut w) = gs.world {
+                    w.meat_pts += egg_pts;
+                }
                 gs.push_sfx(SfxKind::Pick);
                 gs.say(format!("Roar full! +{egg_pts}"), false);
             }
@@ -816,6 +895,9 @@ pub fn pickup(gs: &mut GameState, idx: usize) {
             } else {
                 let bonus = gs.scale_pts(150);
                 gs.total_score += bonus;
+                if let Some(ref mut w) = gs.world {
+                    w.meat_pts += bonus;
+                }
                 gs.push_sfx(SfxKind::StarRefill);
                 gs.say(format!("Roars maxed! +{bonus}"), false);
             }
@@ -840,6 +922,9 @@ pub fn pickup(gs: &mut GameState, idx: usize) {
                 gs.player.hp = gs.player.max_hp;
                 gs.heal_fx = 1.0;
                 gs.total_score += bonus;
+                if let Some(ref mut w) = gs.world {
+                    w.meat_pts += bonus;
+                }
                 gs.push_sfx(SfxKind::StarRefill);
                 gs.say(format!("Hearts maxed! +{bonus}"), false);
             }

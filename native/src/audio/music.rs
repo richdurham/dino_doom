@@ -584,6 +584,9 @@ impl MusicSequencer {
                     self.echo_at = 1 - self.echo_at;
                     let spb = (60.0 / want_bpm / meta.sub as f64) as f32;
                     self.retime_events.push((self.step, want_bpm, self.echo_at));
+                    if self.retime_events.len() > 256 {
+                        self.retime_events.drain(..128);
+                    }
                     on_retime(meta, spb, self.echo_at);
                 }
             }

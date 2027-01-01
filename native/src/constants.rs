@@ -1,4 +1,4 @@
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 pub const MW: usize = 24;
 pub const MH: usize = 24;
@@ -12,14 +12,10 @@ pub const SHADES: usize = 8;
 pub const FOV: f32 = 0.72;
 pub const SENS: f32 = 0.0026;
 pub const SKY_TILE_UNITS: f32 = 6.0;
-pub const F_TAU: f32 = TAU;
-pub const F_PI: f32 = PI;
 
 pub const DRY: u8 = 0;
 pub const SHALLOW: u8 = 1;
 pub const DEEP: u8 = 2;
-
-pub const LAKE_FLOOR: usize = 3;
 
 pub const SWIM_SPEED: f32 = 0.5;
 pub const SWIM_EYE: f32 = 0.15;
@@ -86,7 +82,6 @@ pub const CEIL_TEXS: [&str; 4] = ["canopy", "cave", "temple", "sky"];
 pub const MOOD_IDS: [&str; 8] = [
     "auto", "canopy", "bayou", "lake", "magma", "temple", "forge", "neutral",
 ];
-pub const EXIT_GOALS: [&str; 4] = ["none", "boss", "dinos", "eggs"];
 pub const TRACK_IDS: [&str; 9] = [
     "jungle", "mist", "bayou", "temple", "magma", "forge", "boss", "riff", "none",
 ];

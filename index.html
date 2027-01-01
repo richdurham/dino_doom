@@ -434,11 +434,9 @@ kbd {
 /* Expanded Full-Window Mode */
 .game-container.expanded {
   position: fixed !important;
-  inset: 0 !important;
-  width: 100% !important;
-  height: 100% !important;
-  width: 100dvw !important;
-  height: 100dvh !important;
+  inset: 0;
+  width: 100dvw;
+  height: 100dvh;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   aspect-ratio: unset !important;
   border-radius: 0 !important;
@@ -521,8 +519,8 @@ kbd {
   .game-container.expanded .exit-full-btn {
     position: absolute;
     top: calc(env(safe-area-inset-top) + 8px);
-    left: calc(env(safe-area-inset-left) + 122px);
-    right: auto;
+    right: calc(env(safe-area-inset-right) + 10px);
+    left: auto;
     width: 30px;
     height: 26px;
     margin: 0;
@@ -1072,8 +1070,8 @@ kbd {
   .game-container.expanded .exit-full-btn {
     position: absolute;
     top: calc(env(safe-area-inset-top) + 8px);
-    left: calc(env(safe-area-inset-left) + 122px);
-    right: auto;
+    right: calc(env(safe-area-inset-right) + 10px);
+    left: auto;
     width: 30px;
     height: 26px;
     margin: 0;
@@ -1515,7 +1513,7 @@ body:has(.game-container.expanded) .install-banner {
 
   <footer class="footer">
     <p><strong>Rex Rumble</strong> — open source on <a href="https://github.com/richdurham/dino_doom" target="_blank" rel="noopener">GitHub</a> (MIT License).</p>
-    <p>Roar adapted from <a href="https://freesound.org/people/BESTROFLMAN/sounds/212433/" target="_blank" rel="noopener">BESTROFLMAN on FreeSound</a> (CC BY 3.0). Fredoka font under the SIL Open Font License.</p>
+    <p>Roar adapted from <a href="https://freesound.org/people/BESTROFLMAN/sounds/212433/" target="_blank" rel="noopener">BESTROFLMAN on FreeSound</a> (CC BY 3.0).</p>
   </footer>
 
 </main>
@@ -1585,19 +1583,22 @@ function toggleFullWindow() {
   }
 }
 
+const MSG_ORIGIN = window.location.origin === 'null' ? '*' : window.location.origin;
+
 function isParentFullscreen() {
   const container = document.getElementById('gameContainer');
-  const hasNativeFs = !!(container && (container.requestFullscreen || container.webkitRequestFullscreen));
-  return hasNativeFs
-    ? !!(document.fullscreenElement || document.webkitFullscreenElement)
-    : !!(container && container.classList.contains('expanded'));
+  return !!(
+    document.fullscreenElement ||
+    document.webkitFullscreenElement ||
+    (container && container.classList.contains('expanded'))
+  );
 }
 
 function notifyFrameFullscreen() {
   const frame = document.getElementById('gameFrame');
   if (!frame || !frame.contentWindow) return;
   try {
-    frame.contentWindow.postMessage({ rexRumble: 'fullscreenState', active: isParentFullscreen() }, '*');
+    frame.contentWindow.postMessage({ rexRumble: 'fullscreenState', active: isParentFullscreen() }, MSG_ORIGIN);
     frame.contentWindow.dispatchEvent(new Event('resize'));
   } catch (e) {}
 }
@@ -1608,6 +1609,7 @@ let frameAudioRunning = false;
 window.addEventListener('message', function (e) {
   const d = e.data;
   if (!d) return;
+  if (MSG_ORIGIN !== '*' && e.origin !== MSG_ORIGIN) return;
   const frame = document.getElementById('gameFrame');
   const container = document.getElementById('gameContainer');
   if (!frame || !container || e.source !== frame.contentWindow) return;   // only our own game frame
@@ -1620,6 +1622,8 @@ window.addEventListener('message', function (e) {
     notifyFrameFullscreen();
   } else if (d.rexRumble === 'audioRunning') {
     frameAudioRunning = true;
+  } else if (d.rexRumble === 'audioSuspended') {
+    frameAudioRunning = false;
   }
 });
 
@@ -1627,7 +1631,7 @@ function unlockFrameAudio() {
   if (frameAudioRunning) return;
   const frame = document.getElementById('gameFrame');
   if (frame && frame.contentWindow) {
-    try { frame.contentWindow.postMessage({ rexRumble: 'unlockAudio' }, '*'); } catch (err) {}
+    try { frame.contentWindow.postMessage({ rexRumble: 'unlockAudio' }, MSG_ORIGIN); } catch (err) {}
   }
 }
 for (const evName of ['pointerdown', 'keydown', 'touchstart']) {

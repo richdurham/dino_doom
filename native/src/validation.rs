@@ -355,18 +355,21 @@ pub fn get_editor_validation_with_triggers(
     let mut dinos_lost = 0usize;
     let mut bosses_lost = 0usize;
 
-    if counts.player == 1 {
+    if counts.player >= 1 {
         let flood = |pass_gates: bool| -> Vec<bool> {
             let mut seen = vec![false; gw * gh];
             let mut stack = Vec::new();
+            let mut last_p = None;
             for y in 0..gh {
                 for x in 0..gw {
                     if chars_grid[y][x] == 'P' {
-                        let i = y * gw + x;
-                        seen[i] = true;
-                        stack.push(i);
+                        last_p = Some(y * gw + x);
                     }
                 }
+            }
+            if let Some(i) = last_p {
+                seen[i] = true;
+                stack.push(i);
             }
             while let Some(i) = stack.pop() {
                 let x = (i % gw) as isize;
@@ -431,6 +434,8 @@ pub fn get_editor_validation_with_triggers(
 
     if counts.player == 0 {
         errors.push("No player spawn (P)".to_string());
+    } else if counts.player > 1 {
+        errors.push(format!("Multiple player spawns ({} P tiles); keep exactly one", counts.player));
     }
     if counts.exit == 0 {
         errors.push("No level exit (E)".to_string());

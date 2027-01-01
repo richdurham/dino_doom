@@ -52,15 +52,28 @@ pub fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// Parse `v1.2.3` or `1.2.3` into `(1, 2, 3)`. Rejects pre-releases containing `-`.
+/// Parse `v1.2.3` or `1.2.3` into `(1, 2, 3)`. Rejects pre-releases containing `-`
+/// and validates any `+build` metadata strictly against path/control characters.
 pub fn parse_semver(raw: &str) -> Option<(u32, u32, u32)> {
     let s = raw.trim();
     let s = s.strip_prefix('v').or_else(|| s.strip_prefix('V')).unwrap_or(s);
     if s.contains('-') {
         return None;
     }
-    let s = s.split('+').next().unwrap_or(s);
-    let mut parts = s.split('.');
+    let (core, build) = match s.split_once('+') {
+        Some((c, b)) => (c, Some(b)),
+        None => (s, None),
+    };
+    if let Some(meta) = build {
+        if meta.is_empty()
+            || meta
+                .split('.')
+                .any(|seg| seg.is_empty() || !seg.bytes().all(|b| b.is_ascii_alphanumeric()))
+        {
+            return None;
+        }
+    }
+    let mut parts = core.split('.');
     let major = parts.next()?.parse::<u32>().ok()?;
     let minor = parts.next().unwrap_or("0").parse::<u32>().ok()?;
     let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
@@ -89,11 +102,27 @@ pub fn expected_asset_name() -> Option<&'static str> {
     }
 }
 
-pub fn is_trusted_github_url(url: &str) -> bool {
+pub fn is_safe_https_url(url: &str) -> bool {
     let u = url.trim();
-    u.starts_with("https://github.com/")
-        || u.starts_with("https://objects.githubusercontent.com/")
-        || u.starts_with("https://release-assets.githubusercontent.com/")
+    if !u.starts_with("https://") || u.len() > 2048 || u != url {
+        return false;
+    }
+    u.bytes().all(|b| {
+        b.is_ascii_graphic()
+            && !matches!(
+                b,
+                b'&' | b'|' | b';' | b'^' | b'%' | b'"' | b'\'' | b'<' | b'>' | b'`' | b'$' | b'\\'
+            )
+    })
+}
+
+pub fn is_trusted_github_url(url: &str) -> bool {
+    if !is_safe_https_url(url) {
+        return false;
+    }
+    url.starts_with("https://github.com/richdurham/dino_doom/releases/")
+        || url.starts_with("https://objects.githubusercontent.com/")
+        || url.starts_with("https://release-assets.githubusercontent.com/")
 }
 
 pub fn parse_sha256sums(raw: &str, filename: &str) -> Option<String> {
@@ -103,8 +132,9 @@ pub fn parse_sha256sums(raw: &str, filename: &str) -> Option<String> {
             continue;
         }
         let mut it = line.split_whitespace();
-        let hash = it.next()?;
-        let rest = it.next()?;
+        let (Some(hash), Some(rest)) = (it.next(), it.next()) else {
+            continue;
+        };
         let name = rest.strip_prefix('*').unwrap_or(rest);
         let name = name.strip_prefix("./").unwrap_or(name);
         if name == filename && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -175,6 +205,7 @@ pub fn parse_release_json(
     let html_url = v
         .get("html_url")
         .and_then(|x| x.as_str())
+        .map(str::trim)
         .filter(|u| is_trusted_github_url(u))
         .unwrap_or(RELEASES_PAGE_URL)
         .to_string();
@@ -197,7 +228,7 @@ pub fn parse_release_json(
             let Some(name) = a.get("name").and_then(|x| x.as_str()) else {
                 continue;
             };
-            let Some(url) = a.get("browser_download_url").and_then(|x| x.as_str()) else {
+            let Some(url) = a.get("browser_download_url").and_then(|x| x.as_str()).map(str::trim) else {
                 continue;
             };
             if !is_trusted_github_url(url) {
@@ -464,18 +495,64 @@ fn reveal_folder(path: &Path) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn fallback_to_downloads(archive: &Path, asset_name: &str, tag: &str) -> Result<UpdateStatus, String> {
+fn fallback_to_downloads(archive: &Path, asset_name: &str, tag: &str, version: &str) -> Result<UpdateStatus, String> {
     let dl_dir = dirs::download_dir()
         .or_else(dirs::home_dir)
         .ok_or_else(|| "Could not locate Downloads folder".to_string())?;
     let _ = fs::create_dir_all(&dl_dir);
-    let dest = dl_dir.join(format!("{tag}-{asset_name}"));
+    let safe_ver: String = version
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let ver_prefix = if safe_ver.is_empty() { "update" } else { &safe_ver };
+    let dest = dl_dir.join(format!("v{ver_prefix}-{asset_name}"));
     fs::copy(archive, &dest).map_err(|e| format!("Save to Downloads: {e}"))?;
     reveal_folder(&dest);
     Ok(UpdateStatus::DownloadedToFolder {
         tag: tag.to_string(),
         path: dest.to_string_lossy().to_string(),
     })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn make_private_stage_dir(preferred_parent: Option<&Path>, version: &str) -> Result<PathBuf, String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let safe_ver: String = version
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let name = format!(".rex_rumble_update_{}_{}_{}", safe_ver, std::process::id(), nanos);
+    let base = preferred_parent
+        .filter(|p| dir_is_writable(p))
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join(name);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .map_err(|e| format!("Create temp dir: {e}"))?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir(&dir).map_err(|e| format!("Create temp dir: {e}"))?;
+    }
+    Ok(dir)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_real_non_symlink(path: &Path, expect_dir: bool) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(m) if !m.file_type().is_symlink() => {
+            if expect_dir { m.is_dir() } else { m.is_file() }
+        }
+        _ => false,
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -511,7 +588,23 @@ fn run_install(slot: &Arc<Mutex<UpdateStatus>>, info: &ReleaseInfo) -> Result<Up
         },
     );
     let sums_out = Command::new(curl_bin())
-        .args(["-fsSL", "--max-time", "15", "--connect-timeout", "6", checksums_url])
+        .args([
+            "-fsSL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-redirs",
+            "5",
+            "--max-filesize",
+            "1048576",
+            "--max-time",
+            "15",
+            "--connect-timeout",
+            "6",
+            "--",
+            checksums_url,
+        ])
         .output()
         .map_err(|e| format!("Failed to run curl: {e}"))?;
     if !sums_out.status.success() {
@@ -521,14 +614,21 @@ fn run_install(slot: &Arc<Mutex<UpdateStatus>>, info: &ReleaseInfo) -> Result<Up
     let expected_hash = parse_sha256sums(&sums_text, asset_name)
         .ok_or_else(|| "Archive checksum missing from SHA256SUMS.txt".to_string())?;
 
-    let tmp_dir = std::env::temp_dir().join(format!(
-        "rex_rumble_update_{}_{}",
-        info.version,
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&tmp_dir);
-    fs::create_dir_all(&tmp_dir).map_err(|e| format!("Create temp dir: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| format!("Locate executable: {e}"))?;
+    let stage_parent = if cfg!(target_os = "macos") {
+        macos_app_bundle_for_exe(&exe).and_then(|a| a.parent().map(PathBuf::from))
+    } else {
+        exe.parent().map(PathBuf::from)
+    };
+    let tmp_dir = make_private_stage_dir(stage_parent.as_deref(), &info.version)?;
     let archive_path = tmp_dir.join(asset_name);
+
+    let max_archive_bytes = if info.asset_size > 0 {
+        info.asset_size.min(100_000_000)
+    } else {
+        100_000_000
+    };
+    let max_archive_str = max_archive_bytes.to_string();
 
     let result = (|| -> Result<UpdateStatus, String> {
         set_status(
@@ -541,6 +641,14 @@ fn run_install(slot: &Arc<Mutex<UpdateStatus>>, info: &ReleaseInfo) -> Result<Up
         let dl_status = Command::new(curl_bin())
             .args([
                 "-fsSL",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-redirs",
+                "5",
+                "--max-filesize",
+                &max_archive_str,
                 "--max-time",
                 "120",
                 "--connect-timeout",
@@ -548,7 +656,7 @@ fn run_install(slot: &Arc<Mutex<UpdateStatus>>, info: &ReleaseInfo) -> Result<Up
                 "-o",
             ])
             .arg(&archive_path)
-            .arg(asset_url)
+            .args(["--", asset_url])
             .status()
             .map_err(|e| format!("Failed to run curl: {e}"))?;
         if !dl_status.success() {
@@ -574,16 +682,15 @@ fn run_install(slot: &Arc<Mutex<UpdateStatus>>, info: &ReleaseInfo) -> Result<Up
                 step: "Installing update...".to_string(),
             },
         );
-        let exe = std::env::current_exe().map_err(|e| format!("Locate executable: {e}"))?;
 
         #[cfg(target_os = "macos")]
         {
             let Some(app_path) = macos_app_bundle_for_exe(&exe) else {
-                return fallback_to_downloads(&archive_path, asset_name, &info.tag);
+                return fallback_to_downloads(&archive_path, asset_name, &info.tag, &info.version);
             };
             let parent = app_path.parent().unwrap_or(Path::new("."));
             if !dir_is_writable(parent) {
-                return fallback_to_downloads(&archive_path, asset_name, &info.tag);
+                return fallback_to_downloads(&archive_path, asset_name, &info.tag, &info.version);
             }
             let stage_dir = tmp_dir.join("stage");
             fs::create_dir_all(&stage_dir).map_err(|e| format!("Create stage dir: {e}"))?;
@@ -599,8 +706,8 @@ fn run_install(slot: &Arc<Mutex<UpdateStatus>>, info: &ReleaseInfo) -> Result<Up
             }
             let staged_app = stage_dir.join("Rex Rumble.app");
             let staged_bin = staged_app.join("Contents/MacOS/rex-rumble");
-            if !staged_bin.exists() {
-                return Err("Archive missing Rex Rumble.app".to_string());
+            if !is_real_non_symlink(&staged_app, true) || !is_real_non_symlink(&staged_bin, false) {
+                return Err("Archive missing valid Rex Rumble.app".to_string());
             }
             let old_app = app_path.with_file_name(format!(
                 "{}.old",
@@ -612,7 +719,6 @@ fn run_install(slot: &Arc<Mutex<UpdateStatus>>, info: &ReleaseInfo) -> Result<Up
             let moved = if fs::rename(&staged_app, &app_path).is_ok() {
                 true
             } else {
-                // Cross-volume fallback via `ditto` or `cp -R`.
                 Command::new("cp")
                     .args(["-R"])
                     .arg(&staged_app)
@@ -622,6 +728,7 @@ fn run_install(slot: &Arc<Mutex<UpdateStatus>>, info: &ReleaseInfo) -> Result<Up
                     .unwrap_or(false)
             };
             if !moved {
+                let _ = fs::remove_dir_all(&app_path);
                 let _ = fs::rename(&old_app, &app_path);
                 return Err("Could not replace Rex Rumble.app".to_string());
             }
@@ -646,7 +753,7 @@ fn run_install(slot: &Arc<Mutex<UpdateStatus>>, info: &ReleaseInfo) -> Result<Up
         {
             let parent = exe.parent().unwrap_or(Path::new("."));
             if !dir_is_writable(parent) {
-                return fallback_to_downloads(&archive_path, asset_name, &info.tag);
+                return fallback_to_downloads(&archive_path, asset_name, &info.tag, &info.version);
             }
             let stage_dir = tmp_dir.join("stage");
             fs::create_dir_all(&stage_dir).map_err(|e| format!("Create stage dir: {e}"))?;
@@ -661,8 +768,8 @@ fn run_install(slot: &Arc<Mutex<UpdateStatus>>, info: &ReleaseInfo) -> Result<Up
                 return Err("Failed to extract update archive".to_string());
             }
             let staged_bin = stage_dir.join("rex-rumble");
-            if !staged_bin.exists() {
-                return Err("Archive missing rex-rumble binary".to_string());
+            if !is_real_non_symlink(&staged_bin, false) {
+                return Err("Archive missing valid rex-rumble binary".to_string());
             }
             use std::os::unix::fs::PermissionsExt;
             if let Ok(meta) = fs::metadata(&staged_bin) {
@@ -679,11 +786,14 @@ fn run_install(slot: &Arc<Mutex<UpdateStatus>>, info: &ReleaseInfo) -> Result<Up
             let placed = fs::rename(&staged_bin, &exe).is_ok()
                 || fs::copy(&staged_bin, &exe).is_ok();
             if !placed {
+                let _ = fs::remove_file(&exe);
                 let _ = fs::rename(&old_exe, &exe);
                 return Err("Could not replace binary".to_string());
             }
             let _ = fs::remove_file(&old_exe);
-            let _ = Command::new(&exe)
+            let _ = Command::new("sh")
+                .args(["-c", "sleep 0.3; exec \"$1\"", "_"])
+                .arg(&exe)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -697,7 +807,7 @@ fn run_install(slot: &Arc<Mutex<UpdateStatus>>, info: &ReleaseInfo) -> Result<Up
         {
             let parent = exe.parent().unwrap_or(Path::new("."));
             if !dir_is_writable(parent) {
-                return fallback_to_downloads(&archive_path, asset_name, &info.tag);
+                return fallback_to_downloads(&archive_path, asset_name, &info.tag, &info.version);
             }
             let stage_dir = tmp_dir.join("stage");
             fs::create_dir_all(&stage_dir).map_err(|e| format!("Create stage dir: {e}"))?;
@@ -714,25 +824,32 @@ fn run_install(slot: &Arc<Mutex<UpdateStatus>>, info: &ReleaseInfo) -> Result<Up
                 return Err("Failed to extract update zip".to_string());
             }
             let staged_bin = stage_dir.join("rex-rumble.exe");
-            if !staged_bin.exists() {
-                return Err("Archive missing rex-rumble.exe".to_string());
+            if !is_real_non_symlink(&staged_bin, false) {
+                return Err("Archive missing valid rex-rumble.exe".to_string());
             }
-            let old_exe = exe.with_file_name("rex-rumble.exe.old");
+            let old_exe = exe.with_file_name(format!(
+                "{}.old",
+                exe.file_name().and_then(|s| s.to_str()).unwrap_or("rex-rumble.exe")
+            ));
             let _ = fs::remove_file(&old_exe);
             fs::rename(&exe, &old_exe).map_err(|e| format!("Move old exe aside: {e}"))?;
             let placed = fs::rename(&staged_bin, &exe).is_ok()
                 || fs::copy(&staged_bin, &exe).is_ok();
             if !placed {
+                let _ = fs::remove_file(&exe);
                 let _ = fs::rename(&old_exe, &exe);
                 return Err("Could not replace rex-rumble.exe".to_string());
             }
-            let cmd_line = format!(
-                "ping -n 2 127.0.0.1 >NUL & start \"\" \"{}\" & del /F /Q \"{}\"",
-                exe.display(),
-                old_exe.display()
+            let helper = exe.with_file_name(".rex_rumble_restart.cmd");
+            let _ = fs::write(
+                &helper,
+                "@echo off\r\nping -n 2 127.0.0.1 >NUL\r\nstart \"\" \"%REX_NEW_EXE%\"\r\ndel /F /Q \"%REX_OLD_EXE%\"\r\ndel /F /Q \"%~f0\"\r\n",
             );
             let _ = Command::new("cmd")
-                .args(["/C", &cmd_line])
+                .args(["/C"])
+                .arg(&helper)
+                .env("REX_NEW_EXE", &exe)
+                .env("REX_OLD_EXE", &old_exe)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -786,50 +903,68 @@ impl UpdaterHandle {
             let ua = format!("rex-rumble/{}", current_version());
             let out = Command::new(curl_bin())
                 .args([
-                    "-fsSL",
+                    "-sSL",
+                    "--proto",
+                    "=https",
+                    "--proto-redir",
+                    "=https",
+                    "--max-redirs",
+                    "5",
+                    "--max-filesize",
+                    "1048576",
                     "--max-time",
                     "6",
                     "--connect-timeout",
                     "4",
+                    "-w",
+                    "\n%{http_code}",
                     "-H",
                     "Accept: application/vnd.github+json",
                     "-H",
                 ])
                 .arg(format!("User-Agent: {ua}"))
-                .arg(LATEST_API_URL)
+                .args(["--", LATEST_API_URL])
                 .output();
             let next = match out {
                 Ok(o) if o.status.success() => {
                     let text = String::from_utf8_lossy(&o.stdout);
-                    match parse_release_json(&text, current_version(), expected_asset_name()) {
-                        Ok(Some(info)) => UpdateStatus::Available(info),
-                        Ok(None) => {
-                            if silent {
-                                UpdateStatus::Idle
-                            } else {
-                                UpdateStatus::UpToDate
-                            }
+                    let (body, code) = match text.rsplit_once('\n') {
+                        Some((b, c)) => (b, c.trim().parse::<u16>().unwrap_or(0)),
+                        None => (text.as_ref(), 0),
+                    };
+                    if code == 404 {
+                        if silent { UpdateStatus::Idle } else { UpdateStatus::UpToDate }
+                    } else if !(200..300).contains(&code) {
+                        if silent {
+                            UpdateStatus::Idle
+                        } else {
+                            UpdateStatus::Error(format!("GitHub Releases returned HTTP {code}"))
                         }
-                        Err(err) => {
-                            if silent {
-                                UpdateStatus::Idle
-                            } else {
-                                UpdateStatus::Error(err)
+                    } else {
+                        match parse_release_json(body, current_version(), expected_asset_name()) {
+                            Ok(Some(info)) => UpdateStatus::Available(info),
+                            Ok(None) => {
+                                if silent {
+                                    UpdateStatus::Idle
+                                } else {
+                                    UpdateStatus::UpToDate
+                                }
+                            }
+                            Err(err) => {
+                                if silent {
+                                    UpdateStatus::Idle
+                                } else {
+                                    UpdateStatus::Error(err)
+                                }
                             }
                         }
                     }
                 }
-                Ok(o) => {
+                Ok(_) => {
                     if silent {
                         UpdateStatus::Idle
                     } else {
-                        let code = o.status.code().unwrap_or(-1);
-                        let stderr = String::from_utf8_lossy(&o.stderr);
-                        if stderr.contains("404") || code == 22 {
-                            UpdateStatus::UpToDate
-                        } else {
-                            UpdateStatus::Error("Could not reach GitHub Releases".to_string())
-                        }
+                        UpdateStatus::Error("Could not reach GitHub Releases".to_string())
                     }
                 }
                 Err(_) => {
@@ -962,5 +1097,20 @@ ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad *./rex-rumble-w
         // Draft/prerelease returns None
         let draft = sample.replace("\"draft\": false", "\"draft\": true");
         assert!(parse_release_json(&draft, "0.1.0", None).unwrap().is_none());
+
+        // Reject path traversal build metadata and shell/cross-repo URLs
+        assert_eq!(parse_semver("v9.0.0+/../../evil"), None);
+        assert_eq!(parse_semver("v1.2.3+build.1"), Some((1, 2, 3)));
+        assert!(!is_trusted_github_url("https://github.com/evil/repo/releases/download/v1/a.zip"));
+        assert!(!is_trusted_github_url("https://github.com/richdurham/dino_doom/releases/tag/v1&calc.exe"));
+        assert!(!is_trusted_github_url("https://github.com/richdurham/dino_doom/releases/tag/v1 "));
+        assert!(is_trusted_github_url("https://github.com/richdurham/dino_doom/releases/tag/v0.2.0"));
+
+        // Malformed single-token line must not abort parse_sha256sums
+        let bad_then_good = "NOT_A_PAIR\n# comment\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  rex-rumble-macos-arm64.tar.gz\n";
+        assert_eq!(
+            parse_sha256sums(bad_then_good, "rex-rumble-macos-arm64.tar.gz").as_deref(),
+            Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        );
     }
 }

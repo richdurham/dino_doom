@@ -24,7 +24,7 @@ The entire game ships from a single Rust crate in `native/`, targeting both desk
 | `levels.rs`, `validation.rs`, `ui/editor.rs` | Embedded `levels.json` campaign loader, shared level validator (reachability, single-tile doors, walled-in entities, key/gate softlocks), and the built-in 24×24 level editor with paint/erase tools, `Tiles & Entities` / `Floors` / `Triggers` tabs, spawn triggers, mood/music controls, and compact `REX1` clipboard/URL share codes. |
 | `ui/mod.rs`, `ui/menus.rs`, `ui/hud.rs`, `ui/pixel_font.rs` | Integer-scaled 16-bit software UI renderer with stepped pixel-bevel buttons/panels, lime corner focus brackets, persistent live **Goal** HUD pill + Pause summary, Floor Select rank-chase loop, Victory summary, and a custom 10-row proportional bitmap font (`pixel_font.rs`, also exported to `fonts/RexPixel.woff` for the webpage). |
 | `audio/` | Pure-Rust real-time procedural DSP synthesizer (`dsp.rs`, `music.rs`, `sfx.rs`, `ambience.rs`, `mod.rs`): 9 dynamic tracks with calm/hunted/boss intensity layers, 8 distinct creature voices, terrain-aware footsteps, 3D spatial panning with wall occlusion, and tile-driven ambience. The T. rex roar MP3 (`sounds/`) is decoded at compile time via `rmp3` in `build.rs`. |
-| `assets.rs` | Compile-time embedded sprites, textures, level data, `Fredoka.woff2` fallback font, and roar audio PCM. |
+| `assets.rs` | Compile-time embedded sprites, textures, level data, and roar audio PCM. |
 | `storage.rs`, `updater.rs` | Persistent settings, keybindings, custom floors, and per-floor ranks (`dirs` on desktop, `localStorage` bridge on web). Desktop builds include an optional SHA-256-verified GitHub Releases updater (`updater.rs`). |
 | `platform/desktop.rs`, `platform/web.rs` | Platform hosts: SDL2 window/audio/gamepad/rumble on desktop; zero-dependency C-ABI Wasm exports on web driven by `web/play.html` and `web/audio-worklet.js`. |
 
@@ -49,7 +49,7 @@ The entire game ships from a single Rust crate in `native/`, targeting both desk
 │   ├── assets/                 # Embedded sprites, textures, manifest.json, levels.json
 │   ├── packaging/              # Desktop icon.png and Linux .desktop / macOS Info.plist
 │   └── tests/                  # Integration tests (phase1_assets, audio_checks, editor_checks, parity_checks)
-├── fonts/                      # RexPixel.woff (webpage UI font) & Fredoka.woff2 / OFL.txt (embedded fallback)
+├── fonts/                      # RexPixel.woff (self-hosted webpage UI font)
 ├── media/                      # Website roster GIFs, biome previews, screenshots, opaque PWA/favicon PNGs
 ├── sounds/                     # Source roar sample decoded at compile time
 ├── tools/                      # Build, packaging, font generation & sprite/art scripts
@@ -143,7 +143,6 @@ Covers unit tests inside `native/src/` plus integration suites in `native/tests/
 ## Credits
 
 - **Roar audio sample**: Adapted from [BESTROFLMAN on FreeSound](https://freesound.org/people/BESTROFLMAN/sounds/212433/) (CC BY 3.0).
-- **Fredoka font** (embedded fallback in `native/`): [The Fredoka Project Authors](https://github.com/hafontia/Fredoka-One) (SIL Open Font License 1.1, see [fonts/OFL.txt](fonts/OFL.txt)).
 - **RexPixel font**: Generated directly from `native/src/ui/pixel_font.rs`.
 
 ## License

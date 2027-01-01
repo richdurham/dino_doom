@@ -346,6 +346,30 @@ impl Default for Settings {
     }
 }
 
+const MAX_SAVE_BYTES: usize = 512 * 1024;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_atomic(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_file_name(format!(
+        "{}.tmp.{}",
+        path.file_name().and_then(|s| s.to_str()).unwrap_or("save"),
+        std::process::id()
+    ));
+    let mut f = fs::File::create(&tmp)?;
+    f.write_all(contents.as_bytes())?;
+    let _ = f.sync_all();
+    drop(f);
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e
+    })
+}
+
+fn is_valid_rank(r: &str) -> bool {
+    matches!(r, "S" | "A" | "B" | "C" | "D")
+}
+
 impl Settings {
     pub fn sanitize(&mut self, level_count: usize, max_roars: i32) {
         self.sens = clamp(self.sens, 0.0008, 0.009);
@@ -361,15 +385,17 @@ impl Settings {
         }
         let max_idx = level_count.saturating_sub(1);
         let mut unlocked = self.unlocked_floor.min(max_idx);
-        for (i, b) in self.floor_best.iter().enumerate() {
-            if !b.rank.is_empty() {
+        for (i, b) in self.floor_best.iter_mut().enumerate() {
+            if is_valid_rank(&b.rank) {
                 unlocked = unlocked.max((i + 1).min(max_idx));
+            } else {
+                b.rank.clear();
             }
         }
         if self
             .floor_best
             .last()
-            .is_some_and(|b| !b.rank.is_empty())
+            .is_some_and(|b| is_valid_rank(&b.rank))
         {
             self.campaign_cleared = true;
             unlocked = max_idx;
@@ -381,6 +407,7 @@ impl Settings {
                 unlocked = unlocked.max(g.floor);
                 g.max_roars = g.max_roars.clamp(1, max_roars);
                 g.roars = g.roars.clamp(0, g.max_roars);
+                g.max_hp = if g.max_hp.is_finite() { g.max_hp.clamp(10.0, 500.0) } else { 60.0 };
                 if g.run_floors.len() < level_count {
                     g.run_floors.resize(level_count, None);
                 } else if g.run_floors.len() > level_count {
@@ -392,7 +419,40 @@ impl Settings {
     }
 
     pub fn from_json_str(raw: &str, level_count: usize, max_roars: i32) -> Self {
-        let mut s: Settings = serde_json::from_str(raw).unwrap_or_default();
+        if raw.len() > MAX_SAVE_BYTES {
+            let mut s = Settings::default();
+            s.sanitize(level_count, max_roars);
+            return s;
+        }
+        let mut s: Settings = match serde_json::from_str(raw) {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                let mut salvaged = Settings::default();
+                if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(raw) {
+                    if let Some(v) = obj.get("music").and_then(|v| v.as_bool()) { salvaged.music = v; }
+                    if let Some(v) = obj.get("sfx").and_then(|v| v.as_bool()) { salvaged.sfx = v; }
+                    if let Some(v) = obj.get("easy").and_then(|v| v.as_bool()) { salvaged.easy = v; }
+                    if let Some(v) = obj.get("sens").and_then(|v| v.as_f64()) { salvaged.sens = v as f32; }
+                    if let Some(v) = obj.get("best").and_then(|v| v.as_u64()) { salvaged.best = v.min(u32::MAX as u64) as u32; }
+                    if let Some(v) = obj.get("invert").and_then(|v| v.as_bool()) { salvaged.invert = v; }
+                    if let Some(v) = obj.get("musicVol").and_then(|v| v.as_f64()) { salvaged.music_vol = v as f32; }
+                    if let Some(v) = obj.get("sfxVol").and_then(|v| v.as_f64()) { salvaged.sfx_vol = v as f32; }
+                    if let Some(v) = obj.get("padSens").and_then(|v| v.as_f64()) { salvaged.pad_sens = v as f32; }
+                    if let Some(v) = obj.get("rumble").and_then(|v| v.as_bool()) { salvaged.rumble = v; }
+                    if let Some(v) = obj.get("behind").and_then(|v| v.as_bool()) { salvaged.behind = v; }
+                    if let Some(v) = obj.get("behindDist").and_then(|v| v.as_f64()) { salvaged.behind_dist = v as f32; }
+                    if let Some(v) = obj.get("behindCamMode").and_then(|v| serde_json::from_value(v.clone()).ok()) { salvaged.behind_cam_mode = v; }
+                    if let Some(v) = obj.get("fullscreen").and_then(|v| v.as_bool()) { salvaged.fullscreen = v; }
+                    if let Some(v) = obj.get("checkUpdates").and_then(|v| v.as_bool()) { salvaged.check_updates = v; }
+                    if let Some(v) = obj.get("keys").and_then(|v| serde_json::from_value(v.clone()).ok()) { salvaged.keys = v; }
+                    if let Some(v) = obj.get("floorBest").and_then(|v| serde_json::from_value(v.clone()).ok()) { salvaged.floor_best = v; }
+                    if let Some(v) = obj.get("unlockedFloor").and_then(|v| v.as_u64()) { salvaged.unlocked_floor = v as usize; }
+                    if let Some(v) = obj.get("campaignCleared").and_then(|v| v.as_bool()) { salvaged.campaign_cleared = v; }
+                    if let Some(v) = obj.get("run").and_then(|v| serde_json::from_value(v.clone()).ok()) { salvaged.run = v; }
+                }
+                salvaged
+            }
+        };
         s.sanitize(level_count, max_roars);
         s
     }
@@ -410,6 +470,9 @@ pub fn take_levels_dirty() -> bool {
 }
 
 pub fn load_custom_levels_from_str(raw: &str, levels: &mut [LevelDef], factory: &[LevelDef]) {
+    if raw.len() > MAX_SAVE_BYTES {
+        return;
+    }
     let Ok(serde_json::Value::Array(arr)) = serde_json::from_str::<serde_json::Value>(raw) else {
         return;
     };
@@ -418,7 +481,7 @@ pub fn load_custom_levels_from_str(raw: &str, levels: &mut [LevelDef], factory: 
             continue;
         }
         if let Some(c) = clean_level(val, &factory[i]) {
-            if c.level_key() != factory[i].level_key() {
+            if c != factory[i] {
                 levels[i] = c;
             }
         }
@@ -430,7 +493,7 @@ pub fn custom_levels_to_json(levels: &[LevelDef], factory: &[LevelDef]) -> Optio
         .iter()
         .enumerate()
         .map(|(i, l)| {
-            if i < factory.len() && l.level_key() == factory[i].level_key() {
+            if i < factory.len() && l == &factory[i] {
                 None
             } else {
                 Some(l)
@@ -459,9 +522,18 @@ pub fn load_settings(level_count: usize, max_roars: i32) -> Settings {
         return Settings::default();
     };
     let path = dir.join("settings.json");
-    match fs::read_to_string(path) {
-        Ok(raw) => Settings::from_json_str(&raw, level_count, max_roars),
-        Err(_) => Settings::default(),
+    match fs::read_to_string(&path) {
+        Ok(raw) => {
+            if serde_json::from_str::<Settings>(&raw).is_err() {
+                let _ = fs::copy(&path, dir.join("settings.json.corrupt"));
+            }
+            Settings::from_json_str(&raw, level_count, max_roars)
+        }
+        Err(_) => {
+            let mut s = Settings::default();
+            s.sanitize(level_count, max_roars);
+            s
+        }
     }
 }
 
@@ -480,7 +552,7 @@ pub fn save_settings(set: &Settings) {
     };
     let _ = fs::create_dir_all(&dir);
     if let Ok(json) = serde_json::to_string_pretty(set) {
-        let _ = fs::write(dir.join("settings.json"), json);
+        let _ = write_atomic(&dir.join("settings.json"), &json);
     }
 }
 
@@ -494,9 +566,14 @@ pub fn load_custom_levels(levels: &mut [LevelDef], factory: &[LevelDef]) {
     let Some(dir) = config_dir() else {
         return;
     };
-    let Ok(raw) = fs::read_to_string(dir.join("custom_levels.json")) else {
+    let path = dir.join("custom_levels.json");
+    let Ok(raw) = fs::read_to_string(&path) else {
         return;
     };
+    if serde_json::from_str::<serde_json::Value>(&raw).is_err() {
+        let _ = fs::copy(&path, dir.join("custom_levels.json.corrupt"));
+        return;
+    }
     load_custom_levels_from_str(&raw, levels, factory);
 }
 
@@ -515,7 +592,7 @@ pub fn save_custom_levels(levels: &[LevelDef], factory: &[LevelDef]) {
         return;
     };
     let _ = fs::create_dir_all(&dir);
-    let _ = fs::write(path, json);
+    let _ = write_atomic(&path, &json);
 }
 
 #[cfg(target_arch = "wasm32")]

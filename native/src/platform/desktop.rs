@@ -12,7 +12,7 @@ use sdl2::pixels::PixelFormatEnum;
 use sdl2::rect::Rect as SdlRect;
 use sdl2::video::FullscreenType;
 
-use crate::assets::{decode_roar_mp3, load_fredoka_font, ArtBank};
+use crate::assets::{decode_roar_mp3, ArtBank};
 use crate::audio::AudioEngine;
 use crate::constants::{
     PAD_LOOK_DEAD, PAD_MOVE_DEAD, RH, RW, SENS,
@@ -34,6 +34,8 @@ struct SdlAudioCallback {
     engine: Arc<Mutex<AudioEngine>>,
     last_l: f32,
     last_r: f32,
+    missed: bool,
+    fade_in: u32,
 }
 
 impl AudioCallback for SdlAudioCallback {
@@ -42,11 +44,27 @@ impl AudioCallback for SdlAudioCallback {
     fn callback(&mut self, out: &mut [f32]) {
         if let Ok(mut eng) = self.engine.try_lock() {
             eng.render_interleaved(out);
+            if self.missed {
+                self.missed = false;
+                self.fade_in = 64;
+            }
+            if self.fade_in > 0 {
+                for frame in out.chunks_exact_mut(2) {
+                    if self.fade_in == 0 {
+                        break;
+                    }
+                    let g = (65 - self.fade_in) as f32 / 64.0;
+                    frame[0] *= g;
+                    frame[1] *= g;
+                    self.fade_in -= 1;
+                }
+            }
             if out.len() >= 2 {
                 self.last_l = out[out.len() - 2];
                 self.last_r = out[out.len() - 1];
             }
         } else {
+            self.missed = true;
             for frame in out.chunks_exact_mut(2) {
                 self.last_l *= 0.985;
                 self.last_r *= 0.985;
@@ -58,10 +76,15 @@ impl AudioCallback for SdlAudioCallback {
 }
 
 fn open_url(url: &str) {
+    if !crate::updater::is_safe_https_url(url) {
+        return;
+    }
     #[cfg(target_os = "macos")]
     let _ = Command::new("open").arg(url).spawn();
     #[cfg(target_os = "windows")]
-    let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    let _ = Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
+        .spawn();
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     let _ = Command::new("xdg-open").arg(url).spawn();
 }
@@ -83,19 +106,22 @@ fn sync_mouse_capture(
     sdl: &sdl2::Sdl,
     window: &mut sdl2::video::Window,
     want_rel: bool,
+    has_focus: bool,
     rel_mouse: &mut bool,
     skip_rel_motion: &mut bool,
 ) {
+    let want_effective = want_rel && has_focus;
     let cur_rel = sdl.mouse().relative_mouse_mode();
-    if want_rel != *rel_mouse || cur_rel != want_rel {
+    if want_effective != *rel_mouse || cur_rel != want_effective {
         let was_rel = *rel_mouse || cur_rel;
-        *rel_mouse = want_rel;
-        sdl.mouse().set_relative_mouse_mode(want_rel);
-        sdl.mouse().show_cursor(!want_rel);
+        sdl.mouse().set_relative_mouse_mode(want_effective);
+        let actual_rel = sdl.mouse().relative_mouse_mode();
+        *rel_mouse = actual_rel;
+        sdl.mouse().show_cursor(!actual_rel);
         window.set_grab(false);
-        if want_rel && !was_rel {
+        if actual_rel && !was_rel {
             *skip_rel_motion = true;
-        } else if !want_rel && was_rel {
+        } else if !actual_rel && was_rel && has_focus {
             let (w, h) = window.size();
             sdl.mouse().warp_mouse_in_window(window, (w / 2) as i32, (h / 2) as i32);
         }
@@ -811,9 +837,8 @@ fn apply_menu_action(
 
 pub fn run_headless_smoke() -> Result<(), String> {
     let art = ArtBank::load_embedded()?;
-    let font = load_fredoka_font()?;
     let (roar, sr) = decode_roar_mp3()?;
-    let mut fonts = FontCache::new(font);
+    let mut fonts = FontCache::new();
     let mut audio = AudioEngine::new(roar, sr);
     let mut gs = GameState::new(load_factory_levels(), Default::default(), 1337);
     gs.persist_saves = false;
@@ -839,9 +864,8 @@ pub fn run_headless_smoke() -> Result<(), String> {
 
 pub fn run_app() -> Result<(), String> {
     let art = ArtBank::load_embedded()?;
-    let font = load_fredoka_font()?;
     let (roar, roar_sr) = decode_roar_mp3()?;
-    let mut fonts = FontCache::new(font);
+    let mut fonts = FontCache::new();
 
     let factory = load_factory_levels();
     let mut set = load_settings(factory.len(), 3);
@@ -894,6 +918,8 @@ pub fn run_app() -> Result<(), String> {
             engine: Arc::clone(&audio_engine),
             last_l: 0.0,
             last_r: 0.0,
+            missed: false,
+            fade_in: 0,
         })
         .ok();
     if let Some(ref dev) = _audio_dev {
@@ -924,6 +950,7 @@ pub fn run_app() -> Result<(), String> {
     let mut ed = EditorState::default();
     let mut held_keys: HashMap<Keycode, bool> = HashMap::new();
     let mut rel_mouse = false;
+    let mut has_focus = true;
     let mut skip_rel_motion = false;
     let mut dragging_slider: Option<usize> = None;
     let mut last = Instant::now();
@@ -963,6 +990,7 @@ pub fn run_app() -> Result<(), String> {
             &sdl,
             canvas.window_mut(),
             gs.mode == GameMode::Play,
+            has_focus,
             &mut rel_mouse,
             &mut skip_rel_motion,
         );
@@ -982,14 +1010,28 @@ pub fn run_app() -> Result<(), String> {
         for event in event_pump.poll_iter() {
             match event {
                 Event::Quit { .. } => break 'running,
-                Event::Window { win_event: WindowEvent::FocusLost, .. } => {
+                Event::Window {
+                    win_event: WindowEvent::FocusLost | WindowEvent::Minimized | WindowEvent::Hidden,
+                    ..
+                } => {
+                    has_focus = false;
                     held_keys.clear();
                     dragging_slider = None;
+                    lt_was = false;
+                    rt_was = false;
+                    ed_dir = 0;
+                    pad_menu_dir = 0;
                     ed.end_stroke(&mut gs);
                     if gs.mode == GameMode::Play {
                         gs.mode = GameMode::Paused;
                         ms.focus = 0;
                     }
+                }
+                Event::Window {
+                    win_event: WindowEvent::FocusGained | WindowEvent::Restored,
+                    ..
+                } => {
+                    has_focus = true;
                 }
                 Event::Window { win_event: WindowEvent::Resized(_, _), .. } => {
                     frozen = false;
@@ -1009,6 +1051,8 @@ pub fn run_app() -> Result<(), String> {
                         active_pad = controllers.keys().next().copied();
                         if active_pad.is_none() && gs.pad_on && gs.mode == GameMode::Play {
                             gs.mode = GameMode::Paused;
+                            ms.focus = 0;
+                            ed.end_stroke(&mut gs);
                             gs.status_sub = Some("Your controller disconnected.".to_string());
                         }
                     }
@@ -1016,6 +1060,9 @@ pub fn run_app() -> Result<(), String> {
                     gs.pad_name = active_pad.and_then(|id| controllers.get(&id)).map(|c| c.name());
                 }
                 Event::ControllerButtonDown { which, button, .. } => {
+                    if !has_focus {
+                        continue;
+                    }
                     active_pad = Some(which);
                     gs.pad_on = true;
                     gs.pad_seen = true;
@@ -1509,7 +1556,7 @@ pub fn run_app() -> Result<(), String> {
                 }
                 Event::MouseMotion { x, y, xrel, yrel, .. } => {
                     if gs.mode == GameMode::Play {
-                        if !skip_rel_motion {
+                        if rel_mouse && !skip_rel_motion {
                             gs.pad_on = false;
                             gs.input.look_dx += clamp(xrel as f32, -150.0, 150.0);
                             gs.input.look_dy += clamp(yrel as f32, -150.0, 150.0);
@@ -1667,6 +1714,7 @@ pub fn run_app() -> Result<(), String> {
             &sdl,
             canvas.window_mut(),
             gs.mode == GameMode::Play,
+            has_focus,
             &mut rel_mouse,
             &mut skip_rel_motion,
         );
@@ -1685,7 +1733,7 @@ pub fn run_app() -> Result<(), String> {
             {
                 held(Keycode::LShift) || held(Keycode::RShift)
             } else {
-                name_to_keycode(bound).map_or(false, held)
+                name_to_keycode(bound).is_some_and(held)
             }
         };
         gs.input.fwd = (if held_act(BindAction::MoveForward)
@@ -1736,7 +1784,8 @@ pub fn run_app() -> Result<(), String> {
         gs.input.pad_lx = 0.0;
         gs.input.pad_ly = 0.0;
         let mut stick_menu_dir: i8 = 0;
-        if let Some(pid) = active_pad {
+        if has_focus {
+            if let Some(pid) = active_pad {
             if let Some(c) = controllers.get(&pid) {
                 let norm = |a: Axis| c.axis(a) as f32 / 32767.0;
                 let raw_lx = norm(Axis::LeftX);
@@ -1796,17 +1845,25 @@ pub fn run_app() -> Result<(), String> {
             lt_was = false;
             rt_was = false;
         }
+        } else {
+            lt_was = false;
+            rt_was = false;
+            ed_dir = 0;
+            pad_menu_dir = 0;
+        }
 
         if gs.mode == GameMode::Editor && !ed.is_text_editing() {
             let paint_held = *held_keys.get(&Keycode::Space).unwrap_or(&false)
-                || active_pad
-                    .and_then(|pid| controllers.get(&pid))
-                    .map_or(false, |c| c.button(Button::A));
+                || (has_focus
+                    && active_pad
+                        .and_then(|pid| controllers.get(&pid))
+                        .is_some_and(|c| c.button(Button::A)));
             let erase_held = *held_keys.get(&Keycode::Backspace).unwrap_or(&false)
                 || *held_keys.get(&Keycode::Delete).unwrap_or(&false)
-                || active_pad
-                    .and_then(|pid| controllers.get(&pid))
-                    .map_or(false, |c| c.button(Button::X));
+                || (has_focus
+                    && active_pad
+                        .and_then(|pid| controllers.get(&pid))
+                        .is_some_and(|c| c.button(Button::X)));
             let dpad_dir = active_pad
                 .and_then(|pid| controllers.get(&pid))
                 .map(|c| {
@@ -1872,6 +1929,7 @@ pub fn run_app() -> Result<(), String> {
                 &sdl,
                 canvas.window_mut(),
                 gs.mode == GameMode::Play,
+                has_focus,
                 &mut rel_mouse,
                 &mut skip_rel_motion,
             );

@@ -7,7 +7,7 @@ use crate::constants::{
 };
 use crate::math::clamp;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TriggerCond {
     #[default]
@@ -32,7 +32,7 @@ impl TriggerCond {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum SpawnAt {
     #[default]
@@ -104,7 +104,7 @@ impl SpawnTrigger {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ExitGoal {
     #[default]
@@ -159,7 +159,21 @@ fn default_mood() -> String {
     "auto".to_string()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+const MAX_LEVEL_IMPORT_BYTES: usize = 65_536;
+
+fn strip_control(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).collect()
+}
+
+fn sanitize_grid_ch(ch: char) -> char {
+    if crate::constants::ed_tile_info(ch).is_some() {
+        ch
+    } else {
+        '.'
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LevelDef {
     pub name: String,
     #[serde(rename = "ceilH")]
@@ -343,7 +357,10 @@ fn sanitize_triggers(val: Option<&serde_json::Value>, w: usize, h: usize) -> Vec
             tr.spawn_y = tr.spawn_y.min(h.saturating_sub(1));
             tr.delay = if tr.delay.is_finite() { clamp(tr.delay, 0.0, 15.0) } else { 0.5 };
             tr.count = tr.count.clamp(1, 8);
-            tr.msg = tr.msg.chars().take(80).collect();
+            tr.msg = strip_control(&tr.msg).chars().take(80).collect();
+            if tr.cond != TriggerCond::AfterTrigger {
+                tr.after_id = None;
+            }
             if !matches!(
                 tr.spawn_ch,
                 'r' | 't' | 'p' | 'c' | 'b' | 'v' | 'C' | 'X' | 'S' | '$' | 'm' | 'k' | 's' | 'U' | 'H'
@@ -366,7 +383,7 @@ pub fn clean_level(raw: &serde_json::Value, base: &LevelDef) -> Option<LevelDef>
     let grid_raw: Vec<String> = grid_arr
         .iter()
         .map(|v| match v {
-            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::String(s) => s.chars().map(sanitize_grid_ch).collect(),
             _ => String::new(),
         })
         .collect();
@@ -379,6 +396,7 @@ pub fn clean_level(raw: &serde_json::Value, base: &LevelDef) -> Option<LevelDef>
         .map(|arr| {
             let raw_rows: Vec<String> = arr
                 .iter()
+                .take(gh)
                 .map(|v| v.as_str().unwrap_or("").to_string())
                 .collect();
             normalize_floors(&raw_rows, gw, gh)
@@ -386,7 +404,10 @@ pub fn clean_level(raw: &serde_json::Value, base: &LevelDef) -> Option<LevelDef>
         .unwrap_or_default();
 
     let name = match obj.get("name").and_then(|v| v.as_str()) {
-        Some(s) if !s.is_empty() => s.chars().take(40).collect(),
+        Some(s) if !s.is_empty() => {
+            let cleaned: String = strip_control(s).chars().take(40).collect();
+            if cleaned.trim().is_empty() { base.name.clone() } else { cleaned }
+        }
         _ => base.name.clone(),
     };
     let ceil_h = obj
@@ -397,7 +418,7 @@ pub fn clean_level(raw: &serde_json::Value, base: &LevelDef) -> Option<LevelDef>
         .map(|h| clamp(h, 1.0, 4.0))
         .unwrap_or(base.ceil_h);
     let sub = match obj.get("sub").and_then(|v| v.as_str()) {
-        Some(s) => s.chars().take(80).collect(),
+        Some(s) => strip_control(s).chars().take(80).collect(),
         None => base.sub.clone(),
     };
     let floor = obj
@@ -506,11 +527,14 @@ fn b64url_val(b: u8) -> Option<u32> {
 }
 
 fn b64url_decode(input: &str) -> Option<Vec<u8>> {
+    if input.len() > MAX_LEVEL_IMPORT_BYTES * 2 {
+        return None;
+    }
     let clean: Vec<u8> = input
         .bytes()
         .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
         .collect();
-    if clean.is_empty() || clean.len() % 4 == 1 {
+    if clean.is_empty() || clean.len() > MAX_LEVEL_IMPORT_BYTES || clean.len() % 4 == 1 {
         return None;
     }
     let mut out = Vec::with_capacity((clean.len() * 3) / 4);
@@ -646,10 +670,16 @@ pub fn make_share_url(lvl: &LevelDef) -> String {
 
 /// Decode a `REX1:` share code (also accepts full share URLs or wrapped text containing `REX1:`).
 pub fn decode_share_code(raw: &str, base: &LevelDef) -> Option<LevelDef> {
+    if raw.len() > MAX_LEVEL_IMPORT_BYTES * 2 {
+        return None;
+    }
     let start = raw.find("REX1:")?;
     let tail = &raw[start + 5..];
     // Stop at URL query/fragment delimiters so pasted URLs parse cleanly.
     let end = tail.find(['&', '#']).unwrap_or(tail.len());
+    if end > MAX_LEVEL_IMPORT_BYTES {
+        return None;
+    }
     let payload_str: String = tail[..end]
         .chars()
         .filter(|c| !c.is_ascii_whitespace())
@@ -660,8 +690,8 @@ pub fn decode_share_code(raw: &str, base: &LevelDef) -> Option<LevelDef> {
     if obj.get("v").and_then(|v| v.as_u64()) != Some(1) {
         return None;
     }
-    let w = obj.get("w").and_then(|v| v.as_u64())? as usize;
-    let h = obj.get("r").and_then(|v| v.as_u64())? as usize;
+    let w = usize::try_from(obj.get("w").and_then(|v| v.as_u64())?).ok()?;
+    let h = usize::try_from(obj.get("r").and_then(|v| v.as_u64())?).ok()?;
     let g_str = obj.get("g").and_then(|v| v.as_str())?;
     let grid = rle_decode_grid(g_str, w, h)?;
 
@@ -718,6 +748,9 @@ pub fn decode_share_code(raw: &str, base: &LevelDef) -> Option<LevelDef> {
 /// Unified level importer accepting `REX1:` codes, share URLs, level JSON objects,
 /// JSON grid arrays, or raw 16..32 ASCII grid lines.
 pub fn parse_import_level(raw: &str, base: &LevelDef) -> Option<LevelDef> {
+    if raw.len() > MAX_LEVEL_IMPORT_BYTES * 2 {
+        return None;
+    }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -725,16 +758,16 @@ pub fn parse_import_level(raw: &str, base: &LevelDef) -> Option<LevelDef> {
     if trimmed.contains("REX1:") {
         return decode_share_code(trimmed, base);
     }
+    if trimmed.len() > MAX_LEVEL_IMPORT_BYTES {
+        return None;
+    }
     match serde_json::from_str::<serde_json::Value>(trimmed) {
         Ok(serde_json::Value::Array(arr)) if (MIN_MAP..=MAX_MAP).contains(&arr.len()) => {
-            let mut lvl = base.clone();
-            let grid_raw: Vec<String> = arr
-                .iter()
-                .map(|v| v.as_str().unwrap_or("").to_string())
-                .collect();
-            let (gw, gh) = grid_dims(&grid_raw);
-            lvl.grid = pad_grid_to(&grid_raw, gw, gh);
-            Some(lvl)
+            let mut obj = serde_json::Map::new();
+            obj.insert("grid".to_string(), serde_json::Value::Array(arr));
+            obj.insert("floors".to_string(), serde_json::json!([]));
+            obj.insert("triggers".to_string(), serde_json::json!([]));
+            clean_level(&serde_json::Value::Object(obj), base)
         }
         Ok(val) => clean_level(&val, base),
         Err(_) => {
@@ -748,9 +781,11 @@ pub fn parse_import_level(raw: &str, base: &LevelDef) -> Option<LevelDef> {
                 .filter(|l| !l.is_empty())
                 .collect();
             if (MIN_MAP..=MAX_MAP).contains(&lines.len()) {
-                let mut lvl = base.clone();
-                lvl.grid = pad_grid(&lines);
-                Some(lvl)
+                let mut obj = serde_json::Map::new();
+                obj.insert("grid".to_string(), serde_json::json!(lines));
+                obj.insert("floors".to_string(), serde_json::json!([]));
+                obj.insert("triggers".to_string(), serde_json::json!([]));
+                clean_level(&serde_json::Value::Object(obj), base)
             } else {
                 None
             }

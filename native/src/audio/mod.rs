@@ -21,6 +21,8 @@ pub struct AudioEngine {
     pub master_gain: f32,
     pub sfx_vol: f32,
     pub music_vol: f32,
+    sfx_lvl_smooth: f32,
+    mus_lvl_smooth: f32,
     pub music_enabled: bool,
     pub sfx_enabled: bool,
     pub music_bus_gain: f32,
@@ -71,6 +73,8 @@ impl AudioEngine {
             master_gain: 0.80,
             sfx_vol: 1.0,
             music_vol: 1.0,
+            sfx_lvl_smooth: 1.0,
+            mus_lvl_smooth: 1.0,
             music_enabled: true,
             sfx_enabled: true,
             music_bus_gain: 0.7,
@@ -174,7 +178,7 @@ impl AudioEngine {
         self.fast_fade_music_voices(0.18);
     }
 
-    pub fn wanted_track<'a>(&self, gs: &'a GameState) -> Option<&'static str> {
+    pub fn wanted_track(&self, gs: &GameState) -> Option<&'static str> {
         match gs.mode {
             GameMode::Press
             | GameMode::Title
@@ -276,7 +280,10 @@ impl AudioEngine {
                     continue;
                 }
                 if self.clock > bus.until {
-                    bus.active = false;
+                    bus.target_gain = 0.0;
+                    if bus.gain < 1e-4 {
+                        bus.active = false;
+                    }
                     continue;
                 }
                 if let Some(t) = w.things.iter().find(|t| t.id == bus.dino_id) {
@@ -336,10 +343,11 @@ impl AudioEngine {
                 self.target_music_bus_gain = 0.7 * meta.vol;
                 self.target_verb_out = meta.verb;
                 self.target_drive_out = meta.drive;
+                self.music.echo_at = 1 - self.music.echo_at;
                 let e_idx = self.music.echo_at;
+                self.echo_lines[1 - e_idx].target_fb = 0.0;
                 self.echo_lines[e_idx].set_delay_secs(meta.echo_steps * spb);
                 self.echo_lines[e_idx].target_fb = meta.fb;
-                self.echo_lines[1 - e_idx].target_fb = 0.0;
             }
             for (meta, spb, line) in retimes {
                 self.echo_lines[1 - line].target_fb = 0.0;
@@ -511,12 +519,16 @@ impl AudioEngine {
 
     /// Render stereo interleaved f32 PCM samples into `out` (zero heap allocation).
     pub fn render_interleaved(&mut self, out: &mut [f32]) {
-        let sfx_lvl = self.sfx_vol * self.sfx_vol;
-        let mus_lvl = self.music_vol * self.music_vol;
+        let sfx_lvl_target = self.sfx_vol * self.sfx_vol;
+        let mus_lvl_target = self.music_vol * self.music_vol;
         let echo_at = self.music.echo_at;
 
         for frame in out.chunks_exact_mut(2) {
             self.clock += 1.0 / SR_F64;
+            self.sfx_lvl_smooth += (sfx_lvl_target - self.sfx_lvl_smooth) * 0.002;
+            self.mus_lvl_smooth += (mus_lvl_target - self.mus_lvl_smooth) * 0.002;
+            let sfx_lvl = self.sfx_lvl_smooth;
+            let mus_lvl = self.mus_lvl_smooth;
             self.music_bus_gain += (self.target_music_bus_gain - self.music_bus_gain) * 0.0005;
             self.verb_out += (self.target_verb_out - self.verb_out) * 0.0005;
             self.drive_out += (self.target_drive_out - self.drive_out) * 0.0005;
@@ -672,6 +684,10 @@ impl AudioEngine {
             self.rev_hp_in_l = rev_raw_l;
             self.rev_hp_r = HP_R * (self.rev_hp_r + rev_raw_r - self.rev_hp_in_r);
             self.rev_hp_in_r = rev_raw_r;
+            if !self.rev_hp_l.is_finite() || self.rev_hp_l.abs() < 1e-20 { self.rev_hp_l = 0.0; }
+            if !self.rev_hp_r.is_finite() || self.rev_hp_r.abs() < 1e-20 { self.rev_hp_r = 0.0; }
+            if !self.rev_hp_in_l.is_finite() || self.rev_hp_in_l.abs() < 1e-20 { self.rev_hp_in_l = 0.0; }
+            if !self.rev_hp_in_r.is_finite() || self.rev_hp_in_r.abs() < 1e-20 { self.rev_hp_in_r = 0.0; }
 
             // Shared dark reverb
             let (vl, vr) = self.reverb.tick(self.rev_hp_l, self.rev_hp_r);
@@ -688,8 +704,8 @@ impl AudioEngine {
                 + vr * rev_mix)
                 * self.master_gain;
 
-            frame[0] = mix_l.tanh();
-            frame[1] = mix_r.tanh();
+            frame[0] = if mix_l.is_finite() { mix_l.tanh() } else { 0.0 };
+            frame[1] = if mix_r.is_finite() { mix_r.tanh() } else { 0.0 };
         }
     }
 

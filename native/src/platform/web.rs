@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::assets::{decode_roar_mp3, load_fredoka_font, ArtBank};
+use crate::assets::{decode_roar_mp3, ArtBank};
 use crate::audio::AudioEngine;
 use crate::constants::{rgba, MAX_RW, PAD_LOOK_DEAD, PAD_MOVE_DEAD, RH, RW, SENS};
 use crate::events::{AudioEvent, SfxKind};
@@ -45,9 +45,17 @@ const BTN_DOWN: u32 = 1 << 13;
 const BTN_LEFT: u32 = 1 << 14;
 const BTN_RIGHT: u32 = 1 << 15;
 
+#[inline]
+fn finite_clamp(v: f32, lo: f32, hi: f32) -> f32 {
+    if v.is_finite() { v.clamp(lo, hi) } else { 0.0 }
+}
+
 fn pad_stick(x: f32, y: f32, dead: f32) -> (f32, f32) {
+    if !x.is_finite() || !y.is_finite() {
+        return (0.0, 0.0);
+    }
     let m = x.hypot(y);
-    if m <= dead {
+    if !m.is_finite() || m <= dead {
         return (0.0, 0.0);
     }
     let k = ((m - dead) / (1.0 - dead)).min(1.0) / m;
@@ -174,6 +182,7 @@ pub struct WebApp {
     touch_fwd: f32,
     touch_strafe: f32,
     audio_buf: Vec<f32>,
+    audio_rendered: bool,
     pub settings_json_buf: String,
     pub levels_json_buf: String,
     pub export_json_buf: String,
@@ -187,9 +196,8 @@ pub struct WebApp {
 impl WebApp {
     pub fn new() -> Result<Self, String> {
         let art = ArtBank::load_embedded()?;
-        let font = load_fredoka_font()?;
         let (roar, roar_sr) = decode_roar_mp3()?;
-        let fonts = FontCache::new(font);
+        let fonts = FontCache::new();
         let factory = load_factory_levels();
         let mut set = Settings::default();
         set.sanitize(factory.len(), 3);
@@ -235,6 +243,7 @@ impl WebApp {
             touch_fwd: 0.0,
             touch_strafe: 0.0,
             audio_buf: Vec::new(),
+            audio_rendered: false,
             settings_json_buf: String::new(),
             levels_json_buf: String::new(),
             export_json_buf: String::new(),
@@ -310,7 +319,7 @@ impl WebApp {
         {
             self.held("Shift") || self.held("LShift") || self.held("RShift")
         } else {
-            self.held_keys.contains(bound)
+            self.held_keys.iter().any(|k| k.eq_ignore_ascii_case(bound))
         }
     }
 
@@ -1208,6 +1217,20 @@ impl WebApp {
         self.held_keys.clear();
         self.touch_fwd = 0.0;
         self.touch_strafe = 0.0;
+        self.pad_buttons_cur = 0;
+        self.pad_buttons_prev = 0;
+        self.pad_lx = 0.0;
+        self.pad_ly = 0.0;
+        self.pad_rx = 0.0;
+        self.pad_ry = 0.0;
+        self.pad_lt = 0.0;
+        self.pad_rt = 0.0;
+        self.lt_was = false;
+        self.rt_was = false;
+        self.ed_dir = 0;
+        self.ed_repeat = 0.0;
+        self.pad_menu_dir = 0;
+        self.pad_menu_repeat = 0.0;
         self.dragging_slider = None;
         self.ed.end_stroke(&mut self.gs);
         if self.gs.mode == GameMode::Play {
@@ -1218,15 +1241,15 @@ impl WebApp {
 
     pub fn on_touch_move(&mut self, fwd: f32, strafe: f32) {
         self.gs.pad_on = false;
-        self.touch_fwd = clamp(fwd, -1.0, 1.0);
-        self.touch_strafe = clamp(strafe, -1.0, 1.0);
+        self.touch_fwd = finite_clamp(fwd, -1.0, 1.0);
+        self.touch_strafe = finite_clamp(strafe, -1.0, 1.0);
     }
 
     pub fn on_touch_look(&mut self, dx: f32, dy: f32) {
         if self.gs.mode == GameMode::Play {
             self.gs.pad_on = false;
-            self.gs.input.look_dx += clamp(dx, -150.0, 150.0);
-            self.gs.input.look_dy += clamp(dy, -150.0, 150.0);
+            self.gs.input.look_dx += finite_clamp(dx, -150.0, 150.0);
+            self.gs.input.look_dy += finite_clamp(dy, -150.0, 150.0);
         }
     }
 
@@ -1268,6 +1291,7 @@ impl WebApp {
     }
 
     pub fn on_pointer_lock_lost(&mut self) {
+        self.held_keys.clear();
         if self.gs.mode == GameMode::Play {
             self.gs.mode = GameMode::Paused;
             self.ms.focus = 0;
@@ -1295,6 +1319,8 @@ impl WebApp {
         if !connected {
             if self.pad_connected && self.gs.pad_on && self.gs.mode == GameMode::Play {
                 self.gs.mode = GameMode::Paused;
+                self.ms.focus = 0;
+                self.ed.end_stroke(&mut self.gs);
                 self.gs.status_sub = Some("Your controller disconnected.".to_string());
             }
             self.pad_connected = false;
@@ -1307,17 +1333,21 @@ impl WebApp {
             self.pad_ry = 0.0;
             self.pad_lt = 0.0;
             self.pad_rt = 0.0;
+            self.lt_was = false;
+            self.rt_was = false;
+            self.ed_dir = 0;
+            self.pad_menu_dir = 0;
             return;
         }
 
         self.pad_connected = true;
         self.gs.pad_connected = true;
-        self.pad_lx = lx;
-        self.pad_ly = ly;
-        self.pad_rx = rx;
-        self.pad_ry = ry;
-        self.pad_lt = lt;
-        self.pad_rt = rt;
+        self.pad_lx = finite_clamp(lx, -1.0, 1.0);
+        self.pad_ly = finite_clamp(ly, -1.0, 1.0);
+        self.pad_rx = finite_clamp(rx, -1.0, 1.0);
+        self.pad_ry = finite_clamp(ry, -1.0, 1.0);
+        self.pad_lt = finite_clamp(lt, 0.0, 1.0);
+        self.pad_rt = finite_clamp(rt, 0.0, 1.0);
         self.pad_buttons_cur = buttons;
 
         let pressed = buttons & !self.pad_buttons_prev;
@@ -1494,7 +1524,7 @@ impl WebApp {
     }
 
     pub fn tick(&mut self, raw_dt: f32) -> u32 {
-        let dt = raw_dt.clamp(0.0, 0.05);
+        let dt = finite_clamp(raw_dt, 0.0, 0.05);
         self.ms.time += dt;
         self.gs.clear_wait = (self.gs.clear_wait - dt).max(0.0);
 
@@ -1697,13 +1727,20 @@ impl WebApp {
             self.gs.tick_clear(dt);
         }
 
-        // Sync audio and drain rumble
+        // Sync audio and drain rumble (avoid accumulating pre-unlock voices before audio renders)
         self.audio.ed_listen_to(if self.gs.mode == GameMode::Editor {
             self.ed.listen_track
         } else {
             None
         });
-        self.audio.sync_from_game(&mut self.gs, dt);
+        if self.audio_rendered || !cfg!(target_arch = "wasm32") {
+            self.audio.sync_from_game(&mut self.gs, dt);
+        } else {
+            self.audio.music_enabled = self.gs.set.music;
+            self.audio.sfx_enabled = self.gs.set.sfx;
+            self.audio.sfx_vol = self.gs.set.sfx_vol;
+            self.audio.music_vol = self.gs.set.music_vol;
+        }
 
         let mut flags = self.pending_flags;
         self.pending_flags = 0;
@@ -1842,7 +1879,8 @@ impl WebApp {
     }
 
     pub fn render_audio(&mut self, frames: usize) -> &[f32] {
-        let len = frames.saturating_mul(2);
+        self.audio_rendered = true;
+        let len = frames.min(16384).saturating_mul(2);
         if self.audio_buf.len() != len {
             self.audio_buf.resize(len, 0.0);
         }
@@ -1853,36 +1891,48 @@ impl WebApp {
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_api {
+    use std::alloc::{alloc, dealloc, Layout};
     use std::cell::RefCell;
     use std::slice;
 
     use super::WebApp;
 
+    const MAX_FFI_ALLOC: usize = 1024 * 1024;
+
     thread_local! {
         static APP: RefCell<Option<WebApp>> = const { RefCell::new(None) };
     }
 
-    unsafe fn slice_to_str<'a>(ptr: *const u8, len: usize) -> &'a str {
-        if ptr.is_null() || len == 0 {
-            return "";
+    unsafe fn slice_to_str<'a>(ptr: *const u8, len: usize) -> Option<&'a str> {
+        if len == 0 {
+            return Some("");
+        }
+        if ptr.is_null() || len > MAX_FFI_ALLOC || (ptr as usize).checked_add(len).is_none() {
+            return None;
         }
         let bytes = slice::from_raw_parts(ptr, len);
-        std::str::from_utf8(bytes).unwrap_or("")
+        std::str::from_utf8(bytes).ok()
     }
 
     #[no_mangle]
     pub extern "C" fn rex_alloc(len: usize) -> *mut u8 {
-        let mut buf = Vec::<u8>::with_capacity(len.max(1));
-        let ptr = buf.as_mut_ptr();
-        std::mem::forget(buf);
-        ptr
+        if len == 0 || len > MAX_FFI_ALLOC {
+            return std::ptr::null_mut();
+        }
+        let Ok(layout) = Layout::from_size_align(len, 1) else {
+            return std::ptr::null_mut();
+        };
+        unsafe { alloc(layout) }
     }
 
     #[no_mangle]
     pub extern "C" fn rex_dealloc(ptr: *mut u8, len: usize) {
-        if !ptr.is_null() && len > 0 {
+        if ptr.is_null() || len == 0 || len > MAX_FFI_ALLOC {
+            return;
+        }
+        if let Ok(layout) = Layout::from_size_align(len, 1) {
             unsafe {
-                let _ = Vec::from_raw_parts(ptr, 0, len);
+                dealloc(ptr, layout);
             }
         }
     }
@@ -1955,7 +2005,20 @@ mod wasm_api {
     #[no_mangle]
     pub extern "C" fn rex_wants_lock() -> u32 {
         APP.with(|cell| {
-            if cell.borrow().as_ref().map_or(false, |a| a.wants_lock()) {
+            if cell.borrow().as_ref().is_some_and(|a| a.wants_lock()) {
+                1
+            } else {
+                0
+            }
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn rex_is_title_screen() -> u32 {
+        APP.with(|cell| {
+            if cell.borrow().as_ref().is_some_and(|a| {
+                matches!(a.gs.mode, super::GameMode::Title | super::GameMode::Press)
+            }) {
                 1
             } else {
                 0
@@ -1965,7 +2028,9 @@ mod wasm_api {
 
     #[no_mangle]
     pub extern "C" fn rex_on_key(ptr: *const u8, len: usize, down: u32, shift: u32, repeat: u32) {
-        let name = unsafe { slice_to_str(ptr, len) };
+        let Some(name) = (unsafe { slice_to_str(ptr, len) }) else {
+            return;
+        };
         APP.with(|cell| {
             if let Some(app) = cell.borrow_mut().as_mut() {
                 app.on_key(name, down != 0, shift != 0, repeat != 0);
@@ -1975,7 +2040,9 @@ mod wasm_api {
 
     #[no_mangle]
     pub extern "C" fn rex_on_text(ptr: *const u8, len: usize) {
-        let text = unsafe { slice_to_str(ptr, len) };
+        let Some(text) = (unsafe { slice_to_str(ptr, len) }) else {
+            return;
+        };
         APP.with(|cell| {
             if let Some(app) = cell.borrow_mut().as_mut() {
                 app.on_text(text);
@@ -2106,7 +2173,9 @@ mod wasm_api {
 
     #[no_mangle]
     pub extern "C" fn rex_load_settings(ptr: *const u8, len: usize) {
-        let raw = unsafe { slice_to_str(ptr, len) };
+        let Some(raw) = (unsafe { slice_to_str(ptr, len) }) else {
+            return;
+        };
         APP.with(|cell| {
             if let Some(app) = cell.borrow_mut().as_mut() {
                 app.load_settings_json(raw);
@@ -2136,7 +2205,9 @@ mod wasm_api {
 
     #[no_mangle]
     pub extern "C" fn rex_load_custom_levels(ptr: *const u8, len: usize) {
-        let raw = unsafe { slice_to_str(ptr, len) };
+        let Some(raw) = (unsafe { slice_to_str(ptr, len) }) else {
+            return;
+        };
         APP.with(|cell| {
             if let Some(app) = cell.borrow_mut().as_mut() {
                 app.load_custom_levels_json(raw);
@@ -2186,7 +2257,9 @@ mod wasm_api {
 
     #[no_mangle]
     pub extern "C" fn rex_import_editor(ptr: *const u8, len: usize) {
-        let raw = unsafe { slice_to_str(ptr, len) };
+        let Some(raw) = (unsafe { slice_to_str(ptr, len) }) else {
+            return;
+        };
         APP.with(|cell| {
             if let Some(app) = cell.borrow_mut().as_mut() {
                 app.import_editor_json(raw);
@@ -2213,7 +2286,9 @@ mod wasm_api {
 
     #[no_mangle]
     pub extern "C" fn rex_on_paste(ptr: *const u8, len: usize) {
-        let raw = unsafe { slice_to_str(ptr, len) };
+        let Some(raw) = (unsafe { slice_to_str(ptr, len) }) else {
+            return;
+        };
         APP.with(|cell| {
             if let Some(app) = cell.borrow_mut().as_mut() {
                 if app.gs.mode == super::GameMode::Editor
@@ -2229,7 +2304,9 @@ mod wasm_api {
 
     #[no_mangle]
     pub extern "C" fn rex_load_shared_level(ptr: *const u8, len: usize) -> u32 {
-        let raw = unsafe { slice_to_str(ptr, len) };
+        let Some(raw) = (unsafe { slice_to_str(ptr, len) }) else {
+            return 0;
+        };
         APP.with(|cell| {
             if let Some(app) = cell.borrow_mut().as_mut() {
                 if app.gs.load_shared_level(raw) { 1 } else { 0 }

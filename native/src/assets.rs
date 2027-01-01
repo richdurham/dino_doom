@@ -7,7 +7,6 @@ use crate::constants::{rgba, SHADES};
 
 include!(concat!(env!("OUT_DIR"), "/embedded_assets.rs"));
 
-pub const EMBEDDED_FONT_WOFF2: &[u8] = include_bytes!("../../fonts/Fredoka.woff2");
 pub const EMBEDDED_APP_ICON_PNG: &[u8] = include_bytes!("../packaging/icon.png");
 
 #[derive(Debug, Clone)]
@@ -257,6 +256,12 @@ impl ArtBank {
 
         for (name, bytes) in EMBEDDED_TEXTURES {
             let (w, h, rgba_bytes) = decode_png_rgba(bytes)?;
+            if w == 0 || h == 0 || !w.is_power_of_two() || !h.is_power_of_two() {
+                return Err(format!("texture '{name}' must have power-of-two dimensions, got {w}x{h}"));
+            }
+            if rgba_bytes.len() != w * h * 4 {
+                return Err(format!("texture '{name}' RGBA length mismatch"));
+            }
             let meta = tex_manifest.get(*name);
             let unit_scale = meta.map(|m| m.unit_scale).unwrap_or(w as f32);
             let flat_lit = meta.map(|m| m.flat_lit).unwrap_or(false);
@@ -268,9 +273,15 @@ impl ArtBank {
             }
             bank.textures.insert((*name).to_string(), tex);
         }
+        if !bank.textures.contains_key("stone") {
+            return Err("missing required 'stone' texture".to_string());
+        }
 
         let frame_map: HashMap<&str, &[u8]> = EMBEDDED_SPRITE_FRAMES.iter().copied().collect();
         for (name, meta) in &spr_manifest {
+            if meta.frames == 0 {
+                return Err(format!("sprite '{name}' has 0 frames"));
+            }
             let mut frames = Vec::with_capacity(meta.frames);
             for i in 0..meta.frames {
                 let key = format!("{name}_{i}");
@@ -278,6 +289,9 @@ impl ArtBank {
                     .get(key.as_str())
                     .ok_or_else(|| format!("missing embedded sprite frame {key}"))?;
                 let (w, h, rgba_bytes) = decode_png_rgba(bytes)?;
+                if w == 0 || h == 0 || rgba_bytes.len() != w * h * 4 {
+                    return Err(format!("sprite frame '{key}' has invalid dimensions {w}x{h}"));
+                }
                 frames.push(bake_sprite_rgba(w, h, &rgba_bytes, meta.can_flash));
             }
             bank.sprites.insert(name.clone(), frames);
@@ -293,31 +307,6 @@ impl ArtBank {
         }
 
         Ok(bank)
-    }
-
-    /// Add or replace a texture from raw RGBA8 pixels (works for both PNGs and procedural generators).
-    pub fn add_texture_rgba(
-        &mut self,
-        name: &str,
-        w: usize,
-        h: usize,
-        rgba_bytes: &[u8],
-        unit_scale: f32,
-        flat_lit: bool,
-    ) {
-        self.textures.insert(
-            name.to_string(),
-            bake_texture_rgba(w, h, rgba_bytes, unit_scale, flat_lit),
-        );
-    }
-
-    /// Add or replace a single- or multi-frame sprite from raw RGBA8 pixel buffers.
-    pub fn add_sprite_rgba(&mut self, name: &str, frames: Vec<(usize, usize, Vec<u8>)>, can_flash: bool) {
-        let baked = frames
-            .into_iter()
-            .map(|(w, h, rgba_bytes)| bake_sprite_rgba(w, h, &rgba_bytes, can_flash))
-            .collect();
-        self.sprites.insert(name.to_string(), baked);
     }
 
     pub fn tex(&self, name: &str) -> &Texture {
@@ -346,14 +335,6 @@ pub fn load_app_icon() -> Option<IconImage> {
         px.push(rgba(chunk[0], chunk[1], chunk[2], chunk[3]));
     }
     Some(IconImage { w, h, px })
-}
-
-/// Decompress embedded Fredoka.woff2 and parse it into a fontdue Font.
-pub fn load_fredoka_font() -> Result<fontdue::Font, String> {
-    let ttf = wuff::decompress_woff2(EMBEDDED_FONT_WOFF2)
-        .map_err(|e| format!("woff2 decompress failed: {e:?}"))?;
-    fontdue::Font::from_bytes(ttf, fontdue::FontSettings::default())
-        .map_err(|e| format!("fontdue parse failed: {e}"))
 }
 
 /// Return the pre-decoded roar PCM (mono f32 samples + sample rate) baked at build time.

@@ -8,7 +8,7 @@ use crate::constants::{
 };
 use crate::levels::{
     encode_share_code, goal_of, grid_dims, make_share_url, normalize_floors, pad_grid,
-    parse_import_level, ExitGoal, SpawnAt, SpawnTrigger, TriggerCond,
+    parse_import_level, ExitGoal, LevelDef, SpawnAt, SpawnTrigger, TriggerCond,
 };
 use crate::math::clamp;
 #[cfg(not(target_arch = "wasm32"))]
@@ -194,8 +194,10 @@ pub struct EditorState {
     pub modal_status: String,
     pub modal_status_ok: bool,
     pub hitboxes: Vec<EditorHitbox>,
-    undo_stack: Vec<(Vec<String>, Vec<String>, Vec<SpawnTrigger>)>,
-    redo_stack: Vec<(Vec<String>, Vec<String>, Vec<SpawnTrigger>)>,
+    undo_stack: Vec<(LevelDef, Vec<String>, Vec<String>)>,
+    redo_stack: Vec<(LevelDef, Vec<String>, Vec<String>)>,
+    cached_val: Option<(u64, crate::validation::ValidationResult)>,
+    cached_import: Option<(u64, Option<LevelDef>)>,
 }
 
 impl Default for EditorState {
@@ -235,6 +237,8 @@ impl Default for EditorState {
             hitboxes: Vec::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            cached_val: None,
+            cached_import: None,
         }
     }
 }
@@ -338,14 +342,10 @@ impl EditorState {
     }
 
     pub fn push_undo(&mut self, gs: &GameState) {
-        let snap = (
-            self.grid.clone(),
-            self.floors.clone(),
-            gs.levels
-                .get(self.floor_idx)
-                .map(|l| l.triggers.clone())
-                .unwrap_or_default(),
-        );
+        let Some(lvl) = gs.levels.get(self.floor_idx) else {
+            return;
+        };
+        let snap = (lvl.clone(), self.grid.clone(), self.floors.clone());
         if self.undo_stack.last() == Some(&snap) {
             return;
         }
@@ -357,19 +357,20 @@ impl EditorState {
     }
 
     pub fn undo(&mut self, gs: &mut GameState) {
-        let Some((prev_grid, prev_floors, prev_trigs)) = self.undo_stack.pop() else {
+        let Some((prev_lvl, prev_grid, prev_floors)) = self.undo_stack.pop() else {
             self.note = "Nothing to undo.".to_string();
             return;
         };
         let cur = (
+            gs.levels[self.floor_idx].clone(),
             self.grid.clone(),
             self.floors.clone(),
-            gs.levels[self.floor_idx].triggers.clone(),
         );
         self.redo_stack.push(cur);
+        gs.levels[self.floor_idx] = prev_lvl;
         self.grid = prev_grid;
         self.floors = prev_floors;
-        gs.levels[self.floor_idx].triggers = prev_trigs;
+        self.text_edit = EditorTextEdit::None;
         let (gw, gh) = self.dims();
         self.cursor.0 = self.cursor.0.min(gw.saturating_sub(1));
         self.cursor.1 = self.cursor.1.min(gh.saturating_sub(1));
@@ -383,19 +384,20 @@ impl EditorState {
     }
 
     pub fn redo(&mut self, gs: &mut GameState) {
-        let Some((next_grid, next_floors, next_trigs)) = self.redo_stack.pop() else {
+        let Some((next_lvl, next_grid, next_floors)) = self.redo_stack.pop() else {
             self.note = "Nothing to redo.".to_string();
             return;
         };
         let cur = (
+            gs.levels[self.floor_idx].clone(),
             self.grid.clone(),
             self.floors.clone(),
-            gs.levels[self.floor_idx].triggers.clone(),
         );
         self.undo_stack.push(cur);
+        gs.levels[self.floor_idx] = next_lvl;
         self.grid = next_grid;
         self.floors = next_floors;
-        gs.levels[self.floor_idx].triggers = next_trigs;
+        self.text_edit = EditorTextEdit::None;
         let (gw, gh) = self.dims();
         self.cursor.0 = self.cursor.0.min(gw.saturating_sub(1));
         self.cursor.1 = self.cursor.1.min(gh.saturating_sub(1));
@@ -413,10 +415,13 @@ impl EditorState {
         let returning_from_playtest = gs.playtesting && self.floor_idx == idx;
         let saved_cursor = self.cursor;
         let saved_panel = self.panel;
-        gs.ed_prev_mode = gs.mode;
-        if gs.mode == GameMode::Play || gs.mode == GameMode::Paused {
-            gs.ed_run_key = gs.levels[gs.cur_level].level_key();
+        if !returning_from_playtest {
+            gs.ed_prev_mode = gs.mode;
+            if (gs.mode == GameMode::Play || gs.mode == GameMode::Paused) && !gs.ed_edited_running {
+                gs.ed_run_key = gs.levels[gs.cur_level].level_key();
+            }
         }
+        gs.playtesting = false;
         gs.mode = GameMode::Editor;
         self.confirm = EditorConfirm::None;
         self.modal = EditorModal::None;
@@ -450,10 +455,12 @@ impl EditorState {
             norm_fl
         };
         self.selected_trigger = 0;
+        self.text_edit = EditorTextEdit::None;
         self.pick_mode = GridPickMode::None;
         self.drag_start = None;
         self.undo_stack.clear();
         self.redo_stack.clear();
+        self.cached_val = None;
         self.cursor = (1, 1);
         'find_p: for (y, row) in self.grid.iter().enumerate() {
             for (x, ch) in row.chars().enumerate() {
@@ -698,6 +705,7 @@ impl EditorState {
             gs.ed_edited_running = gs.levels[gs.cur_level].level_key() != gs.ed_run_key;
             gs.mode = GameMode::Paused;
         } else {
+            gs.playtesting = false;
             gs.mode = GameMode::Title;
         }
     }
@@ -1014,6 +1022,12 @@ impl EditorState {
         gs.levels[self.floor_idx] = new_lvl;
         self.grid = gs.levels[self.floor_idx].grid.clone();
         let (gw, gh) = grid_dims(&self.grid);
+        self.cursor.0 = self.cursor.0.min(gw.saturating_sub(1));
+        self.cursor.1 = self.cursor.1.min(gh.saturating_sub(1));
+        self.pick_mode = GridPickMode::None;
+        self.drag_start = None;
+        self.text_edit = EditorTextEdit::None;
+        self.cached_val = None;
         let norm_fl = normalize_floors(&gs.levels[self.floor_idx].floors, gw, gh);
         self.floors = if norm_fl.is_empty() {
             vec![".".repeat(gw); gh]
@@ -1140,6 +1154,7 @@ impl EditorState {
                 let ns = EDITOR_SIZES[next_idx];
                 if self.shrink_would_crop(ns, ns) {
                     self.pending_resize = Some((ns, ns));
+                    self.text_edit = EditorTextEdit::None;
                     self.confirm = EditorConfirm::ShrinkSize;
                     self.confirm_yes = false;
                 } else {
@@ -1348,6 +1363,7 @@ impl EditorState {
                     &lvl.triggers,
                 );
                 if !val.valid {
+                    self.text_edit = EditorTextEdit::None;
                     self.confirm = EditorConfirm::PlaytestWithErrors;
                     self.confirm_yes = true;
                 } else {
@@ -1356,8 +1372,11 @@ impl EditorState {
             }
             EditorAction::ConfirmPlaytest => {
                 self.confirm = EditorConfirm::None;
+                self.text_edit = EditorTextEdit::None;
                 self.listen_track = None;
                 self.save_current(gs);
+                gs.playing_shared = false;
+                gs.single_floor_mode = false;
                 gs.playtesting = true;
                 gs.total_score = 0;
                 gs.player.eggs = 0;
@@ -1386,6 +1405,7 @@ impl EditorState {
             }
             EditorAction::CloseModal => self.close_modal(),
             EditorAction::ResetFloor => {
+                self.text_edit = EditorTextEdit::None;
                 self.confirm = EditorConfirm::Reset;
                 self.confirm_yes = true;
             }
@@ -1519,13 +1539,41 @@ pub fn draw_editor(
     let lvl = &gs.levels[ed.floor_idx];
     let (gw, gh) = ed.dims();
     let cell = ed.cell_size();
-    let val = get_editor_validation_with_triggers(
-        &ed.grid,
-        goal_of(lvl),
-        lvl.boss_key,
-        lvl.floor == "water",
-        &lvl.triggers,
-    );
+    let val_hash = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        ed.floor_idx.hash(&mut h);
+        ed.grid.hash(&mut h);
+        goal_of(lvl).hash(&mut h);
+        lvl.boss_key.hash(&mut h);
+        (lvl.floor == "water").hash(&mut h);
+        for tr in &lvl.triggers {
+            tr.id.hash(&mut h);
+            tr.cond.hash(&mut h);
+            tr.target_x.hash(&mut h);
+            tr.target_y.hash(&mut h);
+            tr.target_ch.hash(&mut h);
+            tr.after_id.hash(&mut h);
+            tr.spawn_ch.hash(&mut h);
+            tr.count.hash(&mut h);
+            tr.at.hash(&mut h);
+            tr.spawn_x.hash(&mut h);
+            tr.spawn_y.hash(&mut h);
+        }
+        h.finish()
+    };
+    let need_val = ed.cached_val.as_ref().is_none_or(|(k, _)| *k != val_hash);
+    if need_val {
+        let computed = get_editor_validation_with_triggers(
+            &ed.grid,
+            goal_of(lvl),
+            lvl.boss_key,
+            lvl.floor == "water",
+            &lvl.triggers,
+        );
+        ed.cached_val = Some((val_hash, computed));
+    }
+    let val = ed.cached_val.as_ref().unwrap().1.clone();
 
     // Top bar
     c.fill_rect(0, 0, UW as i32, 36, rgba(0x13, 0x2b, 0x1f, 255));
@@ -2708,12 +2756,21 @@ fn draw_editor_share_modal(
                 }
             }
 
-            // Live validation preview strip
+            // Live validation preview strip (cached by content hash)
             let prev_y = modal_y + 206;
             let parsed_preview = if ed.import_buf.trim().is_empty() {
                 None
             } else {
-                parse_import_level(&ed.import_buf, lvl)
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                ed.floor_idx.hash(&mut h);
+                ed.import_buf.hash(&mut h);
+                let imp_hash = h.finish();
+                if ed.cached_import.as_ref().is_none_or(|(k, _)| *k != imp_hash) {
+                    let parsed = parse_import_level(&ed.import_buf, lvl);
+                    ed.cached_import = Some((imp_hash, parsed));
+                }
+                ed.cached_import.as_ref().and_then(|(_, p)| p.clone())
             };
             let (prev_txt, prev_col) = if let Some(ref pl) = parsed_preview {
                 let (pw, ph) = pl.dims();
